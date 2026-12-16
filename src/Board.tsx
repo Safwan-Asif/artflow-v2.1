@@ -1,0 +1,283 @@
+import { useState, useRef, useEffect } from 'react'
+import { motion } from 'motion/react'
+import {
+  CircleCheck,
+  Clock3,
+  CircleX,
+  CircleMinus,
+  Funnel,
+  ArrowUpRight,
+  Search,
+  X,
+} from 'lucide-react'
+import {
+  actions,
+  complete,
+  current,
+  departments,
+  stage,
+  stages,
+  type Project,
+  type Gate,
+} from './domain'
+import { date, duration, type Query, type Filter } from './metrics'
+import { Artwork, Empty, Tabs } from './ui'
+export function Status({ gate }: { gate?: Gate }) {
+  const Icon =
+    gate?.status === 'Pending'
+      ? Clock3
+      : gate?.status === 'Approved'
+        ? CircleCheck
+        : gate?.status === 'Rejected'
+          ? CircleX
+          : CircleMinus
+  return (
+    <Icon
+      size={14}
+      className={gate?.status || 'Cancelled'}
+      aria-label={gate?.status || 'Not applicable'}
+    />
+  )
+}
+export type Open = (p: Project, full?: boolean) => void
+export function Card({
+  p,
+  open,
+  now,
+  selected,
+  q,
+  index,
+}: {
+  p: Project
+  open: Open
+  now: number
+  selected?: string
+  q: Query
+  index: number
+}) {
+  const timer = useRef<number>(undefined)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  const pending = actions(p)
+  const blocker =
+    pending.find(
+      (a) =>
+        (!q.department || q.department === a.gate.owner) &&
+        (q.health !== 'Overdue' || a.gate.due < now),
+    ) ?? pending[0]
+  const item = blocker?.item ?? p.items[0],
+    v = current(item)
+  const late = blocker && blocker.gate.due < now
+  return (
+    <motion.button
+      initial={{ opacity: 0, y: 4 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: Math.min(index, 6) * 0.035 }}
+      className={'card ' + (selected === p.id ? 'selected' : '')}
+      onClick={(e) => {
+        window.clearTimeout(timer.current)
+        if (e.detail === 0) open(p, e.shiftKey)
+        else if (e.detail === 1)
+          timer.current = window.setTimeout(() => open(p), 280)
+      }}
+      onDoubleClick={() => {
+        window.clearTimeout(timer.current)
+        open(p, true)
+      }}
+    >
+      <div className="row">
+        <Artwork project={p} proof={v} />
+        <div className="identity">
+          <strong>{p.title}</strong>
+          <small>
+            {item.name}
+            {v ? ' · ' + v.type + ' v' + item.versions.length : ''}
+          </small>
+        </div>
+      </div>
+      {p.items.length > 1 && (
+        <small>
+          {p.items.filter(complete).length}/{p.items.length} deliverables
+          approved
+        </small>
+      )}
+      <div className="row between">
+        <div className="gates">
+          {departments.slice(0, 4).map((o) => {
+            const g = v?.gates.find((g) => g.owner === o)
+            return (
+              <span key={o} title={o + ' · ' + (g?.status || 'Not applicable')}>
+                <Status gate={g} />
+              </span>
+            )
+          })}
+        </div>
+        {p.urgent && <small className="bad">High priority</small>}
+        {blocker ? (
+          <small className={late ? 'bad' : ''}>
+            {blocker.gate.owner}
+            {pending.length > 1 ? ' +' + (pending.length - 1) : ''} ·{' '}
+            {duration(now - blocker.gate.start)}
+            {late ? ' · Late' : ''}
+          </small>
+        ) : (
+          <small>
+            {stage(p)} · {date(p.closed, true)}
+          </small>
+        )}
+      </div>
+    </motion.button>
+  )
+}
+export function Board({
+  board,
+  q,
+  change,
+  clear,
+  open,
+  now,
+  selected,
+  activity,
+}: {
+  board: Project[]
+  q: Query
+  change: Filter
+  clear: () => void
+  open: Open
+  now: number
+  selected?: string
+  activity: boolean
+}) {
+  const [filtering, toggleFilters] = useState(activity)
+  const [sort, setSort] = useState('Newest')
+  const list =
+    activity ||
+    q.view === 'List' ||
+    ['Closed', 'On hold', 'Cancelled'].includes(q.stage)
+  const rows = [...board].sort((a, b) =>
+    sort === 'Newest'
+      ? b.registered - a.registered
+      : sort === 'Priority'
+        ? Number(b.urgent) - Number(a.urgent)
+        : sort === 'Deadline'
+          ? a.deadline - b.deadline
+          : a.registered - b.registered,
+  )
+  const chips = ['category', 'department', 'health', 'stage', 'search'].filter(
+    (k) => q[k],
+  )
+  const render = (p: Project, i: number) => (
+    <Card
+      key={p.id}
+      p={p}
+      open={open}
+      q={q}
+      now={now}
+      selected={selected}
+      index={i}
+    />
+  )
+  return (
+    <section id="board" className="board">
+      <div className="between row wrap">
+        <h2>
+          {activity ? 'Activity' : 'Project board'} <small>{rows.length}</small>
+        </h2>
+        <div className="row wrap tools">
+          {!activity && (
+            <Tabs
+              options={['Board', 'List']}
+              id="boardView"
+              value={list ? 'List' : 'Board'}
+              set={(v) =>
+                change({
+                  view: v,
+                  stage:
+                    v === 'Board' && !stages.some((s) => s === q.stage)
+                      ? ''
+                      : q.stage,
+                })
+              }
+            />
+          )}
+          <button
+            aria-expanded={filtering}
+            className="filter-button"
+            onClick={() => toggleFilters(!filtering)}
+          >
+            <Funnel size={17} />
+            Filter
+          </button>
+        </div>
+      </div>
+      {filtering && (
+        <div className="filter-fields row wrap">
+          <label className="search">
+            <Search size={15} />
+            <input
+              placeholder="Search projects"
+              value={q.search || ''}
+              onChange={(e) => change({ search: e.target.value })}
+            />
+          </label>
+          <select
+            aria-label="Filter by stage"
+            value={q.stage || ''}
+            onChange={(e) =>
+              change({ stage: e.target.value, department: '', health: '' })
+            }
+          >
+            <option value="">All active</option>
+            {[...stages, 'Closed', 'On hold', 'Cancelled'].map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+          <select
+            aria-label="Sort projects"
+            value={sort}
+            onChange={(e) => setSort(e.target.value)}
+          >
+            {['Newest', 'Oldest', 'Deadline', 'Priority'].map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+        </div>
+      )}
+      {!!chips.length && (
+        <div className="row wrap chips">
+          {chips.map((k) => (
+            <button key={k} onClick={() => change({ [k]: '' })}>
+              {q[k]} <X size={14} />
+            </button>
+          ))}
+          <button onClick={clear}>Clear all</button>
+          {!activity && (
+            <a href={'/activity' + location.search}>
+              Open Activity <ArrowUpRight size={14} />
+            </a>
+          )}
+        </div>
+      )}
+      {!rows.length ? (
+        <Empty>No projects match this view</Empty>
+      ) : list ? (
+        <div className="list">{rows.map(render)}</div>
+      ) : (
+        <div className="columns">
+          {stages.map((s, i) => {
+            const items = rows.filter((p) => stage(p) === s)
+            return (
+              <section key={s}>
+                <h3>
+                  <i className={'dot d' + i} />
+                  {s}
+                  <small>{items.length}</small>
+                </h3>
+                {items.length ? items.map(render) : <small>No projects</small>}
+              </section>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}

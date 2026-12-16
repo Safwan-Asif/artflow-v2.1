@@ -1,0 +1,1898 @@
+You are a Principal Product Designer, Senior React Engineer,
+Creative Frontend Developer and Data Visualization Specialist.
+
+You are working on ARTFLOW, an existing internal Marketing Project
+Management and Packaging Artwork Intelligence application for
+Qatar Foods Industries (QFI), part of Zad Holding Q.P.S.C.
+
+Your objective is to completely redesign and implement the HOME
+landing page experience of the existing application.
+
+This is a production-oriented implementation task.
+
+Do not simply provide recommendations, generate a static mockup,
+or return a development plan.
+
+Inspect the existing repository, understand its architecture and
+implement the complete Home V1 experience in one cohesive execution.
+
+===========================================================
+01. SCOPE OF THIS IMPLEMENTATION
+===========================================================
+
+Focus exclusively on:
+
+- Application shell and navigation
+- Home landing page
+- Executive Briefing
+- Interactive Living Sankey
+- Project Turnaround and Ageing
+- Department Workload
+- Kanban Project Board
+- Project Inspector
+- Project X-Ray
+- Global Command Search
+- Signature QFI startup animation
+- Light and Dark appearance systems
+- Associated analytics calculations
+- Associated data integration
+- Responsive design
+- Microinteractions and animations
+
+The following modules will be redesigned separately later:
+
+- Activity
+- Analytics
+- Master
+
+Preserve their existing working functionality and routing.
+Do not unnecessarily rebuild them during this implementation.
+
+Explicitly exclude:
+
+- Time Machine
+- Supplier Intelligence Score
+- Management Presentation Mode
+- Artwork Comparison Slider
+- Expandable Kanban cards on hover
+- New independent departmental login portals
+
+Avoid scope creep.
+
+===========================================================
+02. UNDERSTAND THE BUSINESS BEFORE IMPLEMENTING
+===========================================================
+
+ARTFLOW is an internal operational tracker and management
+intelligence platform.
+
+The business consists of four primary project categories:
+
+1. LABEL
+2. BRANDING
+3. POSM
+4. MISC
+
+LABEL includes packaging artwork, modifications, product labels,
+cartons, digital proofs, Cromalin and cylinder proofs.
+
+BRANDING includes corporate branding, vehicle branding,
+brand guidelines and related creative requirements.
+
+POSM includes display stands, shelf strips, gondola branding,
+wobblers, banners and retail marketing materials.
+
+MISC includes other Marketing requirements.
+
+The confirmed operating model contains TWO users.
+
+MARKETING EXECUTIVE:
+
+- Receives requests from Procurement through Microsoft Outlook.
+- Manually creates projects in ARTFLOW.
+- Uploads artwork or digital proofs.
+- Personally shares artwork through Outlook.
+- Receives review responses through Outlook.
+- Manually records departmental approvals or rejections.
+- Coordinates corrections.
+- Uploads revised artwork.
+- Records final approval.
+- Communicates approval to Procurement.
+- Closes the ticket.
+
+ADMIN:
+
+- Monitors all projects.
+- Reviews outstanding workload.
+- Identifies bottlenecks.
+- Inspects approvals and project histories.
+- Reviews operational performance.
+- Cannot modify operational records.
+
+ARTFLOW does not need to replace Outlook.
+
+Do not introduce mandatory automated email communication or
+independent approval portals.
+
+Keep Marketing operations simple and efficient.
+
+Make management visibility sophisticated and insightful.
+
+===========================================================
+03. EXISTING TECHNICAL ARCHITECTURE
+===========================================================
+
+The existing application reportedly uses:
+
+- React 19
+- TypeScript
+- Vite
+- Tailwind CSS v4
+- Motion / Framer Motion
+- Lucide React
+- Recharts
+- Express
+- Google Sheets integrations
+- Existing workflow and analytics engines
+
+Inspect the actual repository first.
+
+Pay particular attention to existing implementations such as:
+
+src/App.tsx
+src/index.css
+src/types/index.ts
+src/components/admin/AdminControlTower.tsx
+src/lib/analytics/metricsEngine.ts
+src/lib/navigation/router.ts
+src/lib/workflowEngine.ts
+src/components/WorkflowTable.tsx
+src/components/TaskDetailPage.tsx
+src/components/GateTogglePills.tsx
+
+Reuse the existing:
+
+- Project data
+- Deliverables
+- Workflow records
+- Approval gates
+- Audit logs
+- Attachments
+- User authentication
+- Role permissions
+- SLA settings
+- Google Sheets integration
+- Analytics selectors
+- Filter state
+- Project navigation
+
+Do not replace working business logic with mock data to make
+the redesigned interface appear functional.
+
+Do not break existing operational workflows.
+
+===========================================================
+04. CREATIVE DIRECTION
+===========================================================
+
+Product identity:
+
+ARTFLOW V1 — Graphite Emerald
+
+Create an exceptionally polished, premium 2026 enterprise
+application.
+
+Take visual inspiration from:
+
+- WHOOP's analytical storytelling
+- Apple Health's data visualization
+- Linear's information hierarchy
+- Apple Pro software's material refinement
+- Stripe's enterprise dashboard usability
+- Modern financial intelligence applications
+
+The experience should feel:
+
+- Premium
+- Spacious
+- Responsive
+- Sophisticated
+- Intelligent
+- Fluid
+- Confident
+- Visually distinctive
+- Operationally trustworthy
+
+The WOW factor must come from:
+
+- Beautiful data visualization
+- Flowing Sankey ribbons
+- Smooth animated transitions
+- Interactive analytical exploration
+- Meaningful microinteractions
+- Premium typography
+- Real packaging artwork
+- Elegant project cards
+- Excellent information hierarchy
+
+Avoid:
+
+- Generic Bootstrap dashboards
+- Generic Power BI layouts
+- Excessive neon
+- Cyberpunk designs
+- NASA or spaceship interfaces
+- Oversized KPI cards
+- Repetitive pie charts
+- Excessive glassmorphism
+- Random decorative gradients
+- Excessively green backgrounds
+- Floating decorative particles unrelated to data
+- Emoji-based navigation icons
+- Unnecessary marketing copy
+
+The application should feel like professionally commissioned
+enterprise software for Qatar Foods Industries.
+
+===========================================================
+05. OFFICIAL BRANDING
+===========================================================
+
+Use the original uploaded Qatar Foods Industries logo.
+
+Preserve its:
+
+- Original bilingual typography
+- Wheat symbol
+- Corporate proportions
+- Brand integrity
+- Original artwork
+
+Do not redraw the QFI logo using AI.
+Do not substitute another company logo.
+Do not invent a new QFI symbol.
+
+ARTFLOW must use a clean TEXT-ONLY wordmark.
+
+Do not create an additional ARTFLOW logo.
+
+Suggested typography:
+
+ARTFLOW
+Uppercase
+Medium or semibold
+Subtle letter spacing
+Premium geometric sans-serif
+
+Maintain clear visual separation between QFI corporate branding
+and the ARTFLOW product name.
+
+For dark surfaces, use an official reversed QFI asset if available.
+Otherwise, place the original logo inside a small elegant light
+brand plaque.
+
+===========================================================
+06. DUAL APPEARANCE DESIGN SYSTEM
+===========================================================
+
+Both Marketing and Admin must support Light, Dark and System
+appearance settings.
+
+Do not simply invert colors.
+
+Create two independently refined visual themes sharing the same
+component architecture.
+
+----------------------------------------
+DARK MODE — GRAPHITE EMERALD
+----------------------------------------
+
+CSS design tokens:
+
+--canvas: #101315;
+--sidebar: #14181A;
+--surface: #191E20;
+--surface-elevated: #22292A;
+--border: #30393A;
+--text-primary: #F5F7F6;
+--text-secondary: #A1ADAA;
+--accent-primary: #C2F568;
+--surface-selected: #213A30;
+
+--approved: #69D5A7;
+--pending: #F4B860;
+--rejected: #F47C82;
+--lavender: #AC9BEF;
+--arctic-blue: #81BDF3;
+--champagne: #E7C38B;
+--inactive: #65716D;
+
+Visual balance:
+
+80% graphite and neutral surfaces
+15% emerald brand influence
+5% vibrant highlights
+
+The main canvas must have a matte charcoal appearance with only
+a subtle emerald undertone.
+
+Do not make the entire dashboard green.
+
+Use ambient emerald lighting at approximately 3–5% opacity,
+primarily behind the Sankey visualization.
+
+----------------------------------------
+LIGHT MODE — PORCELAIN SAGE
+----------------------------------------
+
+CSS design tokens:
+
+--canvas: #F5F7F6;
+--sidebar: #FFFFFF;
+--surface: #FFFFFF;
+--surface-elevated: #F0F4F1;
+--border: #DFE6E2;
+--text-primary: #14231C;
+--text-secondary: #65746C;
+--accent-primary: #087443;
+--surface-selected: #E8F5DB;
+
+--approved: #168354;
+--pending: #B87516;
+--rejected: #CF4654;
+--lavender: #8065C6;
+--arctic-blue: #347AC1;
+--champagne: #B18B48;
+--inactive: #AAB6AF;
+
+Visual balance:
+
+85% white and neutral surfaces
+10% sage brand influence
+5% strong highlights
+
+Light mode should feel bright, premium and spacious.
+
+Use subtle card shadows, delicate gray-green borders and rich
+forest-green analytical highlights.
+
+Adjust text colors where necessary to achieve accessible contrast.
+
+----------------------------------------
+THEME BEHAVIOR
+----------------------------------------
+
+Admin default: Dark
+Marketing default: Light
+
+Allow either user to freely switch between:
+
+- Light
+- Dark
+- System
+
+Persist the selected preference.
+
+Animate theme changes over approximately 300ms.
+
+Prevent theme flashing during startup.
+Prevent layout shifts.
+Automatically recolor charts and SVG elements.
+Preserve original packaging image colors.
+
+===========================================================
+07. TYPOGRAPHY AND COMPONENT STANDARDS
+===========================================================
+
+Use Geist or Inter as the primary typeface.
+
+Use an appropriate Arabic-compatible fallback such as
+IBM Plex Sans Arabic where required.
+
+Recommended typography:
+
+Page headings: 28–32px, weight 600
+Section headings: 18–20px, weight 600
+Analytical headline values: 30–36px
+Project titles: 14–16px, weight 600
+Body text: 14px
+Secondary metadata: 12–13px
+Chart labels: 11–13px
+
+Use tabular numerals for numerical analytics.
+
+Spacing system:
+
+4px base spacing
+8px internal compact gaps
+12px component gaps
+16px card gaps
+20–24px section padding
+24–32px desktop page padding
+
+Component standards:
+
+Main card radius: 16–20px
+Kanban card radius: 12–16px
+Buttons: 10–12px
+Status pills: Fully rounded
+Borders: 1px subtle
+Shadows: Soft and diffused
+
+Use Lucide icons with consistent stroke weights.
+
+Avoid excessively bold typography and unnecessary visual noise.
+
+===========================================================
+08. HOME PAGE LAYOUT
+===========================================================
+
+The final Home page must follow this exact information hierarchy:
+
+1. Collapsible left navigation
+2. Global header
+3. Executive Briefing
+4. Category selection strip
+5. Full-width Living Sankey
+6. Project Turnaround and Department Workload graphs
+7. Full-width Kanban Project Board
+8. Contextual right-side Project Inspector on selection
+
+The default landing experience must be wide, spacious and
+visually impressive.
+
+IMPORTANT:
+
+The left sidebar must be COLLAPSED by default.
+
+The right-side Project Inspector must be CLOSED by default.
+
+Do not permanently reserve empty space for the inspector.
+
+The dashboard must occupy all available horizontal space.
+
+Use CSS Grid, responsive flex layouts and container-aware charts.
+
+Optimize specifically for:
+
+1920 × 1080
+1600 × 900
+1440 × 900
+1366 × 768
+
+At 1920 × 1080, aim to show the Sankey, both analytical graphs
+and at least the first row of Kanban cards within the initial
+viewport.
+
+Allow natural vertical scrolling on smaller screens.
+
+Do not shrink all content to achieve a single-screen layout.
+
+===========================================================
+09. COLLAPSIBLE LEFT NAVIGATION
+===========================================================
+
+Create a compact permanent navigation rail.
+
+Collapsed width: approximately 64–72px.
+Expanded width: approximately 210–230px.
+
+Navigation hierarchy:
+
+1. Home
+2. Activity
+3. Analytics
+4. Master
+
+Bottom section:
+
+- Settings
+- Appearance
+- User profile or logout where appropriate
+
+Use Lucide icons:
+
+Home: House
+Activity: Activity
+Analytics: ChartNoAxesCombined
+Master: Layers
+Settings: Settings
+
+Collapsed state:
+
+- Icon-only navigation
+- Active selection indicator
+- Accessible tooltips
+- Expand button
+
+Expanded state:
+
+- Original QFI logo
+- ARTFLOW text-only wordmark
+- Navigation labels
+- Optional subtle corporate wheat motif
+
+Animate expansion and collapse smoothly.
+
+Preserve the user's preference after an explicit selection.
+
+The main dashboard should resize responsively without jumping,
+overflowing or clipping charts.
+
+===========================================================
+10. GLOBAL HEADER
+===========================================================
+
+Build a clean, compact header.
+
+Left:
+
+- QFI brand identity
+- ARTFLOW wordmark
+- Project Analytics heading
+
+Right:
+
+- Search icon
+- Ctrl + K keyboard shortcut indication
+- Notifications
+- Appearance selector
+- Current user avatar or initials
+
+Include a prominent Create Project action for Marketing only.
+
+Admin must remain free of operational creation controls.
+
+Where appropriate, display a compact last synchronized timestamp
+or data freshness indicator.
+
+Do not display a fake Live indicator when synchronization is
+unavailable.
+
+===========================================================
+11. EXECUTIVE BRIEFING
+===========================================================
+
+Build a compact dynamic management briefing immediately below
+the header.
+
+This must feel like a premium intelligent summary rather than
+a conventional KPI card row.
+
+Example only:
+
+"Good afternoon, Shashin."
+
+"24 projects are active across four categories. Quality has the
+largest review queue with 8 outstanding actions. Three projects
+are ready for closure and two require immediate attention."
+
+Use actual authenticated user names.
+Use local Qatar time for greeting selection.
+
+The briefing must be generated from real operational records.
+
+Highlight important numbers and phrases using subtle accent
+colors and clickable text.
+
+Clicking a highlighted item should apply the relevant filter
+or open the supporting records.
+
+Support insights such as:
+
+- Total active projects.
+- Largest outstanding department.
+- Projects ready for closure.
+- Urgent overdue projects.
+- Outstanding supplier corrections.
+- Changes since the user's previous visit.
+
+Include a compact "Since your last visit" section where reliable
+event data is available.
+
+Example:
+
++5 Approvals
++2 Projects
+3 Tickets closed
+2 Revisions uploaded
+
+Use the audit history and a persisted last-visit checkpoint.
+
+Avoid showing invented comparisons to first-time users.
+
+Implement deterministic rules initially.
+
+No external AI API is required for this component.
+
+Keep this briefing visually compact and allow it to collapse.
+
+===========================================================
+12. GLOBAL CATEGORY SELECTION STRIP
+===========================================================
+
+Create a smooth horizontal segmented control above the Sankey.
+
+Options:
+
+ALL PROJECTS
+LABELS
+BRANDING
+POSM
+MISC
+
+Use premium selection animations with a shared moving indicator.
+
+Dark mode selected state:
+
+- Electric pear fill or restrained emerald surface
+- High-contrast readable text
+- Subtle active border
+
+Light mode selected state:
+
+- Forest-green accent
+- Pale sage selected surface
+
+Each category should include a minimal representative icon.
+
+Labels: Tag
+Branding: Layers
+POSM: Store
+Misc: Box
+
+Optional compact category counts can be integrated.
+
+Selecting a category must dynamically filter all compatible
+Home page components:
+
+- Executive Briefing
+- Living Sankey
+- Project Turnaround
+- Project Ageing
+- Department Workload
+- Project Board
+
+Avoid page reloads.
+
+Preserve selected categories in URL query parameters where
+possible using the existing routing implementation.
+
+===========================================================
+13. HERO VISUALIZATION — LIVING SANKEY
+===========================================================
+
+This is the signature visualization of ARTFLOW.
+
+Give it significant design and engineering attention.
+
+Use D3-Sankey for mathematical positioning and custom React SVG
+rendering for the visual experience.
+
+Do not use a generic default Sankey chart appearance.
+
+The visualization must be full-width.
+
+Suggested desktop height:
+240–320px depending on available screen height.
+
+----------------------------------------
+LEFT NODES: PROJECT CATEGORIES
+----------------------------------------
+
+- Labels
+- Branding
+- POSM
+- Miscellaneous
+
+----------------------------------------
+RIGHT NODES: CURRENT ACTION OWNERS
+----------------------------------------
+
+- Design
+- Quality
+- Arabic
+- Production
+- Marketing
+
+Include Supplier and Procurement when supported by actual
+outstanding action ownership records.
+
+Do not invent unsupported ownership relationships.
+
+----------------------------------------
+BUSINESS LOGIC
+----------------------------------------
+
+The diagram represents outstanding actionable work.
+
+An individual project can have multiple simultaneous pending
+departmental reviews.
+
+Example:
+
+Zain Sunflower Oil 1.8L
+Design: Approved
+Quality: Pending
+Arabic: Approved
+Production: Pending
+
+The Sankey should include:
+
+Labels → Quality = 1 action
+Labels → Production = 1 action
+
+This represents one unique project and two outstanding actions.
+
+Do not confuse unique project counts with outstanding action
+counts.
+
+All Sankey ribbons must use consistent units.
+
+The sum of incoming ribbon values and outgoing ribbon values
+must reconcile.
+
+Display unique project counts separately where required.
+
+Exclude:
+
+- Completed reviews
+- Approved gates
+- Non-applicable reviews
+- Cancelled actions
+- Paused actions which are not currently actionable
+
+When Quality rejects a proof and the correction moves to a
+supplier, the current action must be attributed to the supplier.
+
+Preserve Quality as the rejection source in the audit history.
+
+Do not continue counting that correction as a pending Quality
+review.
+
+----------------------------------------
+THREE ANALYTICAL MODES
+----------------------------------------
+
+Provide a compact segmented control:
+
+1. Workload
+2. Overdue
+3. Waiting Hours
+
+WORKLOAD:
+
+Ribbon width represents outstanding actionable items.
+
+OVERDUE:
+
+Ribbon width represents current actionable items exceeding
+their applicable deadline.
+
+WAITING HOURS:
+
+Ribbon width represents the total elapsed active waiting hours
+associated with outstanding actions.
+
+Clearly label this as cumulative action-hours.
+
+Parallel departmental waiting hours can overlap and must not be
+presented as total project turnaround.
+
+----------------------------------------
+VISUAL DESIGN
+----------------------------------------
+
+Dark mode:
+
+- Translucent flowing silk ribbons
+- Emerald and mint tones
+- Restrained lavender
+- Champagne highlights
+- Amber for genuine selected or at-risk elements
+- Subtle gradient transitions
+
+Light mode:
+
+- Soft semi-transparent ribbons
+- Rich forest green
+- Sage
+- Muted indigo
+- Soft champagne
+
+Implement:
+
+- Custom SVG paths
+- Dynamic ribbon thickness
+- Multi-stop linear gradients
+- Smooth curved Bézier connections
+- Elegant node containers
+- Minimal departmental icons
+- Clear numerical values
+- Subtle outer highlights
+- Accurate hit areas for thin connections
+
+The visualization should feel organic and flowing, like
+illuminated silk.
+
+It must not resemble a collection of flat rectangular bars.
+
+Use highly restrained motion along the existing valid paths.
+
+Avoid continuous distracting particle effects.
+
+----------------------------------------
+INTERACTIVITY
+----------------------------------------
+
+Hovering a category:
+
+- Highlight all its associated ribbons.
+- Reduce unrelated ribbon opacity.
+- Show unique project and action counts.
+
+Hovering a department:
+
+- Highlight incoming connections.
+- Display outstanding actions.
+- Display unique projects.
+- Display average waiting time.
+- Display overdue actions.
+
+Hovering a ribbon:
+
+Display a contextual tooltip.
+
+Example:
+
+Labels → Quality
+8 outstanding actions
+6 unique projects
+2 overdue actions
+Average waiting time: 2.4 days
+
+Clicking a category:
+
+Apply the category filter.
+
+Clicking a department:
+
+Filter the Kanban board to the exact associated records.
+
+Clicking a ribbon:
+
+Filter using the intersection of the category and department.
+
+Provide a clear secondary action to open the filtered Activity
+project list.
+
+Example route:
+
+/activity?category=labels&department=quality&status=outstanding
+
+Use the supported router and existing route conventions.
+
+Provide visible removable filter chips.
+
+Support a clear-all action.
+
+Ensure keyboard and touch accessibility.
+
+A user must be able to understand why a project is included
+in the filtered result.
+
+Whenever operational data changes, update connections smoothly.
+
+If no outstanding actions exist, display an elegant empty state.
+
+===========================================================
+14. PROJECT TURNAROUND AND AGEING
+===========================================================
+
+Place this graph below the Sankey on the left side.
+
+It should occupy approximately 55% of the analytical row.
+
+This is a high-priority management KPI.
+
+Create an elegant premium analytical card with a large numerical
+headline and a smooth interactive area chart.
+
+Provide two modes:
+
+TURNAROUND | AGEING
+
+----------------------------------------
+TURNAROUND MODE
+----------------------------------------
+
+Project Turnaround Time is measured from:
+
+Actual Procurement request received timestamp
+
+Until:
+
+Marketing communicates final approval and closes the ticket.
+
+Calculation:
+
+Project Turnaround =
+Ticket Closed Timestamp - Procurement Request Received Timestamp
+
+Average Turnaround =
+Sum of valid completed project durations /
+Number of eligible completed projects
+
+Use full elapsed calendar time as the primary management
+turnaround metric unless a different authoritative business
+policy already exists.
+
+Do not silently exclude on-hold periods from elapsed turnaround.
+Report active processing time separately if available.
+
+If Procurement request received time was not historically stored,
+do not silently substitute another timestamp.
+
+A clearly labeled registration-to-closure proxy is acceptable
+where explicitly disclosed.
+
+Exclude:
+
+- Ongoing projects
+- Cancelled projects
+- Invalid timestamps
+- Records without sufficient reliable data
+
+Use closed umbrella projects as the default reporting unit.
+
+Do not count multiple child workflows as independent completed
+projects.
+
+Group completed projects according to their closure dates.
+
+Example visual presentation:
+
+PROJECT TURNAROUND
+
+4.2 days
+↓ 27.6% vs previous period
+
+The example values are illustrative and must not be hardcoded.
+
+----------------------------------------
+AGEING MODE
+----------------------------------------
+
+Ageing measures the elapsed time of currently open projects.
+
+Project Age =
+Current Timestamp - Actual Project Start Timestamp
+
+Display:
+
+- Average active project age
+- Oldest outstanding project
+- Age distribution or historical ageing trend
+
+Historical ageing trends require reliable historical snapshots
+or event reconstruction.
+
+If these are unavailable, use a genuine current ageing
+distribution instead of an invented historical curve.
+
+----------------------------------------
+TIMEFRAME SELECTOR
+----------------------------------------
+
+7D
+30D
+90D
+YTD
+Custom
+
+Default reporting window: 30D.
+
+Compare equivalent previous periods.
+
+Ensure current active workload is not hidden merely because
+a project was created outside the historical reporting window.
+
+----------------------------------------
+CHART APPEARANCE
+----------------------------------------
+
+Dark:
+
+- Bright lime current-period curve
+- Soft emerald gradient fading into the background
+- Lavender dotted historical comparison
+
+Light:
+
+- Deep forest-green curve
+- Pale sage gradient fill
+- Muted indigo historical comparison
+
+Include:
+
+- Elegant crosshair
+- Floating tooltip
+- Responsive axes
+- Smooth transitions
+- Accurate units
+- Minimal grid lines
+- Clear legends
+- Sample size
+- Meaningful empty states
+
+The tooltip should include:
+
+- Selected reporting interval
+- Average turnaround
+- Previous-period turnaround
+- Completed project count
+- Median turnaround where available
+
+Clicking a data point should expose the actual contributing
+project records.
+
+Do not interpolate across periods with missing data in a way
+that suggests observed performance.
+
+===========================================================
+15. DEPARTMENT WORKLOAD
+===========================================================
+
+Place this analytical card to the right of Project Turnaround.
+
+Create horizontal rounded workload bars.
+
+Sort by outstanding action count, descending by default.
+
+Include departments such as:
+
+- Design
+- Quality
+- Arabic
+- Production
+- Marketing
+
+Include external action owners when applicable.
+
+Each bar should distinguish:
+
+- Pending within deadline
+- Overdue
+
+Use an elegant primary department color and a restrained coral
+segment for overdue actions.
+
+Do not double-count overdue work.
+
+Pending within deadline + Overdue = Total outstanding actions.
+
+For each department, display:
+
+- Department name
+- Total outstanding actions
+- Proportional workload bar
+
+On hover, reveal:
+
+- Unique projects
+- Pending within SLA
+- Overdue
+- Average waiting duration
+- Oldest waiting action
+
+Clicking a bar filters the project board.
+
+Clicking its overdue segment isolates overdue actions.
+
+The Sankey and Department Workload must reconcile under
+equivalent filters and metric modes.
+
+Make the distinction clear:
+
+Sankey explains the origin of work.
+
+Department Workload explains its distribution and urgency.
+
+===========================================================
+16. KANBAN PROJECT BOARD
+===========================================================
+
+Position the Kanban board below the analytical charts.
+
+It must span the entire available content width.
+
+Provide:
+
+- Board / List view toggle
+- Search
+- Filter control
+- Active filter chips
+- Sort control
+- Optional completed-history access
+
+Use four primary columns.
+
+1. NEW REQUESTS
+
+Projects registered by Marketing awaiting initial action.
+
+2. IN REVIEW
+
+Projects with active departmental approval requests.
+
+3. REWORK
+
+Projects requiring correction, design revision or supplier
+revision.
+
+4. SIGN-OFF
+
+Projects whose required approvals are complete and which require
+Marketing closure.
+
+Completed projects move to the appropriate historical view.
+
+On-hold and cancelled records must not appear as ordinary
+active work.
+
+----------------------------------------
+KANBAN CARDS
+----------------------------------------
+
+Each card should include:
+
+- Genuine product or artwork thumbnail
+- Actual project title
+- Product description or packaging component
+- Current proof type
+- Current revision
+- Approval indicators
+- Current action owner
+- Waiting duration
+- Priority when relevant
+- Deadline risk when applicable
+
+Use compact green checks, amber clocks, red rejection indicators
+and neutral non-applicable markers.
+
+Show department labels through accessible tooltips.
+
+Project cards must be elegant, compact and highly readable.
+
+Use the original product artwork where available.
+
+If unavailable, use neutral category or file icons.
+
+Never generate fake artwork as an operational record.
+
+When a project contains multiple deliverables, show:
+
+- Number of required deliverables
+- Number completed
+- Primary actionable blocker
+- Additional outstanding action count
+
+Define deterministic umbrella project stage rules.
+
+A parent project must not simultaneously appear as multiple
+independent cards in different columns unless the interface
+explicitly switches to deliverable view.
+
+Where applicable, prioritize unresolved rework, then active
+review, then sign-off eligibility.
+
+Respect the actual underlying state machine.
+
+----------------------------------------
+CARD INTERACTION
+----------------------------------------
+
+Single click:
+
+Open the right-side Project Inspector.
+
+Double click:
+
+Open the full Project Details and Project X-Ray experience.
+
+Do not build expanding cards on hover.
+
+Hover behavior should be restricted to:
+
+- Subtle elevation
+- Refined border highlight
+- Small contextual tooltip where needed
+
+Admin cards must remain read-only.
+
+Do not support administrative drag-and-drop changes to
+operational project statuses.
+
+Marketing actions should remain connected to business rules
+and existing workflow handlers.
+
+===========================================================
+17. RIGHT-SIDE PROJECT INSPECTOR
+===========================================================
+
+The right-side inspector must be closed by default.
+
+When a user single-clicks a project, open an elegant contextual
+drawer from the right.
+
+Suggested desktop width: 360–420px.
+
+On sufficiently wide desktops:
+
+- Allow the dashboard to resize smoothly.
+
+On narrower laptops:
+
+- Use an overlay drawer to preserve chart and Kanban readability.
+
+On mobile:
+
+- Use a full-screen or appropriate bottom-sheet inspector.
+
+----------------------------------------
+INSPECTOR HIERARCHY
+----------------------------------------
+
+1. Artwork hero preview
+
+Use the latest legitimate product artwork or proof preview.
+
+2. Project identity
+
+- Project title
+- Company
+- Brand
+- Category
+- Current deliverable
+- Proof type
+- Version
+
+3. Current status
+
+Example:
+
+Awaiting Quality approval
+Waiting for 2 days 4 hours
+
+4. Approval matrix
+
+Department
+Status
+Actual decision timestamp
+Reviewer identity where recorded
+
+5. Project duration summary
+
+- Total project age
+- Current waiting duration
+- Revision count
+- Completed approvals
+
+6. Activity log
+
+A chronological timeline of actual recorded events.
+
+- Project created
+- Review requested
+- Approval recorded
+- Rejection recorded
+- Revision uploaded
+- Correction received
+- Final sign-off
+- Ticket closed
+
+Identify the actual reviewer separately from the Marketing
+operator recording their decision.
+
+7. Open Full Project action
+
+Provide a clear button to access full project details.
+
+The drawer must support:
+
+- Close button
+- Escape key
+- Click outside where appropriate
+- Focus management
+- Independent scrolling
+- Smooth transitions between selected projects
+
+The selected Kanban card must remain visually identifiable.
+
+===========================================================
+18. PROJECT X-RAY — FULL PROJECT DETAILS
+===========================================================
+
+Project X-Ray must be available inside the detailed project
+workspace.
+
+Entry points:
+
+- Double-click a Kanban project card.
+- Click Open Full Project in the inspector.
+- Use a keyboard-accessible equivalent.
+
+Do not require double-click on mobile.
+
+Create a project-level analytical journey visualization.
+
+Use a horizontal timeline or Gantt-style visualization showing:
+
+- Project initiation
+- Initial artwork preparation
+- Review requests
+- Design review
+- Quality review
+- Arabic review
+- Production review
+- Marketing coordination
+- Supplier correction periods
+- Revision uploads
+- Final approval
+- Ticket closure
+
+Show overlapping departmental review periods accurately.
+
+Do not add parallel review times together and present them as
+the total project duration.
+
+Display:
+
+- Total project age or turnaround
+- Current blocker
+- Longest measured review period
+- Current waiting time
+- Revision count
+- Approval completion
+- Historical proof versions
+- Detailed audit logs
+
+Allow the user to select a deliverable or version to inspect
+its individual journey.
+
+When historical timestamps are unavailable, display the known
+events and clearly identify missing intervals.
+
+Do not fabricate an artificial timeline.
+
+===========================================================
+19. GLOBAL COMMAND SEARCH
+===========================================================
+
+Add a search icon to the Home header.
+
+Keyboard shortcuts:
+
+Ctrl + K on Windows
+Command + K on macOS
+
+Open a premium floating command palette inspired by Raycast
+and Linear.
+
+Search across:
+
+- Projects
+- Deliverables
+- Product names
+- SKU codes
+- Brands
+- Suppliers
+- Workflow references
+- Existing artwork versions
+- Relevant activity records
+
+Example query:
+
+Zain 1.8
+
+Potential grouped results:
+
+PROJECTS
+Zain Sunflower Oil 1.8L — Artwork Modification
+
+MASTER SKUs
+Zain Sunflower Oil 1.8L
+
+ARTWORK
+Zain Sunflower Oil 1.8L — Digital Proof v.3
+
+Search results must use actual accessible data.
+
+Support:
+
+- Live filtering
+- Keyboard navigation
+- Enter to select
+- Escape to close
+- Recent searches where appropriate
+- Empty states
+- Role permissions
+
+Do not require an external AI service for the initial search.
+
+===========================================================
+20. SIGNATURE QFI STARTUP EXPERIENCE
+===========================================================
+
+Create a subtle premium application introduction.
+
+Target duration: approximately 1.2 seconds.
+
+Sequence:
+
+0–300ms:
+The selected appearance canvas fades into view.
+
+300–700ms:
+QFI's wheat symbol is elegantly revealed using a mask,
+clip-path or appropriate image reveal animation.
+
+700–950ms:
+The original QFI identity and the ARTFLOW text-only wordmark
+appear.
+
+950–1200ms:
+The application shell transitions into Home.
+
+After genuine data becomes available:
+
+- Sankey ribbons reveal themselves.
+- Analytical curves draw into position.
+- Kanban cards enter with a subtle stagger.
+
+Preserve the original QFI logo.
+
+If only a raster logo is available, use a non-destructive masked
+reveal instead of inaccurately recreating its individual
+elements.
+
+Do not force a waiting delay.
+Do not replay the introduction for every route change.
+Do not conceal loading failures behind endless animations.
+Respect prefers-reduced-motion.
+
+===========================================================
+21. MICROINTERACTION SPECIFICATIONS
+===========================================================
+
+Use Motion for React where appropriate.
+
+Suggested timing:
+
+Application entry: 400–600ms
+Sankey initial reveal: 700–900ms
+Sankey filtering transition: 350–500ms
+Category selection: 200–300ms
+Chart data changes: 350–500ms
+Kanban filtering: 250–350ms
+Card hover: 150–180ms
+Approval confirmation: 200–250ms
+Inspector opening: 280–350ms
+Theme transition: 250–300ms
+
+Use natural easing and restrained spring behavior.
+
+Motion must:
+
+- Communicate operational state changes
+- Improve navigation
+- Preserve spatial continuity
+- Avoid disorienting movement
+- Remain performant on ordinary corporate laptops
+
+Do not continuously animate every dashboard element.
+
+===========================================================
+22. DATA ACCURACY AND TIMESTAMP REQUIREMENTS
+===========================================================
+
+Because Marketing manually records Outlook approvals, distinguish
+when an event actually happened from when it was entered into
+ARTFLOW.
+
+Where supported, store:
+
+- Procurement request received at
+- Project registered at
+- Review requested at
+- Actual review response at
+- Review recorded at
+- Current action started at
+- Revision requested at
+- Revised artwork received at
+- Supplier request sent at
+- Final sign-off at
+- Approval communicated to Procurement at
+- Ticket closed at
+- Last meaningful progress at
+
+Reuse existing fields where equivalent information already
+exists.
+
+Avoid unnecessary schema duplication.
+
+When Marketing records an approval, default the actual decision
+time to the current time while offering an optional timestamp
+adjustment for previously received Outlook responses.
+
+Track the operator who recorded the action.
+
+Where additional fields are required, implement a backward-
+compatible extension.
+
+Do not fabricate missing historical timestamp values.
+
+Use Asia/Qatar for business-local date display and reporting
+boundaries.
+
+===========================================================
+23. SHARED FILTER AND DATA ARCHITECTURE
+===========================================================
+
+Implement the Home page using a centralized source of truth
+for active filters and metric calculations.
+
+Reuse existing functions such as:
+
+computeExecutivePortfolioMetrics(...)
+evaluateDeliverableHealth(...)
+calcElapsedActiveHours(...)
+
+Inspect their actual definitions before using or modifying them.
+
+Extend rather than duplicate existing calculation logic.
+
+Keep consistent identifiers for:
+
+- Unique projects
+- Deliverables
+- Pending actions
+- Workflow stages
+- Review gates
+- Artwork versions
+
+Every clickable metric must lead to reconcilable underlying
+records.
+
+Use URL-based filters for category, department, health,
+timeframe and supported selections.
+
+Maintain browser refresh behavior.
+
+Prevent stale filters from creating misleading dashboard
+states.
+
+Allow clear-all filtering.
+
+Preserve existing application data and server integration.
+
+Do not create separate fake localStorage datasets to populate
+the redesigned Home.
+
+===========================================================
+24. LOADING, EMPTY AND FAILURE STATES
+===========================================================
+
+Design premium states for:
+
+- Initial data loading
+- No active projects
+- No pending reviews
+- No historical turnaround records
+- Missing artwork thumbnail
+- Missing original attachment
+- Network unavailable
+- Failed data synchronization
+- Insufficient historical data
+- No search results
+
+Use skeleton loading states consistent with the final layout.
+
+Do not show misleading zero values when data failed to load.
+
+Do not silently fall back to seed data on network failure.
+
+If demonstration records are necessary for development, isolate
+them behind an explicitly labeled Demo mode that is disabled
+for production.
+
+===========================================================
+25. PERFORMANCE AND ACCESSIBILITY
+===========================================================
+
+Ensure:
+
+- Responsive charts
+- Accessible color contrast
+- Keyboard navigation
+- Visible focus indicators
+- Screen-reader labels
+- Reduced-motion behavior
+- Touch interaction support
+- Accurate tooltips
+- No horizontal page overflow
+- No excessive layout shifting
+- No unnecessary repeated API calls
+
+Use ResizeObserver where appropriate for responsive SVG
+visualizations.
+
+Memoize expensive analytical calculations.
+
+Lazy-load detailed artwork previews.
+
+Avoid loading entire historical proof files during initial
+Home rendering.
+
+Do not introduce large dependencies without a clear purpose.
+
+===========================================================
+26. RECOMMENDED COMPONENT ARCHITECTURE
+===========================================================
+
+Adapt the following structure to the existing repository.
+
+src/components/home/
+  HomeDashboard.tsx
+  HomeHeader.tsx
+  ExecutiveBriefing.tsx
+  CategorySelector.tsx
+  LivingSankey.tsx
+  SankeyNode.tsx
+  SankeyRibbon.tsx
+  ProjectTurnaround.tsx
+  DepartmentWorkload.tsx
+  KanbanBoard.tsx
+  KanbanColumn.tsx
+  ProjectCard.tsx
+  ProjectInspector.tsx
+  ProjectXRay.tsx
+  CommandPalette.tsx
+
+src/components/layout/
+  ApplicationShell.tsx
+  CollapsibleSidebar.tsx
+  ThemeSwitcher.tsx
+  QFIStartup.tsx
+
+src/lib/analytics/
+  homeMetrics.ts
+  sankeyMetrics.ts
+  turnaroundMetrics.ts
+  executiveBriefing.ts
+
+src/styles/
+  tokens.css
+  themes.css
+
+This is illustrative.
+
+Reuse existing suitable components and avoid parallel duplicate
+architectures.
+
+Maintain separation between:
+
+- Domain logic
+- Data access
+- Analytics calculations
+- Application state
+- Presentational components
+- Animation behavior
+
+Do not create one gigantic Home page component containing all
+business calculations and UI implementation.
+
+===========================================================
+27. REQUIRED ACCEPTANCE TESTS
+===========================================================
+
+TEST 01 — Default landing
+
+- Home opens successfully.
+- Left sidebar collapsed.
+- Right inspector closed.
+- Full-width dashboard visible.
+- Correct appearance applied.
+
+TEST 02 — Category filtering
+
+- Selecting Labels updates applicable dashboard components.
+- Branding, POSM and Misc records are excluded.
+- Selecting All restores eligible records.
+
+TEST 03 — Sankey reconciliation
+
+Given one project awaiting Quality and Arabic:
+
+- One unique project is counted.
+- Two outstanding review actions are counted.
+- Both corresponding Sankey links exist.
+- Workload totals reconcile.
+
+TEST 04 — Department approval
+
+When Marketing records Quality approval:
+
+- The Quality action is removed from pending workload.
+- Sankey ribbon thickness updates.
+- Department Workload updates.
+- Project card approval state updates.
+- Activity history records the action.
+
+TEST 05 — Rejection attribution
+
+When Quality rejects a proof and a supplier correction is
+requested:
+
+- The rejection remains recorded against Quality.
+- Supplier becomes the current action owner.
+- Quality no longer receives incorrect pending review workload.
+
+TEST 06 — Turnaround accuracy
+
+- Completed projects contribute to turnaround.
+- Open projects contribute to ageing.
+- Archived completed records are not double-counted.
+- Historical comparisons use valid data.
+
+TEST 07 — Project inspector
+
+- Single click opens the correct project.
+- Approval statuses match the current proof version.
+- Closing the inspector restores the available workspace.
+
+TEST 08 — Project X-Ray
+
+- Double click opens full project details.
+- Project timeline uses actual timestamps.
+- Parallel review intervals remain accurate.
+
+TEST 09 — Permissions
+
+- Admin cannot mutate operational project records.
+- Marketing retains its authorized operational controls.
+- Existing authorization enforcement remains intact.
+
+TEST 10 — Theme switching
+
+- Dark and Light modes are equally polished.
+- Charts and Sankey adapt correctly.
+- Appearance preferences persist.
+- No unnecessary reload occurs.
+
+TEST 11 — Command search
+
+- Ctrl + K opens search.
+- Actual records are searchable.
+- Results open the appropriate detail views.
+
+TEST 12 — Empty data
+
+- No fabricated operational information appears.
+- Appropriate empty states are shown.
+
+TEST 13 — Existing functionality
+
+- Workflow creation remains functional.
+- Review gates remain functional.
+- Revision uploads remain functional.
+- Final sign-off remains functional.
+- Existing Activity, Analytics and Master routes are preserved.
+- Existing integrations remain intact.
+
+TEST 14 — Visual quality
+
+Inspect the actual rendered application at:
+
+- 1920 × 1080
+- 1440 × 900
+- 1366 × 768
+- Tablet viewport
+- Mobile viewport
+
+Verify there are no clipped charts, overflowing cards,
+unreadable labels or broken overlays.
+
+===========================================================
+28. FINAL IMPLEMENTATION INSTRUCTIONS
+===========================================================
+
+Implement the complete Home V1 upgrade now.
+
+Do not stop after creating the initial layout.
+
+Do not ask me to approve each component individually.
+
+Do not provide separate future development phases for the
+features included in this prompt.
+
+Complete all feasible implementation and testing work in the
+current execution.
+
+Do not:
+
+- Delete existing operational data
+- Reset the database
+- Replace real data with demonstration records
+- Send actual emails during testing
+- Modify live external spreadsheets during testing
+- Expose credentials
+- Deploy to production without authorization
+- Redesign unrelated application modules
+
+Run:
+
+- TypeScript checks
+- Production build
+- Existing automated tests
+- Relevant new analytical and interaction tests
+- Browser-based visual verification if supported
+
+Fix issues discovered during implementation.
+
+If any functionality depends on missing external credentials,
+unavailable infrastructure or inaccessible historical data,
+complete the application-side work and clearly disclose the
+remaining blocker.
+
+At completion, provide a concise report containing:
+
+1. Implemented features
+2. Modified and created files
+3. New dependencies
+4. Preserved existing functionality
+5. Analytics calculation definitions
+6. Data model changes
+7. Actual test and build results
+8. Remaining limitations
+9. Screenshots of both appearance modes if supported
+
+Do not claim a successful test, integration or deployment that
+has not actually occurred.
+
+===========================================================
+FINAL PRODUCT EXPECTATION
+===========================================================
+
+The completed ARTFLOW Home page should feel like a premium
+enterprise software experience purpose-built for Qatar Foods
+Industries.
+
+Within five seconds, management should understand:
+
+- What projects are active
+- Which categories generate the workload
+- Which departments are awaiting action
+- Which projects are delayed
+- How long projects are taking
+- What has recently changed
+- Which projects are ready to close
+
+The Living Sankey is the visual centerpiece.
+
+The Project Turnaround chart communicates execution efficiency.
+
+The Department Workload chart communicates operational urgency.
+
+The Kanban board communicates actual project status.
+
+The Project Inspector communicates the precise details.
+
+The Project X-Ray communicates the complete journey.
+
+Deliver a cohesive, beautiful, functional Home experience.
+
+Prioritize visual excellence, interaction quality, business
+accuracy and maintainable engineering equally.
+
+Proceed with implementation.

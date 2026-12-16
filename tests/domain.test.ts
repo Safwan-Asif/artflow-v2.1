@@ -1,0 +1,169 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  apply,
+  actions,
+  day,
+  hour,
+  stage,
+  type Command,
+  type Project,
+} from '../src/domain.ts'
+import {
+  dateInput,
+  flows,
+  portfolio,
+  summary,
+  periods,
+  turnaround,
+  ages,
+  stats,
+} from '../src/metrics.ts'
+const now = Date.parse('2026-06-03T12:00Z')
+const at = (h: number) => dateInput(now + h * hour)
+const create = {
+  kind: 'create',
+  fields: {
+    title: 'Test',
+    category: 'Labels',
+    received: at(-24),
+    deadline: at(48),
+    deliverables: 'Sleeve',
+  },
+} satisfies Command
+const upload = {
+  kind: 'upload',
+  item: 0,
+  fields: { proof: 'Digital', artwork: at(0), review: at(1), due: at(6) },
+  owners: ['Arabic', 'Quality'],
+} satisfies Command
+const approve = {
+  kind: 'decision',
+  item: 0,
+  fields: {
+    status: 'Approved',
+    response: at(2),
+    owner: 'Quality',
+    reviewer: 'Reviewer',
+  },
+} satisfies Command
+const run = (p: Project, c: Command) =>
+  apply(p, { ...c, revision: p.log.length }, 'Operator', now + 4 * hour)
+const project = apply(undefined, create, 'Operator', now)
+const reviewing = run(project, upload)
+test('parallel actions reconcile across links, departments and unique projects', () => {
+  const { all, active } = portfolio([reviewing, reviewing], {}, now + 7 * hour)
+  assert.equal(active.length, 1)
+  assert.equal(summary(all, now + 7 * hour).projects, 1)
+  assert.deepEqual(
+    flows(all, 'Workload', now).map((l) => [l.target, l.value]),
+    [
+      ['Arabic', 1],
+      ['Quality', 1],
+    ],
+  )
+  assert.equal(
+    flows(all, 'Waiting hours', now + 7 * hour).reduce(
+      (s, l) => s + l.value,
+      0,
+    ),
+    12,
+  )
+  assert.equal(flows(all, 'Overdue', now + 5 * hour).length, 0)
+  assert.equal(flows(all, 'Overdue', now + 7 * hour).length, 2)
+  assert.equal(
+    portfolio([reviewing], { category: 'Branding' }, now).all.length,
+    0,
+  )
+  assert.equal(
+    portfolio(
+      [reviewing],
+      { department: 'Arabic', health: 'Overdue' },
+      now + 7 * hour,
+    ).board.length,
+    1,
+  )
+})
+test('approval reduces workload and preserves operator and actual decision time', () => {
+  const p = run(reviewing, approve)
+  assert.deepEqual(
+    actions(p).map((a) => a.gate.owner),
+    ['Arabic'],
+  )
+  assert.equal(p.log.at(-1)?.at, now + 2 * hour)
+  assert.equal(p.log.at(-1)?.recorded, now + 4 * hour)
+  assert.match(p.log.at(-1)!.label, /Reviewer/)
+  assert.equal(p.log.at(-1)?.operator, 'Operator')
+  assert.throws(() => run(p, { kind: 'sign', fields: { signed: at(3) } }))
+  assert.throws(() => apply(p, { ...approve, revision: 0 }, 'Operator'))
+})
+test('supplier correction replaces rejected review, revision has independent gates', () => {
+  const p = run(reviewing, {
+    ...approve,
+    fields: {
+      ...approve.fields,
+      status: 'Rejected',
+      correction: 'Supplier',
+      sent: at(3),
+      due: at(12),
+    },
+  })
+  assert.equal(stage(p), 'Rework')
+  assert.deepEqual(
+    actions(p).map((a) => a.gate.owner),
+    ['Supplier'],
+  )
+  const next = run(p, {
+    ...upload,
+    fields: { ...upload.fields, artwork: at(4), review: at(4) },
+  })
+  assert.equal(next.items[0].versions[0].gates[1].status, 'Rejected')
+  assert.equal(next.items[0].versions.length, 2)
+  assert.equal(actions(next).length, 2)
+})
+test('elapsed turnaround counts closed umbrella once and excludes incomplete dates', () => {
+  const reviewed = run(run(reviewing, approve), {
+    ...approve,
+    fields: { ...approve.fields, owner: 'Arabic' },
+  })
+  assert.equal(stage(reviewed), 'Sign-off')
+  const signed = run(reviewed, { kind: 'sign', fields: { signed: at(3) } })
+  const closed = run(signed, { kind: 'close', fields: { communicated: at(4) } })
+  const time = now + day
+  assert.equal(turnaround(closed, time), 28 / 24)
+  assert.equal(turnaround({ ...closed, received: undefined }, time), undefined)
+  assert.equal(turnaround({ ...closed, received: time }, time), undefined)
+  const { filtered, active } = portfolio(
+    [closed, closed, { ...reviewing, id: 'other' }],
+    {},
+    time,
+  )
+  assert.equal(periods(filtered, time, {}).flatMap((b) => b.rows).length, 1)
+  assert.equal(ages(active, time).flatMap((b) => b.rows).length, 1)
+  assert.equal(stats(active, time, true).avg, 1)
+  assert.equal(actions(closed).length, 0)
+  assert.equal(
+    periods(filtered, time + 7 * day, { period: '7D' }).flatMap(
+      (b) => b.previous,
+    ).length,
+    1,
+  )
+})
+test('multiple deliverables share one stage and inactive parents have no actions', () => {
+  const p = run(
+    apply(
+      undefined,
+      {
+        ...create,
+        fields: { ...create.fields, deliverables: 'Sleeve,Carton' },
+      },
+      'Operator',
+      now,
+    ),
+    upload,
+  )
+  assert.equal(stage(p), 'In review')
+  assert.equal(actions(p).length, 3)
+  for (const state of ['On hold', 'Cancelled'] as const)
+    assert.equal(actions({ ...p, state }).length, 0)
+})
