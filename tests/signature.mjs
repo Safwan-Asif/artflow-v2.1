@@ -15,7 +15,7 @@ try {
     sessionStorage.demoRole = 'Marketing'
     localStorage['sandbox-Marketing-Demo Marketing'] = 'Dark'
   })
-  await page.goto(process.env.ARTFLOW_PREVIEW_URL || 'http://127.0.0.1:5173/')
+  await page.goto(process.env.ARTFLOW_PREVIEW_URL || 'http://127.0.0.1:3000/')
   await page.waitForSelector('.daily h2')
   const capture = async (name, fullPage = false) => {
     await page.mouse.move(1, 1)

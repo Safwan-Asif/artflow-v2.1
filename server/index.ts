@@ -159,9 +159,12 @@ if (dev) {
     res.sendFile('index.html', { root: 'dist' }),
   )
 }
-httpServer.listen(Number(process.env.PORT || 5173), '127.0.0.1', () =>
-  console.log(
-    'ARTFLOW listening',
-    demo ? '· Demo mode' : '· Authentication required',
-  ),
+httpServer.listen(
+  Number(process.env.PORT || 3000),
+  process.env.HOST || '0.0.0.0',
+  () =>
+    console.log(
+      'ARTFLOW listening',
+      demo ? '· Demo mode' : '· Authentication required',
+    ),
 )

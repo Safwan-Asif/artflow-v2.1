@@ -136,28 +136,31 @@ export function boardResults(
   )
   return { matching, board }
 }
+const searchIndex = new WeakMap<Project, string>()
 export function searchable(p: Project, term: string) {
-  const text = [
-    p.id,
-    p.title,
-    p.category,
-    p.brand,
-    p.supplier,
-    p.company,
-    p.sku,
-    ...p.log.map((e) => e.label),
-    ...p.items.flatMap((i) => [
-      i.name,
-      ...i.versions.map((v, j) => v.type + ' v' + (j + 1)),
-    ]),
-  ]
-    .join(' ')
-    .toLowerCase()
-  return term
-    .toLowerCase()
-    .trim()
-    .split(/\s+/)
-    .every((w) => text.includes(w))
+  let text = searchIndex.get(p)
+  if (text === undefined) {
+    text = [
+      p.id,
+      p.title,
+      p.category,
+      p.brand,
+      p.supplier,
+      p.company,
+      p.sku,
+      ...p.log.map((e) => e.label),
+      ...p.items.flatMap((i) => [
+        i.name,
+        ...i.versions.map((v, j) => v.type + ' v' + (j + 1)),
+      ]),
+    ]
+      .join(' ')
+      .toLowerCase()
+    searchIndex.set(p, text)
+  }
+  const clean = term.toLowerCase().trim()
+  if (!clean) return true
+  return clean.split(/\s+/).every((w) => text.includes(w))
 }
 export function turnaround(p: Project, now: number) {
   return p.closed &&

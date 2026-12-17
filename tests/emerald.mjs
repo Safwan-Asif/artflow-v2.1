@@ -19,7 +19,7 @@ try {
     const page = await browser.newPage({ viewport: { width, height } })
     page.setDefaultTimeout(6000)
     page.on('pageerror', (e) => errors.push(e.message))
-    await page.goto(process.env.ARTFLOW_PREVIEW_URL || 'http://127.0.0.1:5173/')
+    await page.goto(process.env.ARTFLOW_PREVIEW_URL || 'http://127.0.0.1:3000/')
     await page.waitForSelector('.diagram')
     await page.waitForTimeout(1600)
     const check = async () => {

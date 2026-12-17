@@ -9,7 +9,7 @@ const browser = await chromium.launch({
 try {
   for (const width of [1440, 390]) {
     const page = await browser.newPage({ viewport: { width, height: 900 } })
-    await page.goto('http://127.0.0.1:5173/?view=Board')
+    await page.goto('http://127.0.0.1:3000/?view=Board')
     await page.waitForSelector('.diagram')
     await page.waitForTimeout(1600)
     const samples = await page.evaluate(async () => {

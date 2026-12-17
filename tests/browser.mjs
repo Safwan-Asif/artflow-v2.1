@@ -154,7 +154,7 @@ try {
   )
   const demo = await browser.newPage({ reducedMotion: 'reduce' })
   demo.setDefaultTimeout(5000)
-  await demo.goto(process.env.ARTFLOW_PREVIEW_URL || 'http://127.0.0.1:5173/')
+  await demo.goto(process.env.ARTFLOW_PREVIEW_URL || 'http://127.0.0.1:3000/')
   await demo.locator('.categories button').filter({ hasText: 'Labels' }).click()
   assert.equal(await demo.locator('.node.source').count(), 1)
   await demo.locator('.node.target').filter({ hasText: 'Quality' }).click()

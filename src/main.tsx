@@ -1,5 +1,6 @@
 import {
   useCallback,
+  useDeferredValue,
   useLayoutEffect,
   useEffect,
   useMemo,
@@ -54,7 +55,7 @@ import { Workflow } from './Forms'
 type Data = { projects: Project[]; user: User; now: number; logo: boolean }
 const role = sessionStorage.getItem('demoRole') || 'Admin'
 const headers = { 'X-Demo-Role': role, 'X-Artflow': '1' }
-const route = location.pathname
+
 const paths = [
   ['/', 'Home', House],
   ['/activity', 'Activity', Activity],
@@ -167,6 +168,8 @@ function Dashboard({
   warning: string
 }) {
   const { projects, user, now, logo } = data
+  const [route, setRoute] = useState(location.pathname)
+  const [showCharts, setShowCharts] = useState(true)
   const [q, setQ] = useState<Query>(read)
   // Only the wide demo opens with a review selected. Never infer a selection in live records.
   const [initial] = useState(() => {
@@ -207,7 +210,11 @@ function Dashboard({
     [projects, q.category],
   )
   const { filtered, active, all } = scope
-  const { board } = useMemo(() => boardResults(scope, q, now), [scope, q, now])
+  const search = useDeferredValue(q.search || '')
+  const { board } = useMemo(
+    () => boardResults(scope, { ...q, search }, now),
+    [scope, q, search, now],
+  )
   const selected = projects.find((p) => p.id === selection)
   const open = useCallback<Open>((p, full) => {
     select(p.id)
@@ -216,6 +223,13 @@ function Dashboard({
   const close = () => {
     show('')
     select('')
+  }
+  function navigate(to: string) {
+    history.pushState({}, '', to)
+    setRoute(location.pathname)
+    setQ(read())
+    close()
+    window.scrollTo(0, 0)
   }
   const display = (
     title: string,
@@ -229,6 +243,7 @@ function Dashboard({
     sessionStorage.intro = 'seen'
     localStorage['visit-' + profile] = String(now)
     const pop = () => {
+      setRoute(location.pathname)
       setQ(read())
       close()
     }
@@ -462,6 +477,18 @@ function Dashboard({
             <a
               key={path}
               href={path}
+              onClick={(e) => {
+                if (
+                  !e.ctrlKey &&
+                  !e.metaKey &&
+                  !e.altKey &&
+                  !e.shiftKey &&
+                  e.button === 0
+                ) {
+                  e.preventDefault()
+                  navigate(path)
+                }
+              }}
               aria-label={label}
               title={label}
               className={route === path ? 'selected' : ''}
@@ -506,6 +533,15 @@ function Dashboard({
               <Bell />
               {changes.length > 0 && <i />}
             </button>
+            {route === '/' && (
+              <button
+                title={showCharts ? 'Hide charts' : 'Show charts'}
+                aria-expanded={showCharts}
+                onClick={() => setShowCharts(!showCharts)}
+              >
+                <ChartNoAxesColumn />
+              </button>
+            )}
             {avatar}
           </div>
         </header>
@@ -563,7 +599,7 @@ function Dashboard({
               </div>
             </div>
           )}
-          {(route === '/' || route === '/analytics') && (
+          {((route === '/' && showCharts) || route === '/analytics') && (
             <>
               <LivingSankey
                 department={q.department}
@@ -605,6 +641,9 @@ function Dashboard({
           )}
           {(route === '/' || route === '/activity') && (
             <Board
+              role={user.role}
+              navigate={navigate}
+              key={route}
               create={marketing ? () => show('create') : undefined}
               board={board}
               q={q}

@@ -1532,3 +1532,219 @@ dialog {
     font-size: 11px;
   }
 }
+
+.board-head {
+  gap: 10px;
+}
+.tools-primary {
+  gap: 8px;
+}
+.board-bar {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+  gap: 8px;
+  align-items: center;
+}
+.board-bar .search {
+  flex: 1 1 200px;
+  max-width: 280px;
+}
+.board-bar .search input {
+  width: 100%;
+}
+.board-bar select {
+  margin-left: auto;
+}
+.your-turn {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 650;
+  background: var(--accent-wash);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  color: var(--accent);
+  white-space: nowrap;
+  width: fit-content;
+}
+.tools .tabs {
+  padding: 0;
+  border-radius: 10px;
+}
+.tools .tabs button,
+.filter-button,
+.toggle-chip {
+  font-size: 13px;
+  height: 34px;
+  padding: 0 12px;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+.filter-button,
+.toggle-chip {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--tray);
+}
+.toggle-chip[aria-pressed='true'],
+.filter-button[aria-pressed='true'] {
+  background: var(--accent-wash);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.filter-fields {
+  margin-top: 10px;
+  justify-content: flex-end;
+}
+.columns h3 .lane-late {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--rejected);
+}
+.columns h3 small {
+  margin-left: auto;
+}
+.columns h3 .lane-late + small {
+  margin-left: 0;
+}
+.lane-body {
+  padding: 10px 2px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.board-fixed .lane-body {
+  max-height: 748px;
+}
+.lane-body > small {
+  display: block;
+  padding: 12px;
+}
+.list {
+  --list-cols: minmax(210px, 2.3fr) minmax(92px, 0.9fr) minmax(105px, 1fr) 84px
+    92px 84px;
+  position: relative;
+  margin-top: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--lane);
+  overflow: hidden;
+}
+.list-head {
+  display: grid;
+  grid-template-columns: var(--list-cols);
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px;
+  background: var(--lane-header);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.list-head .num {
+  text-align: right;
+}
+.list-body {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.board-fixed .list-body {
+  max-height: 372px;
+}
+.list:has(.list-body.has-more)::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 20px;
+  pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--lane));
+}
+.list .card.list-row {
+  display: grid;
+  grid-template-columns: var(--list-cols);
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px;
+  min-height: 62px;
+  margin: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 62px;
+}
+.list .card.list-row:last-child {
+  border-bottom: 0;
+}
+.list .card.list-row:hover {
+  background: var(--tile);
+}
+.list .card.list-row.selected {
+  background: var(--accent-wash) !important;
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.list-row .cell-project {
+  min-width: 0;
+  gap: 12px;
+}
+.list-row .art {
+  width: 38px;
+  height: 42px;
+  border-radius: 7px;
+}
+.list-row .cell-stage,
+.list-row .cell-owner {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 13px;
+}
+.list-row .cell-wait,
+.list-row .cell-deadline {
+  text-align: right;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.list-row .cell-gates {
+  justify-content: flex-start;
+}
+
+@container (max-width:765px) {
+  .list-head {
+    display: none;
+  }
+  .list .card.list-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 12px;
+    padding: 10px 12px;
+  }
+  .list-row .cell-project {
+    grid-column: 1 / -1;
+  }
+  .list-row .cell-stage,
+  .list-row .cell-owner {
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .list-row .cell-wait,
+  .list-row .cell-deadline {
+    font-size: 12px;
+  }
+}
