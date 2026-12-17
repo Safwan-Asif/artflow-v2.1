@@ -13,6 +13,7 @@ import {
   dateInput,
   flows,
   portfolio,
+  rejections,
   summary,
   periods,
   turnaround,
@@ -63,10 +64,7 @@ test('parallel actions reconcile across links, departments and unique projects',
     ],
   )
   assert.equal(
-    flows(all, 'Waiting hours', now + 7 * hour).reduce(
-      (s, l) => s + l.value,
-      0,
-    ),
+    flows(all, 'Waiting Time', now + 7 * hour).reduce((s, l) => s + l.value, 0),
     12,
   )
   assert.equal(flows(all, 'Overdue', now + 5 * hour).length, 0)
@@ -166,4 +164,39 @@ test('multiple deliverables share one stage and inactive parents have no actions
   assert.equal(actions(p).length, 3)
   for (const state of ['On hold', 'Cancelled'] as const)
     assert.equal(actions({ ...p, state }).length, 0)
+})
+
+test('Rework counts every rejected version by reviewer but returns one active card', () => {
+  const p = structuredClone(reviewing)
+  const version = p.items[0].versions[0]
+  version.gates[1].status = 'Rejected'
+  p.items[0].versions.push(
+    structuredClone(version),
+    structuredClone(reviewing.items[0].versions[0]),
+  )
+  const query = { health: 'Rework', department: 'Quality' }
+  const { board, active } = portfolio(
+    [p, { ...p, id: 'closed', closed: now }],
+    query,
+    now,
+  )
+  assert.deepEqual(board, [p])
+  assert.equal(stage(p), 'In review')
+  const links = flows(rejections(active), 'Rework', now)
+  assert.deepEqual(
+    links.map((l) => [l.target, l.value]),
+    [['Quality', 2]],
+  )
+  assert.equal(
+    portfolio([p], { ...query, department: 'Supplier' }, now).board.length,
+    0,
+  )
+})
+test('the last 24 hours before deadline belong to due soon', () => {
+  const count = (health: string, h: number) =>
+    portfolio([reviewing], { health }, now + h * hour).matching.length
+  assert.equal(count('Within deadline', -19), 2)
+  assert.equal(count('Due soon', -18), 2)
+  assert.equal(count('Due soon', 6), 2)
+  assert.equal(count('Overdue', 7), 2)
 })

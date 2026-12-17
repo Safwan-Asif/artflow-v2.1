@@ -77,7 +77,7 @@ try {
     await submit()
   }
   await upload()
-  await page.getByText('2 outstanding actions · 1 project').waitFor()
+  await page.locator('.node.source b').getByText('2', { exact: true }).waitFor()
   await field('reviewer').fill('QA')
   await field('status').selectOption('Rejected')
   await submit()
@@ -157,11 +157,8 @@ try {
   await demo.getByText('Clear all').click()
   await demo.getByText('Ageing', { exact: true }).click()
   await demo.locator('.plot rect:not([height="0"])').first().waitFor()
-  await demo
-    .locator('.tabs button')
-    .filter({ hasText: 'Waiting hours' })
-    .click()
-  await demo.getByText(/cumulative action-hours/).waitFor()
+  await demo.locator('.tabs button').filter({ hasText: 'Waiting Time' }).click()
+  await demo.locator('.node.hours').first().waitFor()
   await demo.locator('aside button[aria-label=Appearance]').click()
   await demo.getByText('Light', { exact: true }).click()
   await demo.reload()

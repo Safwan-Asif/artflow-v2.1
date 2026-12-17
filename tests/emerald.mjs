@@ -131,7 +131,7 @@ try {
       await page.getByRole('button', { name: 'List', exact: true }).click()
       await page.locator('.list .card').first().waitFor()
     }
-    await page.locator('.tabs[data-group=flow] button').last().click()
+    await page.locator('.tabs[data-group=flow] button').nth(2).click()
     await page.waitForTimeout(500)
     await page.mouse.move(1, 1)
     await check()

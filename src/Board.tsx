@@ -1,10 +1,10 @@
-import { useState, useRef, useEffect } from 'react'
-import { motion } from 'motion/react'
+import { memo, useState, useRef, useEffect } from 'react'
 import {
   CircleCheck,
   Clock3,
   CircleX,
   CircleMinus,
+  Plus,
   Funnel,
   ArrowUpRight,
   Search,
@@ -20,7 +20,13 @@ import {
   type Project,
   type Gate,
 } from './domain'
-import { date, duration, type Query, type Filter } from './metrics'
+import {
+  date,
+  duration,
+  matchesHealth,
+  type Query,
+  type Filter,
+} from './metrics'
 import { Artwork, Empty, Tabs } from './ui'
 export function Status({ gate }: { gate?: Gate }) {
   const Icon =
@@ -40,20 +46,20 @@ export function Status({ gate }: { gate?: Gate }) {
   )
 }
 export type Open = (p: Project, full?: boolean) => void
-export function Card({
+const Card = memo(function Card({
   p,
   open,
   now,
   selected,
-  q,
-  index,
+  department,
+  health,
 }: {
   p: Project
   open: Open
   now: number
-  selected?: string
-  q: Query
-  index: number
+  selected: boolean
+  department: string
+  health: string
 }) {
   const timer = useRef<number>(undefined)
   useEffect(() => () => window.clearTimeout(timer.current), [])
@@ -61,23 +67,21 @@ export function Card({
   const blocker =
     pending.find(
       (a) =>
-        (!q.department || q.department === a.gate.owner) &&
-        (q.health !== 'Overdue' || a.gate.due < now),
+        (!department || department === a.gate.owner) &&
+        matchesHealth(a, health, now),
     ) ?? pending[0]
   const item = blocker?.item ?? p.items[0],
     v = current(item)
   const late = blocker && blocker.gate.due < now
   return (
-    <motion.button
-      initial={{ opacity: 0, y: 4 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: Math.min(index, 6) * 0.035 }}
-      className={'card ' + (selected === p.id ? 'selected' : '')}
+    <button
+      className={'card ' + (selected ? 'selected' : '')}
       onClick={(e) => {
         window.clearTimeout(timer.current)
-        if (e.detail === 0) open(p, e.shiftKey)
+        if (e.detail === 0 || matchMedia('(pointer: coarse)').matches)
+          open(p, e.shiftKey)
         else if (e.detail === 1)
-          timer.current = window.setTimeout(() => open(p), 280)
+          timer.current = window.setTimeout(() => open(p), 210)
       }}
       onDoubleClick={() => {
         window.clearTimeout(timer.current)
@@ -88,6 +92,7 @@ export function Card({
         <Artwork project={p} proof={v} />
         <div className="identity">
           <strong>{p.title}</strong>
+          {p.sku && <small>{p.sku}</small>}
           <small>
             {item.name}
             {v ? ' · ' + v.type + ' v' + item.versions.length : ''}
@@ -125,10 +130,11 @@ export function Card({
           </small>
         )}
       </div>
-    </motion.button>
+    </button>
   )
-}
+})
 export function Board({
+  create,
   board,
   q,
   change,
@@ -138,6 +144,7 @@ export function Board({
   selected,
   activity,
 }: {
+  create?: () => void
   board: Project[]
   q: Query
   change: Filter
@@ -165,15 +172,15 @@ export function Board({
   const chips = ['category', 'department', 'health', 'stage', 'search'].filter(
     (k) => q[k],
   )
-  const render = (p: Project, i: number) => (
+  const render = (p: Project) => (
     <Card
       key={p.id}
       p={p}
       open={open}
-      q={q}
+      department={q.department}
+      health={q.health}
       now={now}
-      selected={selected}
-      index={i}
+      selected={selected === p.id}
     />
   )
   return (
@@ -183,6 +190,16 @@ export function Board({
           {activity ? 'Activity' : 'Project board'} <small>{rows.length}</small>
         </h2>
         <div className="row wrap tools">
+          {create && (
+            <button
+              className="primary newProject"
+              aria-label="Create project"
+              onClick={create}
+            >
+              <Plus size={16} />
+              New project
+            </button>
+          )}
           {!activity && (
             <Tabs
               options={['Board', 'List']}
@@ -246,7 +263,8 @@ export function Board({
         <div className="row wrap chips">
           {chips.map((k) => (
             <button key={k} onClick={() => change({ [k]: '' })}>
-              {q[k]} <X size={14} />
+              {k === 'health' && q[k] === 'Rework' ? 'Rejection history' : q[k]}{' '}
+              <X size={14} />
             </button>
           ))}
           <button onClick={clear}>Clear all</button>

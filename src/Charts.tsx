@@ -6,7 +6,9 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   ChartNoAxesGantt,
-  GitFork,
+  Maximize2,
+  Minimize2,
+  RotateCcw,
   Timer,
 } from 'lucide-react'
 import { categories, departments, type Action, type Project } from './domain'
@@ -14,6 +16,8 @@ import {
   ages,
   dateInput,
   flows,
+  rejections,
+  urgency,
   modes,
   periods,
   stats,
@@ -22,7 +26,7 @@ import {
   type Query,
   type Filter,
 } from './metrics'
-import { Badge, Empty, Hint, hues, Tabs } from './ui'
+import { Badge, Empty, Hint, Tabs } from './ui'
 import { SilkRibbon, ribbonPath } from './SilkRibbon'
 type Props = { all: Action[]; now: number; filter: Filter }
 function Details({
@@ -34,6 +38,16 @@ function Details({
   rows: Action[]
   now: number
 }) {
+  if (rows[0]?.gate.status === 'Rejected')
+    return (
+      <Hint title={title}>
+        <span>
+          {rows.length} rejection events ·{' '}
+          {new Set(rows.map((a) => a.project.id)).size} projects
+        </span>
+        <span>All versions of active projects</span>
+      </Hint>
+    )
   const s = summary(rows, now)
   return (
     <Hint title={title}>
@@ -41,7 +55,9 @@ function Details({
         {s.projects} projects · {s.count} actions
       </span>
       <span>
-        {s.within} within deadline · {s.overdue} overdue
+        {s.within} within deadline (
+        {rows.filter((a) => urgency(a, now) === 'Due soon').length} due ≤24h) ·{' '}
+        {s.overdue} overdue
       </span>
       <span>
         Average {s.average} · Oldest {s.oldest}
@@ -51,11 +67,26 @@ function Details({
 }
 type Link = { rows: Action[] }
 type Node = { id: string }
-export function LivingSankey({ all, now, filter }: Props) {
+export function LivingSankey({
+  all,
+  now,
+  filter,
+  activeProjects,
+  department,
+  reset,
+}: Props & {
+  department?: string
+  activeProjects: Project[]
+  reset: () => void
+}) {
   const [mode, set] = useState<Mode>('Workload')
   const [hover, highlight] = useState('')
   const graph = useMemo(() => {
-    const links = flows(all, mode, now)
+    const links = flows(
+      mode === 'Rework' ? rejections(activeProjects) : all,
+      mode,
+      now,
+    )
     if (!links.length) return
     const nodes = [...categories, ...departments]
       .filter((id) => links.some((l) => l.source === id || l.target === id))
@@ -105,13 +136,9 @@ export function LivingSankey({ all, now, filter }: Props) {
     })
     layout.links.sort((a, b) => a.value - b.value)
     return { ...layout, scales, peak: maxValue * unit }
-  }, [all, now, mode])
-  const lead = graph?.nodes
-    .filter((n) => n.depth)
-    .sort((a, b) => b.value! - a.value!)[0]?.id
+  }, [all, now, mode, activeProjects])
   const visible = graph?.links.flatMap((l) => l.rows) ?? []
-  const s = summary(visible, now)
-  const hours = mode === 'Waiting hours'
+  const hours = mode === 'Waiting Time'
   const unit = (v: number) =>
     hours
       ? Intl.NumberFormat('en', {
@@ -127,28 +154,54 @@ export function LivingSankey({ all, now, filter }: Props) {
     onBlur: () => highlight(''),
   })
   const active = graph?.links.find((l) => hover === 'r' + l.index)
+  const selected = department || (active ? (active.target as Node).id : hover)
+  const lead = graph?.nodes.find((n) => n.depth && n.id === selected)?.id
   return (
-    <section className="panel flow">
-      <div className="between row wrap">
-        <div className="row wrap">
-          <h2>
-            <GitFork className="branch" />
-            Living Sankey
-          </h2>
-          <small>
-            {hours
-              ? s.total.toFixed(1) + ' cumulative action-hours'
-              : s.count +
-                (health ? ' overdue' : ' outstanding') +
-                ' actions'}{' '}
-            · {s.projects} {s.projects === 1 ? 'project' : 'projects'}
-          </small>
-        </div>
-        <Tabs options={modes} value={mode} set={set} id="flow" />
+    <section
+      className="panel flow"
+      aria-label="Workflow by category and department"
+    >
+      <div className="row flowControls">
+        <Tabs
+          options={modes}
+          value={mode}
+          set={(m) => {
+            highlight('')
+            set(m)
+          }}
+          id="flow"
+        />
+        <button
+          title="Reset flow and filters"
+          onClick={() => {
+            reset()
+            set('Workload')
+            highlight('')
+          }}
+        >
+          <RotateCcw size={15} />
+        </button>
+        {document.fullscreenEnabled && (
+          <button
+            title="Toggle full screen"
+            onClick={(e) =>
+              document.fullscreenElement
+                ? document.exitFullscreen()
+                : e.currentTarget.closest('section')?.requestFullscreen()
+            }
+          >
+            <Maximize2 size={15} />
+            <Minimize2 size={15} />
+          </button>
+        )}
       </div>
       {!graph ? (
         <Empty>
-          {all.length ? 'No actions in this measure' : 'No outstanding actions'}
+          {mode === 'Rework'
+            ? 'No recorded rejections on active projects'
+            : all.length
+              ? 'No actions in this measure'
+              : 'No outstanding actions'}
         </Empty>
       ) : (
         <div
@@ -162,7 +215,7 @@ export function LivingSankey({ all, now, filter }: Props) {
           <svg
             viewBox="0 0 1000 256"
             preserveAspectRatio="none"
-            aria-label="Outstanding actions by category and owner"
+            aria-label={mode + ' by category and department'}
           >
             {graph.links.map((l) => {
               const a = l.source as Node,
@@ -190,7 +243,7 @@ export function LivingSankey({ all, now, filter }: Props) {
                   {...on(id)}
                   style={{
                     opacity: match ? 1 : 0.12,
-                    transition: 'opacity .2s',
+                    transition: 'opacity .12s',
                   }}
                 >
                   <SilkRibbon {...silk} />
@@ -223,6 +276,7 @@ export function LivingSankey({ all, now, filter }: Props) {
             return (
               <button
                 key={n.id}
+                aria-pressed={left ? undefined : department === n.id}
                 className={
                   'node ' +
                   (hours ? 'hours ' : '') +
@@ -286,6 +340,10 @@ export function Workload({ all, filter, now }: Props) {
           <div className="bars">
             {groups.map(({ owner, rows }) => {
               const s = summary(rows, now)
+              const soon = rows.filter(
+                (a) => urgency(a, now) === 'Due soon',
+              ).length
+              const safe = s.within - soon
               return (
                 <div className="bar" key={owner}>
                   <button onClick={() => filter({ department: owner })}>
@@ -293,16 +351,35 @@ export function Workload({ all, filter, now }: Props) {
                   </button>
                   <div className="track">
                     <motion.div
-                      initial={{ width: 0 }}
+                      initial={false}
+                      transition={{ duration: 0.18 }}
                       animate={{
                         width: (s.count / groups[0].rows.length) * 100 + '%',
                       }}
                     >
-                      {s.within > 0 && (
+                      {safe > 0 && (
                         <button
-                          aria-label={owner + ' workload'}
-                          style={{ background: hues[owner], flex: s.within }}
-                          onClick={() => filter({ department: owner })}
+                          aria-label={owner + ' within deadline'}
+                          style={{
+                            background: 'var(--arctic-blue)',
+                            flex: safe,
+                          }}
+                          onClick={() =>
+                            filter({
+                              department: owner,
+                              health: 'Within deadline',
+                            })
+                          }
+                        />
+                      )}
+                      {soon > 0 && (
+                        <button
+                          className="soon"
+                          style={{ flex: soon }}
+                          aria-label={owner + ' due within 24 hours'}
+                          onClick={() =>
+                            filter({ department: owner, health: 'Due soon' })
+                          }
                         />
                       )}
                       {s.overdue > 0 && (
@@ -325,7 +402,8 @@ export function Workload({ all, filter, now }: Props) {
           </div>
           <small className="legend">
             <i />
-            Within deadline <i className="red" />
+            Within deadline <i className="soon" /> Due ≤24h{' '}
+            <i className="red" />
             Overdue
           </small>
         </>
@@ -346,7 +424,12 @@ export function Trend({ projects, active, q, change, now, show }: TrendProps) {
   const [focus, select] = useState<number>()
   const age = mode === 'Ageing'
   const period = q.period || '30D'
-  const bins = age ? ages(active, now) : periods(projects, now, q)
+  const { from, to } = q
+  const bins = useMemo(
+    () =>
+      age ? ages(active, now) : periods(projects, now, { period, from, to }),
+    [age, active, now, projects, period, from, to],
+  )
   const rows = bins.flatMap((b) => b.rows),
     previous = bins.flatMap((b) => b.previous)
   const info = stats(rows, now, age),
@@ -525,7 +608,7 @@ export function Trend({ projects, active, q, change, now, show }: TrendProps) {
                     d={path(values) || ''}
                     initial={{ pathLength: 0 }}
                     animate={{ pathLength: 1 }}
-                    transition={{ duration: 0.65 }}
+                    transition={{ duration: 0.28 }}
                     stroke="var(--accent-primary)"
                     fill="none"
                     strokeWidth={2.5}

@@ -8,14 +8,22 @@ import {
 } from './domain.ts'
 export const dateInput = (ms: number) =>
   new Date(ms + 3 * hour).toISOString().slice(0, 19)
+const shortDate = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Qatar',
+  month: 'short',
+  day: 'numeric',
+})
+const fullDate = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Qatar',
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+})
 export function date(ms?: number, short = false) {
-  if (!ms) return 'Unavailable'
-  return new Date(ms).toLocaleString('en-GB', {
-    timeZone: 'Asia/Qatar',
-    month: 'short',
-    day: 'numeric',
-    ...(short ? {} : { year: 'numeric', hour: '2-digit', minute: '2-digit' }),
-  })
+  if (!ms || !Number.isFinite(ms)) return 'Unavailable'
+  return (short ? shortDate : fullDate).format(ms)
 }
 export function duration(ms: number) {
   if (!Number.isFinite(ms) || ms < 0) return 'Unknown'
@@ -27,9 +35,37 @@ export function duration(ms: number) {
         Math.floor((ms % day) / hour) +
         'h'
 }
-export const modes = ['Workload', 'Overdue', 'Waiting hours'] as const
+export const modes = ['Workload', 'Overdue', 'Waiting Time', 'Rework'] as const
 export type Mode = (typeof modes)[number]
+// Keep every review decision, including rejections on superseded artwork.
+export function rejections(active: Project[]): Action[] {
+  return active.flatMap((project) =>
+    project.items.flatMap((item) =>
+      item.versions.flatMap((version) =>
+        version.gates
+          .filter((gate) => gate.status === 'Rejected')
+          .map((gate) => ({ project, item, gate })),
+      ),
+    ),
+  )
+}
+export function urgency(a: Action, now: number) {
+  const remaining = a.gate.due - now
+  return remaining < 0
+    ? 'Overdue'
+    : remaining <= 24 * hour
+      ? 'Due soon'
+      : 'Within deadline'
+}
+export function matchesHealth(a: Action, health: string, now: number) {
+  if (!health) return true
+  if (health === 'Rework') return a.gate.status === 'Rejected'
+  if (health === 'Waiting Time' || health === 'Waiting hours')
+    return a.gate.start < now
+  return urgency(a, now) === health
+}
 export function weight(a: Action, mode: Mode, now: number) {
+  if (mode === 'Rework') return Number(a.gate.status === 'Rejected')
   return mode === 'Workload'
     ? 1
     : mode === 'Overdue'
@@ -37,7 +73,7 @@ export function weight(a: Action, mode: Mode, now: number) {
       : Math.max(0, now - a.gate.start) / hour
 }
 export function summary(list: Action[], now: number) {
-  const hours = list.map((a) => weight(a, 'Waiting hours', now))
+  const hours = list.map((a) => weight(a, 'Waiting Time', now))
   const overdue = list.filter((a) => a.gate.due < now).length
   const total = hours.reduce((a, b) => a + b, 0)
   return {
@@ -71,16 +107,25 @@ export function flows(all: Action[], mode: Mode, now: number) {
 export type Query = Record<string, string>
 export type Filter = (fields: Query) => void
 export function portfolio(projects: Project[], q: Query, now: number) {
+  const scope = categoryScope(projects, q.category)
+  return { ...scope, ...boardResults(scope, q, now) }
+}
+export function categoryScope(projects: Project[], category?: string) {
   const unique = [...new Map(projects.map((p) => [p.id, p])).values()]
-  const filtered = unique.filter(
-    (p) => !q.category || p.category === q.category,
-  )
+  const filtered = unique.filter((p) => !category || p.category === category)
   const active = filtered.filter((p) => !p.closed && !p.state)
   const all = active.flatMap(actions)
-  const matching = all.filter(
+  return { filtered, active, all }
+}
+export function boardResults(
+  { filtered, active, all }: ReturnType<typeof categoryScope>,
+  q: Query,
+  now: number,
+) {
+  const matching = (q.health === 'Rework' ? rejections(active) : all).filter(
     (a) =>
       (!q.department || a.gate.owner === q.department) &&
-      (!q.health || weight(a, q.health as Mode, now) > 0),
+      matchesHealth(a, q.health, now),
   )
   const ids = new Set(matching.map((a) => a.project.id))
   const board = filtered.filter(
@@ -89,7 +134,7 @@ export function portfolio(projects: Project[], q: Query, now: number) {
       (!(q.department || q.health) || ids.has(p.id)) &&
       (!q.search || searchable(p, q.search)),
   )
-  return { filtered, active, all, matching, board }
+  return { matching, board }
 }
 export function searchable(p: Project, term: string) {
   const text = [

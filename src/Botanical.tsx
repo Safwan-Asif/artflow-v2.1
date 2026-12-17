@@ -49,31 +49,22 @@ export function Botanical() {
   )
 }
 
-// A neutral slot for absent artwork. Actual uploaded previews always take precedence.
+// Let the browser rasterize one reusable alpha mask instead of painting
+// hundreds of SVG elements per artwork thumbnail.
+const petals = Array.from(
+  { length: 34 },
+  (_, i) =>
+    `<path d="M148 109 Q122 68 149 10 Q184 77 152 109 Z" transform="rotate(${(i * 360) / 34} 150 150)" fill-opacity="${i % 2 ? 0.12 : 0.23}" stroke="black" stroke-width=".85"/>`,
+).join('')
+const seeds = Array.from(
+  { length: 160 },
+  (_, i) =>
+    `<circle cx="${150 + Math.sqrt(i) * 3.35}" cy="150" r="1.5" transform="rotate(${i * 137.5} 150 150)"/>`,
+).join('')
+const mask = encodeURIComponent(
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300">${petals}${seeds}</svg>`,
+)
+const slotStyle = { maskImage: `url("data:image/svg+xml,${mask}")` }
 export function ArtworkSlot() {
-  return (
-    <svg className="slot" viewBox="0 0 300 300" aria-hidden="true">
-      {Array.from({ length: 34 }, (_, i) => (
-        <path
-          key={i}
-          d="M148 109 Q122 68 149 10 Q184 77 152 109 Z"
-          transform={`rotate(${(i * 360) / 34} 150 150)`}
-          fill="currentColor"
-          fillOpacity={i % 2 ? 0.12 : 0.23}
-          stroke="currentColor"
-          strokeWidth=".85"
-        />
-      ))}
-      {Array.from({ length: 160 }, (_, i) => (
-        <circle
-          key={i}
-          cx={150 + Math.sqrt(i) * 3.35}
-          cy="150"
-          r={1.5}
-          transform={`rotate(${i * 137.5} 150 150)`}
-          fill="currentColor"
-        />
-      ))}
-    </svg>
-  )
+  return <span className="slot" style={slotStyle} aria-hidden="true" />
 }
