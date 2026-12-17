@@ -5,3 +5,5 @@ Marketing project dashboard with demo data. See the [development guide](docs/Dev
 With Node.js 24, run `npm ci` and then `npm run dev`.
 
 ![Project dashboard](screenshots/Artflow-Deep-Emerald-Dashboard.png)
+
+<!-- Artflow project documentation -->
