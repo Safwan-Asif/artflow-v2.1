@@ -82,12 +82,13 @@ export function ribbonPath(props: RibbonProps) {
 }
 
 const origins: Record<string, string> = {
+  Analytics: '#52ffd0',
   Labels: '#61ffa6',
   Branding: '#7ae2ba',
   POSM: '#eb9aff',
   Misc: '#a795ff',
 }
-const ends: Record<string, string> = {
+export const ribbonEnds: Record<string, string> = {
   Design: '#c7a3ff',
   Quality: '#8cccff',
   Arabic: '#87eed9',
@@ -155,7 +156,7 @@ export const SilkRibbon = memo(function SilkRibbon(props: RibbonProps) {
 
   const from =
     source === 'Labels' && target === 'Arabic' ? '#9dfd67' : origins[source]
-  const to = gold ? '#ffb731' : ends[target]
+  const to = gold ? '#ffb731' : ribbonEnds[target]
   const energy = width / peak
   const glint = gold
     ? 0.76
@@ -217,8 +218,8 @@ export const SilkRibbon = memo(function SilkRibbon(props: RibbonProps) {
           x1="0"
           x2="1000"
         >
-          <stop offset="0" stopColor={hues[source]} stopOpacity=".38" />
-          <stop offset=".07" stopColor={hues[source]} stopOpacity=".86" />
+          <stop offset="0" stopColor={hues[source] ?? from} stopOpacity=".38" />
+          <stop offset=".07" stopColor={hues[source] ?? from} stopOpacity=".86" />
           <stop
             offset=".93"
             stopColor={

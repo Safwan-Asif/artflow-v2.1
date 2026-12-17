@@ -450,3 +450,36 @@ button:active:not(:disabled, .node, .tick, .card) {
     font-size: 10px;
   }
 }
+
+/* Reserve a stable readout row so hovering a node cannot move the click target. */
+.home-deck .flow-readout {
+  flex: 1 1 0;
+  min-width: 0;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+@container (max-width: 1100px) {
+  .home-deck .flow-readout {
+    flex-basis: 100%;
+    max-width: 100%;
+  }
+}
+@media (max-width: 460px) {
+  .home-deck .top {
+    gap: 4px;
+  }
+  .home-deck .top .actions,
+  .home-deck .top .headline > .row {
+    gap: 4px;
+  }
+  .home-deck .top .actions button {
+    width: 30px;
+    min-width: 30px;
+  }
+  .home-deck .top .headline h1 {
+    font-size: 15px;
+    letter-spacing: 1px;
+  }
+}
