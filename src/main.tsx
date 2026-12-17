@@ -24,6 +24,9 @@ import {
   Search,
   Bell,
   RefreshCw,
+  Plus,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
@@ -205,6 +208,10 @@ function Dashboard({
   const [visit] = useState(Number(localStorage['visit-' + profile]) || now)
   const [intro] = useState(!sessionStorage.intro)
   const marketing = user.role === 'Marketing'
+  const homeDeck = route === '/' && showCharts
+  const [activeSlide, setActiveSlide] = useState<0 | 1>(0)
+  const overviewRef = useRef<HTMLElement>(null)
+  const boardSlideRef = useRef<HTMLElement>(null)
   const scope = useMemo(
     () => categoryScope(projects, q.category),
     [projects, q.category],
@@ -296,15 +303,101 @@ function Dashboard({
     )
     setQ(read())
   }
+  useEffect(() => {
+    const root = document.documentElement
+    root.classList.toggle('home-snap', homeDeck)
+    if (!homeDeck) {
+      setActiveSlide(0)
+      return () => root.classList.remove('home-snap')
+    }
+    const ov = overviewRef.current
+    const bd = boardSlideRef.current
+    if (!ov || !bd) return () => root.classList.remove('home-snap')
+    const ratios = new Map<Element, number>([
+      [ov, 1],
+      [bd, 0],
+    ])
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) ratios.set(e.target, e.intersectionRatio)
+        const ovR = ratios.get(ov) ?? 0
+        const bdR = ratios.get(bd) ?? 0
+        setActiveSlide(bdR > ovR ? 1 : 0)
+      },
+      { threshold: [0, 0.2, 0.45, 0.7, 0.95] },
+    )
+    io.observe(ov)
+    io.observe(bd)
+    let lockUntil = 0
+    const onWheel = (e: WheelEvent) => {
+      if (
+        e.ctrlKey ||
+        !matchMedia('(min-width: 960px) and (min-height: 680px)').matches ||
+        document.querySelector('dialog[open]')
+      )
+        return
+      if (Date.now() < lockUntil) {
+        if (window.scrollY < bd.offsetTop + 20) e.preventDefault()
+        return
+      }
+      const scroller = (e.target as Element | null)?.closest(
+        '.lane-body, .list-body',
+      ) as HTMLElement | null
+      if (scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
+        if (e.deltaY > 0) return
+        if (e.deltaY < 0 && scroller.scrollTop > 2) return
+      }
+      const y = window.scrollY
+      const boardTop = bd.offsetTop
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+      if (y < boardTop * 0.4 && e.deltaY > 18) {
+        e.preventDefault()
+        lockUntil = Date.now() + 620
+        bd.scrollIntoView({
+          block: 'start',
+          behavior: reduced ? 'auto' : 'smooth',
+        })
+      } else if (Math.abs(y - boardTop) <= 44 && e.deltaY < -18) {
+        e.preventDefault()
+        lockUntil = Date.now() + 620
+        ov.scrollIntoView({
+          block: 'start',
+          behavior: reduced ? 'auto' : 'smooth',
+        })
+      }
+    }
+    window.addEventListener('wheel', onWheel, { passive: false })
+    return () => {
+      io.disconnect()
+      window.removeEventListener('wheel', onWheel)
+      root.classList.remove('home-snap')
+    }
+  }, [homeDeck])
+  const scrollToSlide = useCallback((slide: 0 | 1) => {
+    const target = slide === 0 ? overviewRef.current : boardSlideRef.current
+    if (!target) return
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+    target.scrollIntoView({
+      block: 'start',
+      behavior: reduced ? 'auto' : 'smooth',
+    })
+  }, [])
   const clear = () => update({}, true)
   const filterInPlace: Filter = (fields) => {
     update({ stage: '', department: '', health: '', search: '', ...fields })
   }
   const filter: Filter = (fields) => {
     filterInPlace(fields)
-    requestAnimationFrame(() =>
-      document.querySelector('#board')?.scrollIntoView({ block: 'start' }),
-    )
+    requestAnimationFrame(() => {
+      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+      ;(
+        document.querySelector('#board-slide') ??
+        document.querySelector('#board')
+      )?.scrollIntoView({
+        block: 'start',
+        behavior: reduced ? 'auto' : 'smooth',
+      })
+    })
   }
   const changes = filtered.filter((p) =>
     p.log.some((e) => e.recorded > visit && e.recorded <= now),
@@ -506,175 +599,322 @@ function Dashboard({
           {appearance}
         </footer>
       </aside>
-      <div className="workspace">
-        <header className="top row between">
-          <div className="headline">
-            <div className="row">
-              <h1>{title}</h1>
-              {user.demo && (
-                <button className="demo" onClick={() => show('settings')}>
-                  <FlaskConical size={16} />
-                  Demo data
+      {(() => {
+        const topHeader = (
+          <header className="top row between">
+            <div className="headline">
+              <div className="row">
+                <h1>{title}</h1>
+                {user.demo && (
+                  <button className="demo" onClick={() => show('settings')}>
+                    <FlaskConical size={16} />
+                    Demo data
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="row actions">
+              <button
+                className="command"
+                title="Search (Ctrl + K)"
+                aria-label="Search"
+                onClick={() => show('search')}
+              >
+                <Search />
+              </button>
+              <button
+                title="Notifications"
+                aria-label="Notifications"
+                onClick={() => display('Changes since last visit', changes)}
+              >
+                <Bell />
+                {changes.length > 0 && <i />}
+              </button>
+              {route === '/' && (
+                <button
+                  title={showCharts ? 'Hide charts' : 'Show charts'}
+                  aria-expanded={showCharts}
+                  onClick={() => setShowCharts(!showCharts)}
+                >
+                  <ChartNoAxesColumn />
                 </button>
               )}
-            </div>
-          </div>
-          <div className="row actions">
-            <button
-              className="command"
-              title="Search (Ctrl + K)"
-              aria-label="Search"
-              onClick={() => show('search')}
-            >
-              <Search />
-            </button>
-            <button
-              title="Notifications"
-              aria-label="Notifications"
-              onClick={() => display('Changes since last visit', changes)}
-            >
-              <Bell />
-              {changes.length > 0 && <i />}
-            </button>
-            {route === '/' && (
-              <button
-                title={showCharts ? 'Hide charts' : 'Show charts'}
-                aria-expanded={showCharts}
-                onClick={() => setShowCharts(!showCharts)}
-              >
-                <ChartNoAxesColumn />
-              </button>
-            )}
-            {avatar}
-          </div>
-        </header>
-        <main>
-          {warning && (
-            <p role="alert" className="bad">
-              {warning} · Showing last successful snapshot{' '}
-              <button onClick={refresh}>Retry</button>
-            </p>
-          )}
-          {route === '/' && (
-            <>
-              <Brief user={user} now={now} />
-              {!active.length && (
-                <small>No active projects in this view.</small>
+              {marketing && (
+                <button
+                  type="button"
+                  className="primary new-project-pill"
+                  aria-label="New Project"
+                  onClick={() => show('create')}
+                >
+                  <Plus size={16} />
+                  <span>New Project</span>
+                </button>
               )}
-            </>
-          )}
-          {route !== '/master' && (
-            <div className="row between strip">
-              <div className="categories">
-                {['All projects', ...categories].map((c) => {
-                  const Icon = icons[c],
-                    is = (q.category || 'All projects') === c
-                  return (
-                    <button
-                      key={c}
-                      aria-pressed={is}
-                      onClick={() =>
-                        update({
-                          category: c === 'All projects' ? '' : c,
-                          health: '',
-                          department: '',
-                          stage: '',
-                          search: '',
-                        })
-                      }
-                    >
-                      {is && (
-                        <motion.i
-                          layoutId="category"
-                          transition={{ duration: 0.24 }}
-                        />
-                      )}
-                      {c !== 'All projects' && <Icon size={19} />}
-                      {c === 'All projects' ? 'All' : c}
-                      <small>
-                        {c === 'All projects'
-                          ? counts.length
-                          : counts.filter((p) => p.category === c).length}
-                      </small>
-                    </button>
-                  )
-                })}
-              </div>
+              {avatar}
             </div>
-          )}
-          {((route === '/' && showCharts) || route === '/analytics') && (
-            <>
-              <LivingSankey
-                category={q.category}
-                activeHealth={q.health}
+          </header>
+        )
+        const categoryStrip = route !== '/master' && (
+          <div className="row between strip">
+            <div className="categories">
+              {['All projects', ...categories].map((c) => {
+                const Icon = icons[c],
+                  is = (q.category || 'All projects') === c
+                return (
+                  <button
+                    key={c}
+                    aria-pressed={is}
+                    onClick={() =>
+                      update({
+                        category: c === 'All projects' ? '' : c,
+                        health: '',
+                        department: '',
+                        stage: '',
+                        search: '',
+                      })
+                    }
+                  >
+                    {is && (
+                      <motion.i
+                        layoutId="category"
+                        transition={{ duration: 0.24 }}
+                      />
+                    )}
+                    {c !== 'All projects' && <Icon size={19} />}
+                    {c === 'All projects' ? 'All' : c}
+                    <small>
+                      {c === 'All projects'
+                        ? counts.length
+                        : counts.filter((p) => p.category === c).length}
+                    </small>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )
+        const chartsBlock = ((route === '/' && showCharts) ||
+          route === '/analytics') && (
+          <>
+            <LivingSankey
+              category={q.category}
+              activeHealth={q.health}
+              department={q.department}
+              activeProjects={active}
+              reset={clear}
+              all={all}
+              now={now}
+              filter={filterInPlace}
+            />
+            <div className="charts">
+              <Trend
+                projects={filtered}
+                active={active}
+                q={q}
+                now={now}
+                change={update}
+                show={display}
+              />
+              <Workload
                 department={q.department}
-                activeProjects={active}
-                reset={clear}
                 all={all}
                 now={now}
-                filter={filterInPlace}
+                filter={
+                  route === '/'
+                    ? filter
+                    : (f) =>
+                        display(
+                          'Matching projects',
+                          portfolio(
+                            projects,
+                            { category: q.category, ...f },
+                            now,
+                          ).board,
+                        )
+                }
               />
-              <div className="charts">
-                <Trend
-                  projects={filtered}
-                  active={active}
-                  q={q}
-                  now={now}
-                  change={update}
-                  show={display}
-                />
-                <Workload
-                  department={q.department}
-                  all={all}
-                  now={now}
-                  filter={
-                    route === '/'
-                      ? filter
-                      : (f) =>
-                          display(
-                            'Matching projects',
-                            portfolio(
-                              projects,
-                              { category: q.category, ...f },
-                              now,
-                            ).board,
-                          )
-                  }
-                />
-              </div>
-            </>
-          )}
-          {(route === '/' || route === '/activity') && (
-            <Board
-              role={user.role}
-              navigate={navigate}
-              key={route}
-              create={marketing ? () => show('create') : undefined}
-              board={board}
-              q={q}
-              change={update}
-              clear={clear}
-              open={open}
-              now={now}
-              selected={selection}
-              activity={route === '/activity'}
-            />
-          )}
-          {route === '/master' && (
-            <section className="panel results">
-              <h2>Project SKUs</h2>
-              <small>From recorded projects only</small>
-              {projects
-                .filter((p) => p.sku)
-                .map((p) => (
-                  <button key={p.id} onClick={() => open(p, true)}>
-                    {p.sku} · {p.title}
+            </div>
+          </>
+        )
+        const boardBlock = (route === '/' || route === '/activity') && (
+          <Board
+            role={user.role}
+            navigate={navigate}
+            key={route}
+            create={marketing ? () => show('create') : undefined}
+            board={board}
+            q={q}
+            change={update}
+            clear={clear}
+            open={open}
+            now={now}
+            selected={selection}
+            activity={route === '/activity'}
+          />
+        )
+
+        if (homeDeck) {
+          return (
+            <div className="workspace home-deck" data-slide={activeSlide}>
+              <section
+                ref={overviewRef}
+                id="overview-slide"
+                className="home-slide home-slide-overview"
+                aria-label="Command overview"
+              >
+                {topHeader}
+                <div className="home-overview-inner">
+                  {warning && (
+                    <p role="alert" className="bad">
+                      {warning} · Showing last successful snapshot{' '}
+                      <button onClick={refresh}>Retry</button>
+                    </p>
+                  )}
+                  <Brief user={user} now={now} />
+                  {!active.length && (
+                    <small>No active projects in this view.</small>
+                  )}
+                  {categoryStrip}
+                  {chartsBlock}
+                </div>
+                <div className="home-cue-wrap">
+                  <button
+                    type="button"
+                    className="home-next-cue"
+                    onClick={() => scrollToSlide(1)}
+                  >
+                    <ChevronDown size={15} />
+                    <span>
+                      Project board · {board.length}{' '}
+                      {board.length === 1 ? 'project' : 'projects'}
+                    </span>
                   </button>
-                ))}
-            </section>
-          )}
-        </main>
-      </div>
+                </div>
+              </section>
+
+              <main
+                ref={boardSlideRef}
+                id="board-slide"
+                className="home-slide home-slide-board"
+              >
+                <div className="home-slide-bar">
+                  <button
+                    type="button"
+                    className="home-back-cue"
+                    onClick={() => scrollToSlide(0)}
+                  >
+                    <ChevronUp size={15} />
+                    <span>Overview</span>
+                  </button>
+                  <div className="home-mini-cats" aria-label="Filter category">
+                    {['All projects', ...categories].map((c) => {
+                      const is = (q.category || 'All projects') === c
+                      return (
+                        <button
+                          key={c}
+                          type="button"
+                          aria-pressed={is}
+                          onClick={() =>
+                            update({
+                              category: c === 'All projects' ? '' : c,
+                              health: '',
+                              department: '',
+                              stage: '',
+                              search: '',
+                            })
+                          }
+                        >
+                          {c === 'All projects' ? 'All' : c}
+                        </button>
+                      )
+                    })}
+                  </div>
+                  <div className="home-bar-right">
+                    <button
+                      type="button"
+                      className="home-bar-icon"
+                      title="Search (Ctrl + K)"
+                      aria-label="Search"
+                      onClick={() => show('search')}
+                    >
+                      <Search size={15} />
+                    </button>
+                    {marketing && (
+                      <button
+                        type="button"
+                        className="primary new-project-pill"
+                        aria-label="New Project"
+                        onClick={() => show('create')}
+                      >
+                        <Plus size={15} />
+                        <span>New Project</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {boardBlock}
+              </main>
+
+              <nav className="home-dock" aria-label="Home view switcher">
+                <button
+                  type="button"
+                  aria-current={activeSlide === 0 ? 'true' : undefined}
+                  onClick={() => scrollToSlide(0)}
+                >
+                  <i />
+                  <span>Overview</span>
+                </button>
+                <button
+                  type="button"
+                  aria-current={activeSlide === 1 ? 'true' : undefined}
+                  onClick={() => scrollToSlide(1)}
+                >
+                  <i />
+                  <span>Board</span>
+                </button>
+              </nav>
+            </div>
+          )
+        }
+
+        return (
+          <div className="workspace">
+            {topHeader}
+            <main>
+              {warning && (
+                <p role="alert" className="bad">
+                  {warning} · Showing last successful snapshot{' '}
+                  <button onClick={refresh}>Retry</button>
+                </p>
+              )}
+              {route === '/' && (
+                <>
+                  <Brief user={user} now={now} />
+                  {!active.length && (
+                    <small>No active projects in this view.</small>
+                  )}
+                </>
+              )}
+              {categoryStrip}
+              {chartsBlock}
+              {boardBlock}
+              {route === '/master' && (
+                <section className="panel results">
+                  <h2>Project SKUs</h2>
+                  <small>From recorded projects only</small>
+                  {projects
+                    .filter((p) => p.sku)
+                    .map((p) => (
+                      <button key={p.id} onClick={() => open(p, true)}>
+                        {p.sku} · {p.title}
+                      </button>
+                    ))}
+                </section>
+              )}
+            </main>
+          </div>
+        )
+      })()}
       {overlay}
     </div>
   )

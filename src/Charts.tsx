@@ -264,8 +264,10 @@ export function LivingSankey({
               const match = hover
                 ? [id, a.id, b.id].includes(hover)
                 : !lead || lead === b.id
-              const select = () =>
+              const select = () => {
+                highlight('')
                 filter({ category: a.id, department: b.id, health })
+              }
               const label = a.id + ' to ' + b.id + ' · ' + unit(l.value)
               return (
                 <g
@@ -286,7 +288,11 @@ export function LivingSankey({
                     role="button"
                     aria-label={label}
                     tabIndex={0}
-                    onClick={select}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={(e) => {
+                      e.currentTarget.blur()
+                      select()
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault()

@@ -495,9 +495,15 @@ main {
 }
 .diagram path[role] {
   cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
+.diagram svg:focus,
+.diagram g:focus,
+.diagram path:focus,
 .diagram path:focus-visible {
   outline: none;
+}
+.diagram path:focus-visible {
   stroke: var(--accent);
   stroke-opacity: 0.35;
 }
