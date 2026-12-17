@@ -181,6 +181,7 @@ function Table({
 }
 
 export default function Analytics({ projects, now, open, display }: Props) {
+  const [palette, setPalette] = useState(0)
   const [tab, setTab] = useState<Tab>('Overview')
   const [filters, set] = useState<Filters>({})
   const [period, range] = useState('30')
@@ -431,8 +432,25 @@ export default function Analytics({ projects, now, open, display }: Props) {
   const trend = (title: string, measure: Measure = size) => (
     <Trend {...{ title, sets, prev: prior, measure, from, to, show }} />
   )
+  const brandNames = useMemo(
+    () =>
+      groups(all, 'brand')
+        .sort(
+          (a, b) =>
+            count(b[1], 'sku') - count(a[1], 'sku') || a[0].localeCompare(b[0]),
+        )
+        .map(([name]) => name),
+    [all],
+  )
   const brands = (
-    <Brands rows={rows} pick={pick('brand')} chosen={filters.brand} />
+    <Brands
+      names={brandNames}
+      palette={palette}
+      setPalette={setPalette}
+      rows={rows}
+      pick={pick('brand')}
+      chosen={filters.brand}
+    />
   )
   const sla = (
     <Wheel

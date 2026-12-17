@@ -1096,3 +1096,7 @@
     padding-inline: 4px;
   }
 }
+.an-map-controls {
+  display: flex;
+  gap: 6px;
+}

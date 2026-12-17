@@ -241,11 +241,22 @@ function tiles(
         ...tiles(b, x, y + h * ratio, w, h * (1 - ratio)),
       ]
 }
+const brandPalettes = [
+  ['#c5f450', '#9d81ff', '#4bdbef', '#ff819c', '#ffbd45', '#51eca7'],
+  ['#ff885e', '#48e2be', '#ffcb52', '#719cff', '#ff82c6', '#bd99ff'],
+  ['#2551b6', '#ffca42', '#b11762', '#0c7669', '#a87afa', '#ff8e51'],
+]
 export function Brands({
+  names,
+  palette,
+  setPalette,
   rows,
   pick,
   chosen,
 }: {
+  names: string[]
+  palette: number
+  setPalette: (n: number) => void
   rows: Row[]
   pick: Pick
   chosen?: string
@@ -268,24 +279,36 @@ export function Brands({
       span={6}
       icon={<LayoutDashboard />}
       tools={
-        <select
-          aria-label="Treemap measure"
-          value={mode}
-          onChange={(e) => set(e.target.value)}
-        >
-          {['SKU count', 'Active', 'Overdue', 'Rework', 'Turnaround'].map(
-            (m) => (
-              <option key={m}>{m}</option>
-            ),
-          )}
-        </select>
+        <div className="an-map-controls">
+          <select
+            aria-label="Brand colors"
+            value={palette}
+            onChange={(e) => setPalette(Number(e.target.value))}
+          >
+            <option value="0">Pastels</option>
+            <option value="1">Candy</option>
+            <option value="2">Jewel</option>
+          </select>
+          <select
+            aria-label="Treemap measure"
+            value={mode}
+            onChange={(e) => set(e.target.value)}
+          >
+            {['SKU count', 'Active', 'Overdue', 'Rework', 'Turnaround'].map(
+              (m) => (
+                <option key={m}>{m}</option>
+              ),
+            )}
+          </select>
+        </div>
       }
     >
       <div className="an-map">
         {!data.length ? (
           <Blank />
         ) : (
-          tiles(data).map(({ x, y, w, h, name, n, rows }, i) => {
+          tiles(data).map(({ x, y, w, h, name, n, rows }) => {
+            const slot = names.indexOf(name) % brandPalettes[palette].length
             const val = mode === 'Turnaround' ? n.toFixed(1) + 'd' : n
             return (
               <button
@@ -299,17 +322,11 @@ export function Brands({
                   top: y + '%',
                   width: w + '%',
                   height: h + '%',
-                  backgroundColor: [
-                    '#007e74',
-                    '#116eac',
-                    '#4855b5',
-                    '#8746ac',
-                    '#ffc17a',
-                    '#526f7c',
-                    '#a84668',
-                    '#497850',
-                  ][i % 8],
-                  color: i % 8 === 4 ? '#192519' : 'white',
+                  backgroundColor: brandPalettes[palette][slot],
+                  color:
+                    palette === 2 && [0, 2, 3].includes(slot)
+                      ? 'white'
+                      : '#081e1c',
                 }}
               >
                 {w > 7 && h > 12 && (

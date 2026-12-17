@@ -886,16 +886,16 @@ function Dashboard({
                   )}
                 </>
               )}
-          {route === '/analytics' && (
-            <Suspense fallback={<div role="status">Loading analytics…</div>}>
-              <Analytics
-                projects={projects}
-                now={now}
-                open={open}
-                display={display}
-              />
-            </Suspense>
-          )}
+              {route === '/analytics' && (
+                <Suspense fallback={<div role="status">Loading analytics…</div>}>
+                  <Analytics
+                    projects={projects}
+                    now={now}
+                    open={open}
+                    display={display}
+                  />
+                </Suspense>
+              )}
               {route !== '/analytics' && categoryStrip}
               {chartsBlock}
               {boardBlock}

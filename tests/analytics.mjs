@@ -38,7 +38,18 @@ try {
   await page.mouse.move(0, 0)
   assert.equal(await l('.an-pipe .silk.golden').count(), 1)
   await l('.an-filters button').click()
+  const palette = page.getByLabel('Brand colors')
+  const zain = l('.an-map button').filter({ hasText: 'Zain' })
+  const color = () => zain.evaluate((el) => el.style.backgroundColor)
+  const original = await color()
+  await palette.selectOption('2')
+  const jewel = await color()
+  assert.notEqual(original, jewel)
   await tab('Portfolio')
+  assert.equal(await color(), jewel)
+  await zain.click()
+  assert.equal(await color(), jewel)
+  await zain.click()
   await l('.an-map button').filter({ hasText: 'Al Rai' }).click()
   assert.equal(
     await page.getByLabel('Brand', { exact: true }).inputValue(),
