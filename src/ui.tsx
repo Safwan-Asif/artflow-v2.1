@@ -182,21 +182,23 @@ export function Modal({
       }}
     >
       <section>
-        <header className="row between">
-          <h2>{title}</h2>
-          {expand && (
-            <button
-              title="Open full project"
-              aria-label="Expand inspector"
-              onClick={expand}
-            >
-              <Maximize2 />
+        {variant !== 'ios-sheet' && (
+          <header className="row between">
+            <h2>{title}</h2>
+            {expand && (
+              <button
+                title="Open full project"
+                aria-label="Expand inspector"
+                onClick={expand}
+              >
+                <Maximize2 />
+              </button>
+            )}
+            <button aria-label="Close" onClick={close}>
+              <X />
             </button>
-          )}
-          <button aria-label="Close" onClick={close}>
-            <X />
-          </button>
-        </header>
+          </header>
+        )}
         {children}
       </section>
     </dialog>

@@ -116,10 +116,15 @@ app.post('/api/projects', express.json({ limit: '12mb' }), (req, res) => {
       c,
       res.locals.user.name,
     )
-    if (c.kind === 'upload' && c.file) {
-      const id = current(p.items[c.item!])!.file!
-      storeFile(id, c.file)
-      if (c.thumb) storeFile(id + '-thumb', c.thumb, true)
+    if ((c.kind === 'upload' || c.kind === 'create') && c.file) {
+      const id =
+        c.kind === 'upload'
+          ? current(p.items[c.item!])?.file
+          : p.items.map((i) => current(i)).find((v) => v?.file)?.file
+      if (id) {
+        storeFile(id, c.file)
+        if (c.thumb) storeFile(id + '-thumb', c.thumb, true)
+      }
     }
     save.run(p.id, JSON.stringify(p))
     db.exec('COMMIT')

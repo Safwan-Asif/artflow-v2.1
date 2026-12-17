@@ -47,6 +47,35 @@ export type Entry = {
   item?: number
   version?: number
 }
+export type WorkflowType =
+  | 'artwork'
+  | 'digital_proof'
+  | 'cromalin'
+  | 'cylinder_proof'
+export type PriorityLevel = 'Normal' | 'High' | 'Urgent'
+export type ApproverInfo = {
+  userId?: string
+  userName: string
+  email?: string
+}
+export type WorkflowMeta = {
+  workflowType: WorkflowType
+  artworkSubtype?: 'New' | 'Modify'
+  proofSubtype?: 'New' | 'Revision'
+  priority: PriorityLevel
+  packSize?: string
+  stageVersion: string
+  productCategory?: string
+  artworkChannel: string
+  subStatus: 'awaiting_design_upload' | 'in_parallel_review'
+  referenceCode: string
+  selectedReviewDepts: Owner[]
+  assignedApprovers?: Partial<Record<Owner, ApproverInfo>>
+  attachmentFileName?: string
+  attachmentLink?: string
+  remarks?: string
+  initiator?: string
+}
 export type Project = {
   id: string
   title: string
@@ -65,6 +94,7 @@ export type Project = {
   signed?: number
   communicated?: number
   state?: 'On hold' | 'Cancelled'
+  workflow?: WorkflowMeta
 }
 export type Action = { project: Project; gate: Gate; item?: Item }
 export type Command = {
@@ -76,6 +106,7 @@ export type Command = {
   owners?: Owner[]
   file?: string
   thumb?: string
+  meta?: Partial<WorkflowMeta>
 }
 export function current(item: Item) {
   return item.versions.at(-1)
@@ -111,7 +142,22 @@ export function actions(p: Project): Action[] {
   for (const item of p.items) {
     const v = current(item)
     if (!v) {
-      marketing(p.registered, item)
+      if (p.workflow?.workflowType === 'artwork') {
+        pending.push({
+          project: p,
+          item,
+          gate: {
+            owner: 'Design',
+            status: 'Pending',
+            start: p.registered,
+            due: p.deadline,
+            reviewer:
+              p.workflow.assignedApprovers?.Design?.userName || 'Nazir Abbas',
+          },
+        })
+      } else {
+        marketing(p.registered, item)
+      }
       continue
     }
     for (const gate of [...v.gates, v.correction])
@@ -165,7 +211,8 @@ export function apply(
   if (c.kind === 'create') {
     const category = required('category') as Category
     requireValid(categories.includes(category), 'Invalid category')
-    const items = required('deliverables')
+    const rawDeliverables = value('deliverables') || value('packSize') || 'Master artwork'
+    const items = rawDeliverables
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
@@ -173,23 +220,118 @@ export function apply(
       items.length && new Set(items).size === items.length,
       'Enter distinct deliverables',
     )
+    const meta = c.meta
+    const priority: PriorityLevel =
+      meta?.priority === 'Urgent' || meta?.priority === 'High'
+        ? meta.priority
+        : 'Normal'
+    const slaHours =
+      priority === 'Urgent' ? 12 : priority === 'High' ? 24 : 48
+    const received = value('received') ? time('received', 1) : now
+    const deadline = value('deadline')
+      ? time('deadline', now, Infinity)
+      : now + slaHours * hour
+    const id = crypto.randomUUID()
+    const year = new Date(now + 3 * hour).getUTCFullYear()
+    const refSeq = String((parseInt(id.slice(0, 4), 16) % 900) + 100)
+    const referenceCode = meta?.referenceCode || `WF-${year}-${refSeq}`
+    const wfType = meta?.workflowType
+    const depts = (
+      meta?.selectedReviewDepts?.length
+        ? meta.selectedReviewDepts
+        : c.owners ?? []
+    ).filter((o) => departments.includes(o))
+    if (wfType && wfType !== 'artwork') {
+      requireValid(depts.length > 0, 'Select at least one review department')
+    }
+    const proofLabelMap: Record<WorkflowType, string> = {
+      artwork: 'Artwork',
+      digital_proof: 'Digital Proof',
+      cromalin: 'Cromalin Proof',
+      cylinder_proof: 'Cylinder Proof',
+    }
+    const isParallelProof = !!wfType && wfType !== 'artwork'
+    const sharedFileId = isParallelProof && c.file ? crypto.randomUUID() : undefined
     const p: Project = {
-      id: crypto.randomUUID(),
+      id,
       title: required('title'),
       company: value('company'),
       brand: value('brand'),
       sku: value('sku'),
       supplier: value('supplier'),
-      urgent: f.urgent === 'on',
+      urgent: f.urgent === 'on' || priority === 'Urgent' || priority === 'High',
       category,
       registered: Math.floor(now / 1000) * 1000,
-      received: time('received', 1),
-      deadline: time('deadline', now, Infinity),
-      items: items.map((name) => ({ name, versions: [] })),
+      received,
+      deadline,
+      items: items.map((name) => ({
+        name,
+        versions: isParallelProof
+          ? [
+              {
+                at: now,
+                type: proofLabelMap[wfType] + (meta?.proofSubtype ? ` (${meta.proofSubtype})` : ''),
+                ...(sharedFileId
+                  ? {
+                      file: sharedFileId,
+                      image: c.file?.startsWith('data:image/'),
+                      thumbnail: !!c.thumb,
+                    }
+                  : {}),
+                gates: depts.map((owner) => ({
+                  owner,
+                  start: now,
+                  due: now + slaHours * hour,
+                  status: 'Pending' as const,
+                  reviewer: meta?.assignedApprovers?.[owner]?.userName,
+                })),
+              },
+            ]
+          : [],
+      })),
       log: [],
+      ...(wfType
+        ? {
+            workflow: {
+              workflowType: wfType,
+              artworkSubtype: meta?.artworkSubtype,
+              proofSubtype: meta?.proofSubtype,
+              priority,
+              packSize: meta?.packSize || value('packSize') || undefined,
+              stageVersion: meta?.stageVersion || 'v.1',
+              productCategory:
+                meta?.productCategory || value('productCategory') || undefined,
+              artworkChannel: meta?.artworkChannel || category,
+              subStatus: isParallelProof
+                ? 'in_parallel_review'
+                : 'awaiting_design_upload',
+              referenceCode,
+              selectedReviewDepts: depts,
+              assignedApprovers: meta?.assignedApprovers,
+              attachmentFileName: meta?.attachmentFileName,
+              attachmentLink: meta?.attachmentLink,
+              remarks: meta?.remarks || value('remarks') || undefined,
+              initiator: operator,
+            },
+          }
+        : {}),
     }
     log(p, 'Procurement request received', p.received)
-    log(p, 'Project registered')
+    log(
+      p,
+      wfType ? `Project registered · ${referenceCode}` : 'Project registered',
+    )
+    if (p.sku) log(p, `SKU registered · ${p.sku}`)
+    if (wfType === 'artwork') {
+      const designer =
+        meta?.assignedApprovers?.Design?.userName || 'Nazir Abbas'
+      log(p, `Routed to Design Studio · ${designer}`)
+    } else if (isParallelProof) {
+      log(p, `Review requested · ${depts.join(', ')}`, now, 0, 1)
+    }
+    if (p.workflow?.remarks) {
+      log(p, `Briefing · ${p.workflow.remarks}`)
+    }
     return p
   }
   requireValid(

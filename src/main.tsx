@@ -51,7 +51,7 @@ import { icons, Empty, Modal, Tabs } from './ui'
 import { LivingSankey, Trend, Workload } from './Charts'
 import { Inspector } from './Inspector'
 import { Board, type Open } from './Board'
-import { Workflow } from './Forms'
+import { NewProjectWizard } from './NewProjectWizard'
 type Data = { projects: Project[]; user: User; now: number; logo: boolean }
 const role = sessionStorage.getItem('demoRole') || 'Admin'
 const headers = { 'X-Demo-Role': role, 'X-Artflow': '1' }
@@ -384,10 +384,13 @@ function Dashboard({
         </div>
       </Modal>
     )
-  if (modal === 'create')
+  if (modal === 'create' && marketing)
     overlay = (
-      <Modal title="New request" close={close}>
-        <Workflow
+      <Modal title="New request" variant="ios-sheet" close={close}>
+        <NewProjectWizard
+          userName={user.name}
+          projects={projects}
+          close={close}
           save={async (c) => {
             const p = await save(c)
             clear()

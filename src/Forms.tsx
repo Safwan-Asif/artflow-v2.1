@@ -11,7 +11,7 @@ import {
 } from './domain'
 import { dateInput } from './metrics'
 export type Save = (c: Command) => Promise<void>
-async function attachment(file: File) {
+export async function attachment(file: File) {
   if (file.size > 8 * 1024 * 1024)
     throw Error('Maximum attachment size is 8 MB')
   const data = await new Promise<string>((resolve, reject) => {

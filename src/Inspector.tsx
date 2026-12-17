@@ -166,10 +166,22 @@ export function Inspector({
           {full && (
             <>
               <small>
-                {[p.company, p.brand, p.category, p.sku, p.supplier]
+                {[
+                  p.workflow?.referenceCode,
+                  p.company,
+                  p.brand,
+                  p.category,
+                  p.workflow?.productCategory,
+                  p.workflow?.packSize,
+                  p.sku,
+                  p.supplier,
+                ]
                   .filter(Boolean)
                   .join(' · ')}
               </small>
+              {p.workflow?.remarks && (
+                <small className="remarks">{p.workflow.remarks}</small>
+              )}
               <small>{p.id}</small>
             </>
           )}
@@ -213,6 +225,11 @@ export function Inspector({
               <FileText size={16} />
               Open original
             </a>
+          ) : p.workflow?.attachmentLink ? (
+            <a href={p.workflow.attachmentLink} target="_blank" rel="noreferrer">
+              <FileText size={16} />
+              {p.workflow.attachmentFileName || 'Open linked attachment'}
+            </a>
           ) : (
             full && <small>No attachment available</small>
           )}
@@ -247,7 +264,7 @@ export function Inspector({
               <div
                 className={g.status}
                 title={[
-                  g.reviewer,
+                  g.reviewer || p.workflow?.assignedApprovers?.[g.owner]?.userName,
                   g.end ? date(g.end) : 'Due ' + date(g.due),
                   g.operator,
                 ]
@@ -256,9 +273,11 @@ export function Inspector({
               >
                 {g.status}
                 <small>{g.end ? date(g.end) : 'Due ' + date(g.due)}</small>
-                {g.reviewer && (
+                {(g.reviewer || p.workflow?.assignedApprovers?.[g.owner]?.userName) && (
                   <small>
-                    {g.reviewer} · recorded by {g.operator}
+                    {g.reviewer
+                      ? `${g.reviewer} · recorded by ${g.operator}`
+                      : `Assigned · ${p.workflow?.assignedApprovers?.[g.owner]?.userName}`}
                   </small>
                 )}
               </div>
