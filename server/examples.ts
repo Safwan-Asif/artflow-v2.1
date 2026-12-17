@@ -67,14 +67,51 @@ export function examples(now: number) {
     const start = closed ? registered + hour : now - ((i % 7) + 1) * 5 * hour
     const due = start + 24 * hour
     const operator = 'Demo Marketing'
+    const slot = i % names.length
+    const group = [
+      0, 1, 0, 2, 0, 3, 1, 4, 5, 1, 0, 3, 1, 2, 0, 0, 1, 1, 0, 4, 0, 2, 1, 5,
+    ][slot]
+    const workflowType = (
+      [
+        'artwork',
+        'digital_proof',
+        'digital_proof',
+        'artwork',
+        'cromalin',
+        'cylinder_proof',
+        'artwork',
+      ] as const
+    )[i % 7]
     const p: Project = {
       id: 'DEMO-' + (100 + i),
       category,
       title,
-      company: 'Demo company',
-      brand: 'Sample range',
-      sku: 'EX-' + i,
-      supplier: 'Example supplier',
+      company: ['QFI', 'QFI', 'QFM', 'QBake', 'Dandy', 'QFM'][group],
+      brand: ['Al Rai', 'Zain', 'QFM', 'QBake', 'Dandy', 'Daily'][group],
+      sku: 'EX-' + slot,
+      supplier: [
+        'Gulf Print',
+        'PackArt',
+        'Doha Packaging',
+        'Qatar Labels',
+        'Flexo Tech',
+      ][i % 5],
+      workflow: {
+        workflowType,
+        artworkSubtype:
+          workflowType === 'artwork' ? (i % 2 ? 'Modify' : 'New') : undefined,
+        priority: i % 6 === 2 ? 'Urgent' : 'Normal',
+        stageVersion: 'v.1',
+        artworkChannel: category,
+        packSize: title.match(/[\d.]+ (?:L|ml)/)?.[0],
+        productCategory: category === 'Labels' ? 'Edible oils' : category,
+        subStatus:
+          owners.length || closed
+            ? 'in_parallel_review'
+            : 'awaiting_design_upload',
+        selectedReviewDepts: owners,
+        referenceCode: 'EXAMPLE-' + i,
+      },
       urgent: i % 6 === 2,
       registered,
       received: registered - 6 * hour,
@@ -110,7 +147,12 @@ export function examples(now: number) {
       })
       p.items[0].versions.push({
         sample: 'current',
-        type: i % 3 ? 'Digital proof' : 'Artwork',
+        type: {
+          digital_proof: 'Digital proof',
+          artwork: 'Artwork',
+          cromalin: 'Cromalin',
+          cylinder_proof: 'Cylinder proof',
+        }[workflowType],
         at: start,
         gates,
         correction: rejected
@@ -145,6 +187,62 @@ export function examples(now: number) {
         })
     }
     if (closed) {
+      if (i % 5 === 2 || i % 11 === 0) {
+        const owner = departments[i % 4]
+        const sent = registered + 0.5 * hour
+        const revised =
+          registered +
+          Math.min((closed - registered) / 2, (4 + (i % 18)) * hour)
+        const proof = p.items[0].versions[0]
+        for (const g of proof.gates) {
+          g.start = revised
+          g.end = revised + hour
+          g.due = revised + day
+        }
+        proof.at = revised
+        p.log = p.log.slice(0, 1)
+        p.items[0].versions.unshift({
+          type: proof.type,
+          at: registered,
+          gates: [
+            {
+              owner,
+              start: registered,
+              due: registered + day,
+              end: sent,
+              status: 'Rejected',
+            },
+          ],
+          correction: {
+            owner: 'Supplier',
+            start: sent,
+            due: sent + 12 * hour,
+            end: revised,
+            status: 'Approved',
+          },
+        })
+        p.log.push(
+          {
+            at: sent,
+            recorded: sent,
+            operator,
+            label: owner + ' rejected · Demo reviewer — Check layout',
+          },
+          {
+            at: revised,
+            recorded: revised,
+            operator,
+            label: 'Revision uploaded',
+          },
+        )
+        for (const gate of proof.gates)
+          p.log.push({
+            at: gate.end!,
+            recorded: gate.end!,
+            operator,
+            label: gate.owner + ' approved',
+          })
+      }
       p.signed = closed - hour
       p.communicated = closed - hour / 2
       p.log.push({

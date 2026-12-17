@@ -32,6 +32,7 @@ import '@fontsource-variable/inter/index.css'
 import './style.css'
 import './emerald.css'
 import './signature.css'
+import { lazy, Suspense } from 'react'
 import { Brief } from './Brief'
 import { Botanical } from './Botanical'
 import {
@@ -44,7 +45,6 @@ import {
 import {
   categoryScope,
   boardResults,
-  portfolio,
   date,
   searchable,
   type Filter,
@@ -55,6 +55,7 @@ import { LivingSankey, Trend, Workload } from './Charts'
 import { Inspector } from './Inspector'
 import { Board, type Open } from './Board'
 import { NewProjectWizard } from './NewProjectWizard'
+const Analytics = lazy(() => import('./Analytics'))
 type Data = { projects: Project[]; user: User; now: number; logo: boolean }
 const role = sessionStorage.getItem('demoRole') || 'Admin'
 const headers = { 'X-Demo-Role': role, 'X-Artflow': '1' }
@@ -406,7 +407,9 @@ function Dashboard({
   const counts = projects.filter((p) => !p.closed && !p.state)
   const inspector = modal === 'inspector' && !!selected
   const title =
-    route === '/' ? 'ARTFLOW' : paths.find((p) => p[0] === route)?.[1]
+    route === '/' || route === '/analytics'
+      ? 'ARTFLOW'
+      : paths.find((p) => p[0] === route)?.[1]
   const appearance = (
     <button
       title="Appearance"
@@ -694,8 +697,7 @@ function Dashboard({
             </div>
           </div>
         )
-        const chartsBlock = ((route === '/' && showCharts) ||
-          route === '/analytics') && (
+        const chartsBlock = (route === '/' && showCharts) && (
           <>
             <LivingSankey
               category={q.category}
@@ -720,19 +722,7 @@ function Dashboard({
                 department={q.department}
                 all={all}
                 now={now}
-                filter={
-                  route === '/'
-                    ? filter
-                    : (f) =>
-                        display(
-                          'Matching projects',
-                          portfolio(
-                            projects,
-                            { category: q.category, ...f },
-                            now,
-                          ).board,
-                        )
-                }
+                filter={filter}
               />
             </div>
           </>
@@ -896,7 +886,17 @@ function Dashboard({
                   )}
                 </>
               )}
-              {categoryStrip}
+          {route === '/analytics' && (
+            <Suspense fallback={<div role="status">Loading analytics…</div>}>
+              <Analytics
+                projects={projects}
+                now={now}
+                open={open}
+                display={display}
+              />
+            </Suspense>
+          )}
+              {route !== '/analytics' && categoryStrip}
               {chartsBlock}
               {boardBlock}
               {route === '/master' && (

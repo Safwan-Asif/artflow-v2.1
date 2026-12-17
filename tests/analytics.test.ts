@@ -1,0 +1,114 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  count,
+  csv,
+  departmentsOf,
+  firstPass,
+  groups,
+  matches,
+  record,
+  unknown,
+} from '../src/analytics.ts'
+import { day, hour, type Project } from '../src/domain.ts'
+const now = Date.UTC(2026, 0, 15)
+const p: Project = {
+  id: 'T1',
+  title: 'Oil',
+  category: 'Labels',
+  registered: now - day,
+  received: now - 2 * day,
+  deadline: now + 2 * day,
+  brand: 'Brand',
+  sku: 'SKU',
+  company: 'Co',
+  supplier: '',
+  urgent: false,
+  items: [
+    {
+      name: 'Label',
+      versions: [
+        {
+          type: 'Artwork',
+          at: now - day,
+          gates: [
+            {
+              owner: 'Quality',
+              status: 'Pending',
+              start: now - day,
+              due: now - hour,
+            },
+            {
+              owner: 'Arabic',
+              status: 'Pending',
+              start: now - day,
+              due: now + day,
+            },
+          ],
+        },
+      ],
+    },
+  ],
+  log: [],
+}
+test('parallel actions count once in SLA and separately in workload', () => {
+  const r = record(p, now)
+  assert.equal(r.health, 'Overdue')
+  assert.equal(r.pending.length, 2)
+  assert.deepEqual(
+    departmentsOf([r]).map((d) => d.pending.length),
+    [1, 1],
+  )
+  assert.equal(record({ ...p, state: 'Cancelled' }, now).health, 'Inactive')
+  assert.equal(
+    record(
+      { ...p, items: [{ name: 'Label', versions: [] }], deadline: now + day },
+      now,
+    ).health,
+    'Due soon',
+  )
+})
+test('brand filters intersect with supplier and department and distinct SKUs exclude missing codes', () => {
+  const rows = [p, { ...p, id: 'T2' }, { ...p, id: 'T3', sku: '' }].map((r) =>
+    record(r, now),
+  )
+  assert.equal(count(rows, 'sku'), 1)
+  assert.equal(groups(rows, 'brand')[0][1].length, 3)
+  assert.ok(
+    matches(rows[0], {
+      brand: 'Brand',
+      supplier: unknown,
+      department: 'Quality',
+    }),
+  )
+  assert.ok(!matches(rows[0], { brand: 'Brand', supplier: 'Other' }))
+})
+test('first pass includes signed reviewed workflows and examines historical rejections', () => {
+  const proof = p.items[0].versions[0]
+  const signed = { ...p, signed: now - hour, closed: now }
+  const approved = {
+    ...proof,
+    gates: proof.gates.map((g) => ({
+      ...g,
+      status: 'Approved' as const,
+      end: now - hour,
+    })),
+  }
+  const rejected = {
+    ...proof,
+    gates: [
+      { ...proof.gates[0], status: 'Rejected' as const, end: now - 2 * hour },
+    ],
+  }
+  const rows = [[approved], [rejected, approved]].map((versions) =>
+    record({ ...signed, items: [{ name: 'Label', versions }] }, now),
+  )
+  assert.equal(firstPass([...rows, record(p, now)]), '50%')
+  assert.equal(rows[1].rejects.length, 1)
+  assert.equal(rows[1].revisions, 1)
+  assert.equal(rows[1].days, 2)
+  assert.equal(firstPass([]), '—')
+})
+test('CSV quotes cells and protects spreadsheet formulas', () => {
+  assert.equal(csv([['=1+2', 'A"B', 1]]), '"\'=1+2","A""B","1"')
+})
