@@ -11,7 +11,7 @@ try {
   page.on('console', (msg) => {
     if (msg.type() === 'error') console.log(msg.text())
   })
-  await page.goto('http://127.0.0.1:5173/')
+  await page.goto(process.env.ARTFLOW_PREVIEW_URL || 'http://127.0.0.1:5173/')
   await page.waitForSelector('.diagram', { timeout: 12000 })
   await page.waitForTimeout(1500)
   // Check the entire workspace without a selected project. The wide

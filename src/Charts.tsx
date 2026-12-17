@@ -159,6 +159,7 @@ export function LivingSankey({
   return (
     <section
       className="panel flow"
+      data-mode={mode}
       aria-label="Workflow by category and department"
     >
       <div className="row flowControls">
@@ -206,6 +207,23 @@ export function LivingSankey({
       ) : (
         <div
           className="diagram"
+          onPointerMove={(e) => {
+            if (
+              e.pointerType !== 'mouse' ||
+              !(e.target instanceof SVGPathElement)
+            )
+              return
+            const diagram = e.currentTarget
+            const tip = diagram.querySelector<HTMLElement>(':scope > .hint')
+            if (!tip) return
+            const box = diagram.getBoundingClientRect()
+            const x = Math.max(0, Math.min(box.width, e.clientX - box.left))
+            tip.style.left = x + 'px'
+            tip.style.top =
+              (e.clientY - box.top > box.height / 2
+                ? e.clientY - box.top - tip.offsetHeight / 2 - 15
+                : e.clientY - box.top + tip.offsetHeight / 2 + 15) + 'px'
+          }}
           style={
             {
               '--owners': graph.nodes.filter((n) => n.depth).length,
@@ -213,6 +231,12 @@ export function LivingSankey({
           }
         >
           <svg
+            style={{
+              animationName:
+                mode === 'Overdue' || mode === 'Rework'
+                  ? 'flow-change'
+                  : 'flow-in',
+            }}
             viewBox="0 0 1000 256"
             preserveAspectRatio="none"
             aria-label={mode + ' by category and department'}
@@ -233,7 +257,9 @@ export function LivingSankey({
                 startScale: graph.scales[0],
                 endScale: graph.scales[1],
               }
-              const match = !hover || [id, a.id, b.id].includes(hover)
+              const match = hover
+                ? [id, a.id, b.id].includes(hover)
+                : !lead || lead === b.id
               const select = () =>
                 filter({ category: a.id, department: b.id, health })
               const label = a.id + ' to ' + b.id + ' · ' + unit(l.value)
@@ -242,7 +268,7 @@ export function LivingSankey({
                   key={a.id + b.id}
                   {...on(id)}
                   style={{
-                    opacity: match ? 1 : 0.12,
+                    opacity: match ? 1 : hover ? 0.15 : 0.38,
                     transition: 'opacity .12s',
                   }}
                 >
@@ -316,7 +342,12 @@ export function LivingSankey({
     </section>
   )
 }
-export function Workload({ all, filter, now }: Props) {
+export function Workload({
+  all,
+  filter,
+  now,
+  department,
+}: Props & { department?: string }) {
   const groups = departments
     .map((owner) => ({
       owner,
@@ -345,8 +376,13 @@ export function Workload({ all, filter, now }: Props) {
               ).length
               const safe = s.within - soon
               return (
-                <div className="bar" key={owner}>
+                <div
+                  className="bar"
+                  data-picked={department === owner}
+                  key={owner}
+                >
                   <button onClick={() => filter({ department: owner })}>
+                    <Badge name={owner} />
                     {owner}
                   </button>
                   <div className="track">
@@ -465,6 +501,9 @@ export function Trend({ projects, active, q, change, now, show }: TrendProps) {
     .y1((v) => y(v!))
     .curve(curveMonotoneX)
   const values = data.map((b) => b.value)
+  const best = age
+    ? null
+    : Math.min(...values.filter((v): v is number => v !== null))
   const today = dateInput(now).slice(0, 10)
   return (
     <section className="panel trend">
@@ -558,8 +597,18 @@ export function Trend({ projects, active, q, change, now, show }: TrendProps) {
               viewBox="0 0 600 110"
               preserveAspectRatio="none"
               aria-hidden
-              key={period + mode + q.category}
+              key={period + mode + q.category + (q.from || '') + (q.to || '')}
             >
+              {focus !== undefined && data[focus] && (
+                <line
+                  x1={x(focus)}
+                  x2={x(focus)}
+                  y1="0"
+                  y2="103"
+                  stroke="var(--muted)"
+                  strokeDasharray="3 4"
+                />
+              )}
               <defs>
                 <linearGradient id="shade" x2="0" y2="1">
                   <stop stopColor="var(--accent-primary)" stopOpacity=".98" />
@@ -597,7 +646,12 @@ export function Trend({ projects, active, q, change, now, show }: TrendProps) {
                 ))
               ) : (
                 <>
-                  <path d={under(values) || ''} fill="url(#shade)" />
+                  <motion.path
+                    initial={false}
+                    animate={{ d: under(values) || '' }}
+                    transition={{ duration: 0.25 }}
+                    fill="url(#shade)"
+                  />
                   <path
                     d={path(data.map((b) => b.old)) || ''}
                     className="comparison"
@@ -635,9 +689,11 @@ export function Trend({ projects, active, q, change, now, show }: TrendProps) {
                           r={
                             focus === i
                               ? 5
-                              : !data[i - 1]?.value && !data[i + 1]?.value
-                                ? 3
-                                : 0
+                              : b.value === best
+                                ? 3.5
+                                : !data[i - 1]?.value && !data[i + 1]?.value
+                                  ? 3
+                                  : 0
                           }
                           fill="var(--accent-primary)"
                         />
@@ -677,6 +733,9 @@ export function Trend({ projects, active, q, change, now, show }: TrendProps) {
                 {i === focus && (
                   <Hint title={b.label}>
                     <span>{b.rows.length} projects</span>
+                    {best !== null && b.value === best && (
+                      <span>Fastest mean turnaround</span>
+                    )}
                     {!age && (
                       <>
                         <span>

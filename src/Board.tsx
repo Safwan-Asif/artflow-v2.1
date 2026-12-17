@@ -4,6 +4,7 @@ import {
   Clock3,
   CircleX,
   CircleMinus,
+  Ellipsis,
   Plus,
   Funnel,
   ArrowUpRight,
@@ -72,65 +73,135 @@ const Card = memo(function Card({
     ) ?? pending[0]
   const item = blocker?.item ?? p.items[0],
     v = current(item)
+  const [menu, options] = useState(false)
   const late = blocker && blocker.gate.due < now
   return (
-    <button
-      className={'card ' + (selected ? 'selected' : '')}
-      onClick={(e) => {
-        window.clearTimeout(timer.current)
-        if (e.detail === 0 || matchMedia('(pointer: coarse)').matches)
-          open(p, e.shiftKey)
-        else if (e.detail === 1)
-          timer.current = window.setTimeout(() => open(p), 210)
+    <div
+      className="cardShell"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') options(false)
       }}
-      onDoubleClick={() => {
-        window.clearTimeout(timer.current)
-        open(p, true)
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) options(false)
       }}
     >
-      <div className="row">
-        <Artwork project={p} proof={v} />
-        <div className="identity">
-          <strong>{p.title}</strong>
-          {p.sku && <small>{p.sku}</small>}
-          <small>
-            {item.name}
-            {v ? ' · ' + v.type + ' v' + item.versions.length : ''}
-          </small>
+      <button
+        data-late={!!late}
+        className={'card ' + (selected ? 'selected' : '')}
+        onClick={(e) => {
+          options(false)
+          window.clearTimeout(timer.current)
+          if (e.detail === 0 || matchMedia('(pointer: coarse)').matches)
+            open(p, e.shiftKey)
+          else if (e.detail === 1)
+            timer.current = window.setTimeout(() => open(p), 210)
+        }}
+        onDoubleClick={() => {
+          window.clearTimeout(timer.current)
+          open(p, true)
+        }}
+      >
+        <div className="row">
+          <Artwork project={p} proof={v} />
+          <div className="identity">
+            <strong>{p.title}</strong>
+            <small className="sku">
+              {p.sku}
+              {v && <b>V{String(item.versions.length).padStart(2, '0')}</b>}
+            </small>
+            <small>
+              {item.name}
+              {v ? ' · ' + v.type : ''}
+            </small>
+          </div>
         </div>
-      </div>
-      {p.items.length > 1 && (
-        <small>
-          {p.items.filter(complete).length}/{p.items.length} deliverables
-          approved
-        </small>
-      )}
-      <div className="row between">
-        <div className="gates">
-          {departments.slice(0, 4).map((o) => {
-            const g = v?.gates.find((g) => g.owner === o)
-            return (
-              <span key={o} title={o + ' · ' + (g?.status || 'Not applicable')}>
-                <Status gate={g} />
-              </span>
-            )
-          })}
-        </div>
-        {p.urgent && <small className="bad">High priority</small>}
-        {blocker ? (
-          <small className={late ? 'bad' : ''}>
-            {blocker.gate.owner}
-            {pending.length > 1 ? ' +' + (pending.length - 1) : ''} ·{' '}
-            {duration(now - blocker.gate.start)}
-            {late ? ' · Late' : ''}
-          </small>
-        ) : (
+        {p.items.length > 1 && (
           <small>
-            {stage(p)} · {date(p.closed, true)}
+            {p.items.filter(complete).length}/{p.items.length} deliverables
+            approved
           </small>
         )}
-      </div>
-    </button>
+        {blocker && (
+          <span className="deadline" title={'Due ' + date(blocker.gate.due)}>
+            <i
+              style={{
+                width:
+                  Math.min(
+                    100,
+                    Math.max(
+                      0,
+                      ((now - blocker.gate.start) /
+                        Math.max(1, blocker.gate.due - blocker.gate.start)) *
+                        100,
+                    ),
+                  ) + '%',
+                background: late
+                  ? 'var(--rejected)'
+                  : blocker.gate.due - now <= 86400000
+                    ? 'var(--champagne)'
+                    : 'var(--approved)',
+              }}
+            />
+          </span>
+        )}
+        <div className="row between">
+          <div className="gates">
+            {departments.slice(0, 4).map((o) => {
+              const g = v?.gates.find((g) => g.owner === o)
+              return (
+                <span
+                  key={o}
+                  title={o + ' · ' + (g?.status || 'Not applicable')}
+                >
+                  <Status gate={g} />
+                </span>
+              )
+            })}
+          </div>
+          {p.urgent && <small className="bad">High priority</small>}
+          {blocker ? (
+            <small className={late ? 'bad' : ''}>
+              {blocker.gate.owner}
+              {pending.length > 1 ? ' +' + (pending.length - 1) : ''} ·{' '}
+              {duration(now - blocker.gate.start)}
+              {late ? ' · Late' : ''}
+            </small>
+          ) : (
+            <small>
+              {stage(p)} · {date(p.closed, true)}
+            </small>
+          )}
+        </div>
+      </button>
+      <button
+        className="quick"
+        aria-label={'Actions for ' + p.title}
+        aria-expanded={menu}
+        onClick={() => options(!menu)}
+      >
+        <Ellipsis size={16} />
+      </button>
+      {menu && (
+        <div className="quickMenu">
+          <button
+            onClick={() => {
+              options(false)
+              open(p)
+            }}
+          >
+            Inspect
+          </button>
+          <button
+            onClick={() => {
+              options(false)
+              open(p, true)
+            }}
+          >
+            Full project
+          </button>
+        </div>
+      )}
+    </div>
   )
 })
 export function Board({

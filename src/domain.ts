@@ -29,6 +29,7 @@ export type Gate = {
   operator?: string
 }
 export type Proof = {
+  sample?: 'current'
   type: string
   file?: string
   image?: boolean
@@ -268,7 +269,12 @@ export function apply(
     gate.operator = operator
     log(
       p,
-      gate.owner + ' ' + f.status.toLowerCase() + ' · ' + gate.reviewer,
+      gate.owner +
+        ' ' +
+        f.status.toLowerCase() +
+        ' · ' +
+        gate.reviewer +
+        (value('comment') ? ' — ' + value('comment') : ''),
       at,
       idx,
       item.versions.length,

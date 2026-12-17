@@ -1,3 +1,4 @@
+import { createServer } from 'node:http'
 import express from 'express'
 import { DatabaseSync } from 'node:sqlite'
 import { mkdirSync, existsSync } from 'node:fs'
@@ -131,11 +132,13 @@ app.post('/api/projects', express.json({ limit: '12mb' }), (req, res) => {
   }
 })
 app.use('/api', (_req, res) => res.sendStatus(404))
+const httpServer = createServer(app)
 if (dev) {
   const vite = await import('vite')
   const server = await vite.createServer({
     server: {
       middlewareMode: true,
+      hmr: { server: httpServer },
       fs: {
         deny: [
           '.env',
@@ -156,7 +159,7 @@ if (dev) {
     res.sendFile('index.html', { root: 'dist' }),
   )
 }
-app.listen(Number(process.env.PORT || 5173), '127.0.0.1', () =>
+httpServer.listen(Number(process.env.PORT || 5173), '127.0.0.1', () =>
   console.log(
     'ARTFLOW listening',
     demo ? '· Demo mode' : '· Authentication required',

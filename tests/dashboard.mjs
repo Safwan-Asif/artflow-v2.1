@@ -13,7 +13,7 @@ try {
     sessionStorage.demoRole = 'Marketing'
     localStorage['sandbox-Marketing-Demo Marketing'] = 'Dark'
   })
-  await page.goto('http://127.0.0.1:5173/')
+  await page.goto(process.env.ARTFLOW_PREVIEW_URL || 'http://127.0.0.1:5173/')
   await page.locator('.diagram').waitFor()
   await page.waitForTimeout(1800)
   const brief = page.locator('.daily')

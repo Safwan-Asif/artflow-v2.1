@@ -22,12 +22,13 @@ import {
   PanelLeft,
   Search,
   Bell,
-  Sparkles,
   RefreshCw,
 } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
 import './emerald.css'
+import './signature.css'
+import { Brief } from './Brief'
 import { Botanical } from './Botanical'
 import {
   categories,
@@ -517,27 +518,7 @@ function Dashboard({
           )}
           {route === '/' && (
             <>
-              <section className="daily" aria-label="Daily brief">
-                <div>
-                  <h2>
-                    <Sparkles size={18} />
-                    Executive Summary <small>Demo</small>
-                  </h2>
-                  <p>
-                    Good morning, Safwan. You have{' '}
-                    <strong>38 outstanding actions</strong> across{' '}
-                    <strong>24 active projects</strong>. Five projects are ready
-                    for sign-off. Follow up with Quality on three overdue
-                    approvals.
-                  </p>
-                </div>
-                <div className="score">
-                  <strong>87%</strong>
-                  <div>
-                    Health score<b>Healthy</b>
-                  </div>
-                </div>
-              </section>
+              <Brief user={user} now={now} />
               {!active.length && (
                 <small>No active projects in this view.</small>
               )}
@@ -602,6 +583,7 @@ function Dashboard({
                   show={display}
                 />
                 <Workload
+                  department={q.department}
                   all={all}
                   now={now}
                   filter={
