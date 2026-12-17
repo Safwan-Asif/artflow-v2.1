@@ -24,15 +24,16 @@ function shape({
   endScale,
   source,
   target,
-  gold,
 }: RibbonProps) {
+  // Keep the hit area stable when the highlight changes.
+  const deepFold = target === 'Quality'
   const delta = end - start
   // Vary the folds by route, keeping them stable across data refreshes.
   const seed = (source.charCodeAt(0) * 7 + target.charCodeAt(1) * 13) % 19
   const drop =
-    gold && delta > 0
+    deepFold && delta > 0
       ? 72
-      : gold
+      : deepFold
         ? 38
         : target === 'Design'
           ? delta < -150
@@ -53,15 +54,15 @@ function shape({
     14 + width * 0.53,
     Math.min(242 - width * 0.53, (start + end) / 2 + drop),
   )
-  const split = gold ? 417 : 388 + seed * 12
-  const tilt = delta * 0.28 - (gold ? 23 : 0)
+  const split = deepFold ? 417 : 388 + seed * 12
+  const tilt = delta * 0.28 - (deepFold ? 23 : 0)
   const curve = (fraction: number, reverse = false) => {
     const y0 = start + width * startScale * fraction
     const y1 = end + width * endScale * fraction
     const ym = mid + width * fraction
     const pull = width * fraction * 0.27
-    const left = y0 + (seed - 9) * 1.1 + pull - (gold ? 14 : 0)
-    const right = y1 - (seed - 9) * 0.92 + pull - (gold ? 5 : 0)
+    const left = y0 + (seed - 9) * 1.1 + pull - (deepFold ? 14 : 0)
+    const right = y1 - (seed - 9) * 0.92 + pull - (deepFold ? 5 : 0)
     const slope = tilt + pull
     return reverse
       ? `L1000 ${y1} C785 ${right} ${split + 145} ${ym + slope} ${split} ${ym} C${split - 145} ${ym - slope} 205 ${left} 0 ${y0}`
@@ -83,8 +84,8 @@ const origins: Record<string, string> = {
 }
 const ends: Record<string, string> = {
   Design: '#c7a3ff',
-  Quality: '#ffd276',
-  Arabic: '#ffe1ab',
+  Quality: '#8cccff',
+  Arabic: '#87eed9',
   Production: '#66ffd3',
   Marketing: '#c6ff87',
   Supplier: '#b3a5fd',
@@ -92,7 +93,18 @@ const ends: Record<string, string> = {
 }
 
 export const SilkRibbon = memo(function SilkRibbon(props: RibbonProps) {
-  const { id, source, target, width, peak, gold, start, end, startScale, endScale } = props
+  const {
+    id,
+    source,
+    target,
+    width,
+    peak,
+    gold,
+    start,
+    end,
+    startScale,
+    endScale,
+  } = props
   const {
     body,
     centerCurve,
@@ -105,13 +117,12 @@ export const SilkRibbon = memo(function SilkRibbon(props: RibbonProps) {
     seed,
   } = useMemo(() => {
     const { curve, seed } = shape(props)
-    const count = Math.max(4, Math.min(14, Math.round(width * 0.3)))
+    const count = Math.max(5, Math.min(32, Math.round(width * 0.85)))
     const strands = Array.from({ length: count }, (_, index) => {
       const t = index / (count - 1)
       const edge = index === 0 || index === count - 1
       const gleam = 0.5 + 0.5 * Math.sin(index * 4.36 + seed)
-      const fold =
-        Math.pow(1 - t, 5) + 0.43 * Math.exp(-120 * (t - 0.67) ** 2)
+      const fold = Math.pow(1 - t, 5) + 0.43 * Math.exp(-120 * (t - 0.67) ** 2)
       return {
         d: curve(t - 0.5),
         edge,
@@ -202,7 +213,12 @@ export const SilkRibbon = memo(function SilkRibbon(props: RibbonProps) {
           x2="1000"
         >
           <stop stopColor={hues[source]} />
-          <stop offset="1" stopColor={gold ? '#e49318' : hues[target]} />
+          <stop
+            offset="1"
+            stopColor={
+              gold ? '#e49318' : target === 'Quality' ? '#4e91cb' : hues[target]
+            }
+          />
         </linearGradient>
       </defs>
       <path className="day-ribbon" d={body} fill={`url(#${id}day)`} />

@@ -6,7 +6,7 @@ The uploaded brief is the source for future Home work. The checkout at c3b0875 c
 
 ## Run and verify
 
-Use Node 24 and npm. In the repository root, run `npm ci`, then `npm run dev`. In the cloud workspace, use `npm ci --cache /tmp/artnpm` if the default npm cache is read-only. The server listens on loopback port 5173 unless PORT is set.
+Use Node 24 and npm. In the repository root, run `npm ci`, then `npm run dev`. In the cloud workspace, use `npm ci --cache /tmp/artnpm` if the default npm cache is read-only. The server listens on port 3000 by default. Set HOST and PORT to override the binding.
 
 **Demo mode** starts as Admin in an isolated in-memory SQLite database. Use the Demo mode control to switch to Marketing. The data resets when this process stops. Use `npm run dev -- --empty` for an empty sandbox. Never enter operational records or sensitive files into the sandbox.
 

@@ -19,7 +19,7 @@ try {
     const page = await browser.newPage({ viewport: { width, height } })
     page.setDefaultTimeout(6000)
     page.on('pageerror', (e) => errors.push(e.message))
-    await page.goto('http://127.0.0.1:5173/')
+    await page.goto(process.env.ARTFLOW_PREVIEW_URL || 'http://127.0.0.1:3000/')
     await page.waitForSelector('.diagram')
     await page.waitForTimeout(1600)
     const check = async () => {
@@ -131,7 +131,7 @@ try {
       await page.getByRole('button', { name: 'List', exact: true }).click()
       await page.locator('.list .card').first().waitFor()
     }
-    await page.locator('.tabs[data-group=flow] button').last().click()
+    await page.locator('.tabs[data-group=flow] button').nth(2).click()
     await page.waitForTimeout(500)
     await page.mouse.move(1, 1)
     await check()

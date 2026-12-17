@@ -1,18 +1,20 @@
-import { memo, useMemo, useState } from 'react'
+import { memo, useMemo, useState, useRef, useEffect } from 'react'
 import {
   CircleCheck,
   Clock3,
   CircleX,
   CircleMinus,
-  Funnel,
-  ArrowUpRight,
-  Search,
-  X,
   Maximize2,
   Minimize2,
   AlertTriangle,
   Flame,
   UserCheck,
+  Ellipsis,
+  Plus,
+  Funnel,
+  ArrowUpRight,
+  Search,
+  X,
 } from 'lucide-react'
 import {
   actions,
@@ -25,7 +27,13 @@ import {
   type Gate,
   type User,
 } from './domain'
-import { date, duration, type Query, type Filter } from './metrics'
+import {
+  date,
+  duration,
+  matchesHealth,
+  type Query,
+  type Filter,
+} from './metrics'
 import { Artwork, Empty, Tabs } from './ui'
 export function Status({ gate }: { gate?: Gate }) {
   const Icon =
@@ -45,7 +53,168 @@ export function Status({ gate }: { gate?: Gate }) {
   )
 }
 export type Open = (p: Project, full?: boolean) => void
-
+const Card = memo(function Card({
+  p,
+  open,
+  now,
+  role,
+  selected,
+  department,
+  health,
+}: {
+  p: Project
+  open: Open
+  now: number
+  role?: User['role']
+  selected: boolean
+  department: string
+  health: string
+}) {
+  const timer = useRef<number>(undefined)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  const pending = actions(p)
+  const blocker =
+    pending.find(
+      (a) =>
+        (!department || department === a.gate.owner) &&
+        matchesHealth(a, health, now),
+    ) ?? pending[0]
+  const item = blocker?.item ?? p.items[0],
+    v = current(item)
+  const [menu, options] = useState(false)
+  const late = blocker && blocker.gate.due < now
+  return (
+    <div
+      className="cardShell"
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') options(false)
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) options(false)
+      }}
+    >
+      <button
+        data-late={!!late}
+        className={'card ' + (selected ? 'selected' : '')}
+        onClick={(e) => {
+          options(false)
+          window.clearTimeout(timer.current)
+          if (e.detail === 0 || matchMedia('(pointer: coarse)').matches)
+            open(p, e.shiftKey)
+          else if (e.detail === 1)
+            timer.current = window.setTimeout(() => open(p), 210)
+        }}
+        onDoubleClick={() => {
+          window.clearTimeout(timer.current)
+          open(p, true)
+        }}
+      >
+        <div className="row">
+          <Artwork project={p} proof={v} />
+          <div className="identity">
+            <strong>{p.title}</strong>
+            <small className="sku">
+              {p.sku}
+              {v && <b>V{String(item.versions.length).padStart(2, '0')}</b>}
+            </small>
+            <small>
+              {item.name}
+              {v ? ' · ' + v.type : ''}
+            </small>
+          </div>
+        </div>
+        {p.items.length > 1 && (
+          <small>
+            {p.items.filter(complete).length}/{p.items.length} deliverables
+            approved
+          </small>
+        )}
+        {blocker && (
+          <span className="deadline" title={'Due ' + date(blocker.gate.due)}>
+            <i
+              style={{
+                width:
+                  Math.min(
+                    100,
+                    Math.max(
+                      0,
+                      ((now - blocker.gate.start) /
+                        Math.max(1, blocker.gate.due - blocker.gate.start)) *
+                        100,
+                    ),
+                  ) + '%',
+                background: late
+                  ? 'var(--rejected)'
+                  : blocker.gate.due - now <= 86400000
+                    ? 'var(--champagne)'
+                    : 'var(--approved)',
+              }}
+            />
+          </span>
+        )}
+        <div className="row between">
+          <div className="gates">
+            {departments.slice(0, 4).map((o) => {
+              const g = v?.gates.find((g) => g.owner === o)
+              return (
+                <span
+                  key={o}
+                  title={o + ' · ' + (g?.status || 'Not applicable')}
+                >
+                  <Status gate={g} />
+                </span>
+              )
+            })}
+          </div>
+          {role === 'Marketing' && blocker?.gate.owner === 'Marketing' && (
+            <span className="your-turn">Your turn</span>
+          )}
+          {p.urgent && <small className="bad">High priority</small>}
+          {blocker ? (
+            <small className={late ? 'bad' : ''}>
+              {blocker.gate.owner}
+              {pending.length > 1 ? ' +' + (pending.length - 1) : ''} ·{' '}
+              {duration(now - blocker.gate.start)}
+              {late ? ' · Late' : ''}
+            </small>
+          ) : (
+            <small>
+              {stage(p)} · {date(p.closed, true)}
+            </small>
+          )}
+        </div>
+      </button>
+      <button
+        className="quick"
+        aria-label={'Actions for ' + p.title}
+        aria-expanded={menu}
+        onClick={() => options(!menu)}
+      >
+        <Ellipsis size={16} />
+      </button>
+      {menu && (
+        <div className="quickMenu">
+          <button
+            onClick={() => {
+              options(false)
+              open(p)
+            }}
+          >
+            Inspect
+          </button>
+          <button
+            onClick={() => {
+              options(false)
+              open(p, true)
+            }}
+          >
+            Full project
+          </button>
+        </div>
+      )}
+    </div>
+  )
+})
 function projectSummary(
   p: Project,
   now: number,
@@ -57,7 +226,7 @@ function projectSummary(
     pending.find(
       (a) =>
         (!department || department === a.gate.owner) &&
-        (health !== 'Overdue' || a.gate.due < now),
+        matchesHealth(a, health || '', now),
     ) ?? pending[0]
   const item = blocker?.item ?? p.items[0]
   const v = current(item)
@@ -72,82 +241,6 @@ function projectSummary(
   )
   return { pending, blocker, item, v, late, overdueMs, waitMs }
 }
-
-export const Card = memo(function Card({
-  p,
-  open,
-  now,
-  isSelected,
-  department,
-  health,
-  role,
-}: {
-  p: Project
-  open: Open
-  now: number
-  isSelected: boolean
-  department?: string
-  health?: string
-  role?: User['role']
-}) {
-  const { pending, blocker, item, v, late } = projectSummary(
-    p,
-    now,
-    department,
-    health,
-  )
-  const yourTurn = role === 'Marketing' && blocker?.gate.owner === 'Marketing'
-  return (
-    <button
-      className={'card ' + (isSelected ? 'selected' : '')}
-      onClick={(e) => open(p, e.shiftKey)}
-      onDoubleClick={() => open(p, true)}
-    >
-      <div className="row">
-        <Artwork project={p} proof={v} />
-        <div className="identity">
-          <strong>{p.title}</strong>
-          <small>
-            {item.name}
-            {v ? ' · ' + v.type + ' v' + item.versions.length : ''}
-          </small>
-        </div>
-      </div>
-      {p.items.length > 1 && (
-        <small>
-          {p.items.filter(complete).length}/{p.items.length} deliverables
-          approved
-        </small>
-      )}
-      <div className="row between">
-        <div className="gates">
-          {departments.slice(0, 4).map((o) => {
-            const g = v?.gates.find((g) => g.owner === o)
-            return (
-              <span key={o} title={o + ' · ' + (g?.status || 'Not applicable')}>
-                <Status gate={g} />
-              </span>
-            )
-          })}
-        </div>
-        {yourTurn && <span className="your-turn">Your turn</span>}
-        {p.urgent && <small className="bad">High priority</small>}
-        {blocker ? (
-          <small className={late ? 'bad' : ''}>
-            {blocker.gate.owner}
-            {pending.length > 1 ? ' +' + (pending.length - 1) : ''} ·{' '}
-            {duration(now - blocker.gate.start)}
-            {late ? ' · Late' : ''}
-          </small>
-        ) : (
-          <small>
-            {stage(p)} · {date(p.closed, true)}
-          </small>
-        )}
-      </div>
-    </button>
-  )
-})
 
 const ListRow = memo(function ListRow({
   p,
@@ -249,6 +342,7 @@ const sortOptions = [
 ] as const
 
 export function Board({
+  create,
   board,
   q,
   change,
@@ -260,6 +354,7 @@ export function Board({
   role,
   navigate,
 }: {
+  create?: () => void
   board: Project[]
   q: Query
   change: Filter
@@ -272,7 +367,7 @@ export function Board({
   navigate?: (to: string) => void
 }) {
   const [filtering, toggleFilters] = useState(activity)
-  const [sort, setSort] = useState<string>('Overdue & urgent')
+  const [sort, setSort] = useState<string>('Newest')
   const [urgentOnly, setUrgentOnly] = useState(false)
   const [yourTurnOnly, setYourTurnOnly] = useState(false)
   const [expandedBoard, setExpandedBoard] = useState(false)
@@ -321,7 +416,7 @@ export function Board({
       }
       return b.registered - a.registered
     })
-    }, [board, urgentOnly, yourTurnOnly, sort, now, q.department, q.health])
+  }, [board, urgentOnly, yourTurnOnly, sort, now, q.department, q.health])
 
   const columns = useMemo(
     () =>
@@ -346,7 +441,7 @@ export function Board({
       p={p}
       open={open}
       now={now}
-      isSelected={selected === p.id}
+      selected={selected === p.id}
       department={q.department}
       health={q.health}
       role={role}
@@ -375,6 +470,17 @@ export function Board({
           {activity ? 'Activity' : 'Project board'} <small>{rows.length}</small>
         </h2>
         <div className="row wrap tools tools-primary">
+          {create && (
+            <button
+              className="primary newProject"
+              aria-label="Create project"
+              onClick={create}
+            >
+              <Plus size={16} />
+              New project
+            </button>
+          )}
+
           {!activity && (
             <Tabs
               options={['Board', 'List']}
@@ -393,7 +499,7 @@ export function Board({
           )}
           <button
             type="button"
-            className="filter-button"
+            className="toggle-chip"
             aria-pressed={expandedBoard}
             onClick={() => setExpandedBoard((v) => !v)}
             title={
@@ -428,6 +534,7 @@ export function Board({
         <button
           type="button"
           className="toggle-chip"
+          aria-label="Overdue projects"
           aria-pressed={q.health === 'Overdue'}
           onClick={() =>
             change({ health: q.health === 'Overdue' ? '' : 'Overdue' })
@@ -486,7 +593,8 @@ export function Board({
         <div className="row wrap chips">
           {chips.map((k) => (
             <button key={k} onClick={() => change({ [k]: '' })}>
-              {q[k]} <X size={14} />
+              {k === 'health' && q[k] === 'Rework' ? 'Rejection history' : q[k]}{' '}
+              <X size={14} />
             </button>
           ))}
           {urgentOnly && (

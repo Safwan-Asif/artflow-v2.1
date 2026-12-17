@@ -14,6 +14,8 @@ import {
   House,
   Activity,
   ChartNoAxesColumn,
+  FlaskConical,
+  CircleUserRound,
   Layers,
   Settings,
   Sun,
@@ -21,26 +23,25 @@ import {
   PanelLeft,
   Search,
   Bell,
-  Plus,
   RefreshCw,
-  Sunrise,
-  Sunset,
 } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
 import './emerald.css'
+import './signature.css'
+import { Brief } from './Brief'
 import { Botanical } from './Botanical'
 import {
   categories,
-  departments,
   stage,
   type Project,
   type User,
   type Command,
 } from './domain'
 import {
+  categoryScope,
+  boardResults,
   portfolio,
-  dateInput,
   date,
   searchable,
   type Filter,
@@ -54,6 +55,7 @@ import { Workflow } from './Forms'
 type Data = { projects: Project[]; user: User; now: number; logo: boolean }
 const role = sessionStorage.getItem('demoRole') || 'Admin'
 const headers = { 'X-Demo-Role': role, 'X-Artflow': '1' }
+
 const paths = [
   ['/', 'Home', House],
   ['/activity', 'Activity', Activity],
@@ -90,15 +92,10 @@ function Palette({
 }) {
   const [term, set] = useState(''),
     [index, focus] = useState(0)
-  const deferredTerm = useDeferredValue(term)
-  const rows = useMemo(
-    () =>
-      projects
-        .filter((p) => searchable(p, deferredTerm))
-        .sort((a, b) => Number(!!a.closed) - Number(!!b.closed))
-        .slice(0, 60),
-    [projects, deferredTerm],
-  )
+  const rows = projects
+    .filter((p) => searchable(p, term))
+    .sort((a, b) => Number(!!a.closed) - Number(!!b.closed))
+    .slice(0, 60)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     ref.current?.children[index]?.scrollIntoView({ block: 'nearest' })
@@ -171,10 +168,25 @@ function Dashboard({
   warning: string
 }) {
   const { projects, user, now, logo } = data
-  const [route, setRoute] = useState(() => location.pathname)
+  const [route, setRoute] = useState(location.pathname)
+  const [showCharts, setShowCharts] = useState(true)
   const [q, setQ] = useState<Query>(read)
-  const [modal, show] = useState('')
-  const [selection, select] = useState('')
+  // Only the wide demo opens with a review selected. Never infer a selection in live records.
+  const [initial] = useState(() => {
+    if (
+      !user.demo ||
+      user.role !== 'Admin' ||
+      route !== '/' ||
+      location.search ||
+      !matchMedia('(min-width:1260px)').matches
+    )
+      return
+    return projects
+      .filter((p) => stage(p) === 'In review')
+      .sort((a, b) => b.registered - a.registered)[0]?.id
+  })
+  const [modal, show] = useState(initial ? 'inspector' : '')
+  const [selection, select] = useState(initial || '')
   const [results, setResults] = useState({
     title: '',
     rows: [] as Project[],
@@ -186,7 +198,6 @@ function Dashboard({
       : matchMedia(user.demo ? '(min-width:1260px)' : '(min-width:1320px)')
           .matches,
   )
-  const [showCharts, setShowCharts] = useState(true)
   const profile = (user.demo ? 'sandbox-' : '') + user.role + '-' + user.name
   const [pref, theme] = useState<string>(
     localStorage[profile] || (user.role === 'Admin' ? 'Dark' : 'Light'),
@@ -194,49 +205,40 @@ function Dashboard({
   const [visit] = useState(Number(localStorage['visit-' + profile]) || now)
   const [intro] = useState(!sessionStorage.intro)
   const marketing = user.role === 'Marketing'
-  const deferredSearch = useDeferredValue(q.search || '')
-  const query = useMemo(
-    () => (deferredSearch === (q.search || '') ? q : { ...q, search: deferredSearch }),
-    [q, deferredSearch],
+  const scope = useMemo(
+    () => categoryScope(projects, q.category),
+    [projects, q.category],
   )
-  const { filtered, active, all, board } = useMemo(
-    () => portfolio(projects, query, now),
-    [projects, query, now],
+  const { filtered, active, all } = scope
+  const search = useDeferredValue(q.search || '')
+  const { board } = useMemo(
+    () => boardResults(scope, { ...q, search }, now),
+    [scope, q, search, now],
   )
-  const selected = useMemo(
-    () => (selection ? projects.find((p) => p.id === selection) : undefined),
-    [projects, selection],
-  )
-  const open: Open = useCallback((p, full) => {
+  const selected = projects.find((p) => p.id === selection)
+  const open = useCallback<Open>((p, full) => {
     select(p.id)
     show(full ? 'full' : 'inspector')
   }, [])
-  const close = useCallback(() => {
+  const close = () => {
     show('')
     select('')
-  }, [])
-  const navigate = useCallback(
-    (to: string, replace = false) => {
-      const url = new URL(to, location.origin)
-      history[replace ? 'replaceState' : 'pushState'](
-        {},
-        '',
-        url.pathname + url.search,
-      )
-      setRoute(url.pathname)
-      setQ(Object.fromEntries(new URLSearchParams(url.search)))
-      close()
-      window.scrollTo({ top: 0, behavior: 'auto' })
-    },
-    [close],
-  )
-  const display = useCallback(
-    (title: string, rows: Project[], previous: Project[] = []) => {
-      setResults({ title, rows, previous })
-      show('results')
-    },
-    [],
-  )
+  }
+  function navigate(to: string) {
+    history.pushState({}, '', to)
+    setRoute(location.pathname)
+    setQ(read())
+    close()
+    window.scrollTo(0, 0)
+  }
+  const display = (
+    title: string,
+    rows: Project[],
+    previous: Project[] = [],
+  ) => {
+    setResults({ title, rows, previous })
+    show('results')
+  }
   useEffect(() => {
     sessionStorage.intro = 'seen'
     localStorage['visit-' + profile] = String(now)
@@ -257,7 +259,7 @@ function Dashboard({
       window.removeEventListener('popstate', pop)
       window.removeEventListener('keydown', key)
     }
-  }, [profile, now, close])
+  }, [profile, now])
   useLayoutEffect(() => {
     const system = matchMedia('(prefers-color-scheme: dark)')
     const apply = () => {
@@ -273,112 +275,44 @@ function Dashboard({
     system.addEventListener('change', apply)
     return () => system.removeEventListener('change', apply)
   }, [pref, profile])
-  const update = useCallback(
-    (fields: Query, replace = false) => {
-      if (
-        modal === 'inspector' &&
-        (replace ||
-          'category' in fields ||
-          'stage' in fields ||
-          'department' in fields ||
-          'search' in fields)
-      )
-        close()
-      const next = new URLSearchParams(replace ? {} : q)
-      for (const [k, v] of Object.entries(fields))
-        if (v) next.set(k, v)
-        else next.delete(k)
-      history[fields.search !== undefined ? 'replaceState' : 'pushState'](
-        {},
-        '',
-        route + (next.size ? '?' + next : ''),
-      )
-      setQ(read())
-    },
-    [modal, close, q, route],
+  function update(fields: Query, replace = false) {
+    if (
+      modal === 'inspector' &&
+      (replace ||
+        'category' in fields ||
+        'stage' in fields ||
+        'department' in fields ||
+        'search' in fields)
+    )
+      close()
+    const next = new URLSearchParams(replace ? {} : q)
+    for (const [k, v] of Object.entries(fields))
+      if (v) next.set(k, v)
+      else next.delete(k)
+    history[fields.search !== undefined ? 'replaceState' : 'pushState'](
+      {},
+      '',
+      route + (next.size ? '?' + next : ''),
+    )
+    setQ(read())
+  }
+  const clear = () => update({}, true)
+  const filterInPlace: Filter = (fields) => {
+    update({ stage: '', department: '', health: '', search: '', ...fields })
+  }
+  const filter: Filter = (fields) => {
+    filterInPlace(fields)
+    requestAnimationFrame(() =>
+      document.querySelector('#board')?.scrollIntoView({ block: 'start' }),
+    )
+  }
+  const changes = filtered.filter((p) =>
+    p.log.some((e) => e.recorded > visit && e.recorded <= now),
   )
-  const clear = useCallback(() => update({}, true), [update])
-  const filter: Filter = useCallback(
-    (fields) => {
-      update({ stage: '', department: '', health: '', search: '', ...fields })
-      requestAnimationFrame(() =>
-        document.querySelector('#board')?.scrollIntoView({ block: 'start' }),
-      )
-    },
-    [update],
-  )
-  const { changes, highlights, top, late, ready, corrections } = useMemo(() => {
-    const changes = filtered.filter((p) =>
-      p.log.some((e) => e.recorded > visit && e.recorded <= now),
-    )
-    const visitEvents = changes.flatMap((p) =>
-      p.log.filter((e) => e.recorded > visit && e.recorded <= now),
-    )
-    const updates = [
-      ['approvals', / approved ·/],
-      ['new projects', /^Project registered/],
-      ['tickets closed', /^Ticket closed/],
-      ['revisions', /^Revision /],
-    ] as const
-    const highlights = updates
-      .map(([label, re]) => ({
-        label,
-        count: visitEvents.filter((e) => re.test(e.label)).length,
-      }))
-      .filter((u) => u.count)
-      .map((u) => u.count + ' ' + u.label)
-      .join(' · ')
-    const counts = departments
-      .map((owner) => ({
-        owner,
-        n: all.filter((a) => a.gate.owner === owner).length,
-      }))
-      .sort((a, b) => b.n - a.n)
-    const top = counts[0],
-      late = all.filter((a) => a.gate.due < now).length,
-      ready = active.filter((p) => stage(p) === 'Sign-off').length
-    const corrections = all.filter(
-      (a) =>
-        a.item?.versions.at(-1)?.correction === a.gate &&
-        a.gate.owner === 'Supplier',
-    )
-    return { changes, highlights, top, late, ready, corrections }
-  }, [filtered, visit, now, all, active])
-  const categoryCounts = useMemo(() => {
-    const openProjects = projects.filter((p) => !p.closed && !p.state)
-    const map = new Map<string, number>([['All projects', openProjects.length]])
-    for (const c of categories) map.set(c, 0)
-    for (const p of openProjects)
-      map.set(p.category, (map.get(p.category) || 0) + 1)
-    return map
-  }, [projects])
-  const hr = Number(dateInput(now).slice(11, 13))
-  const Greeting = hr < 12 ? Sunrise : hr < 18 ? Sun : Sunset
+  const counts = projects.filter((p) => !p.closed && !p.state)
   const inspector = modal === 'inspector' && !!selected
   const title =
-    route === '/' ? 'Project analytics' : paths.find((p) => p[0] === route)?.[1]
-  const shortcut = navigator.platform.toLowerCase().includes('mac')
-    ? '⌘K'
-    : 'Ctrl+K'
-  const initials =
-    user.name
-      .split(/\s+/)
-      .filter(Boolean)
-      .map((w) => w[0])
-      .join('')
-      .slice(0, 2)
-      .toUpperCase() || user.role[0]
-  const accountLabel = user.demo
-    ? `Demo ${user.role}`
-    : `${user.name.split(' ')[0]} · ${user.role}`
-  const subtitle =
-    route === '/'
-      ? `Updated ${date(now).slice(-5)} AST · ${active.length} active`
-      : route === '/activity'
-        ? `${projects.length} total records · Updated ${date(now).slice(-5)} AST`
-        : route === '/analytics'
-          ? `Portfolio flow & turnaround · ${active.length} active`
-          : `Recorded SKUs · ${projects.filter((p) => p.sku).length} items`
+    route === '/' ? 'ARTFLOW' : paths.find((p) => p[0] === route)?.[1]
   const appearance = (
     <button
       title="Appearance"
@@ -401,14 +335,12 @@ function Dashboard({
   )
   const avatar = (
     <button
-      type="button"
-      title={`${user.name} · ${user.role}${user.demo ? ' (Demo)' : ''}`}
+      title={user.name}
       aria-label="User profile"
-      className="avatar account-chip"
+      className="avatar"
       onClick={() => show('settings')}
     >
-      <span className="avatar-badge">{initials}</span>
-      <span className="account-label">{accountLabel}</span>
+      <CircleUserRound />
     </button>
   )
   let overlay: ReactNode = null
@@ -545,21 +477,21 @@ function Dashboard({
             <a
               key={path}
               href={path}
-              aria-label={label}
-              title={label}
-              className={route === path ? 'selected' : ''}
               onClick={(e) => {
                 if (
-                  !e.metaKey &&
                   !e.ctrlKey &&
-                  !e.shiftKey &&
+                  !e.metaKey &&
                   !e.altKey &&
+                  !e.shiftKey &&
                   e.button === 0
                 ) {
                   e.preventDefault()
                   navigate(path)
                 }
               }}
+              aria-label={label}
+              title={label}
+              className={route === path ? 'selected' : ''}
             >
               <Icon />
               <span>{label}</span>
@@ -574,54 +506,42 @@ function Dashboard({
       <div className="workspace">
         <header className="top row between">
           <div className="headline">
-            <h1>{title}</h1>
-            <div className="subtitle">
-              <span>Qatar Foods Industries</span>
-              <span>·</span>
-              <span>{subtitle}</span>
+            <div className="row">
+              <h1>{title}</h1>
+              {user.demo && (
+                <button className="demo" onClick={() => show('settings')}>
+                  <FlaskConical size={16} />
+                  Demo data
+                </button>
+              )}
             </div>
           </div>
           <div className="row actions">
-            {marketing && (
-              <button
-                type="button"
-                className="primary"
-                aria-label="Create project"
-                onClick={() => show('create')}
-              >
-                <Plus size={16} />
-                <span>Create project</span>
-              </button>
-            )}
             <button
-              type="button"
               className="command"
-              title={`Search (${shortcut})`}
+              title="Search (Ctrl + K)"
               aria-label="Search"
               onClick={() => show('search')}
             >
-              <Search size={15} />
-              <span className="command-label">Search projects…</span>
-              <kbd>{shortcut}</kbd>
+              <Search />
             </button>
             <button
-              type="button"
-              className="notif-btn"
               title="Notifications"
-              aria-label={
-                changes.length
-                  ? `Notifications (${changes.length} updates)`
-                  : 'Notifications'
-              }
+              aria-label="Notifications"
               onClick={() => display('Changes since last visit', changes)}
             >
-              <Bell size={18} />
-              {changes.length > 0 && (
-                <span className="notif-count" aria-hidden="true">
-                  {changes.length > 99 ? '99+' : changes.length}
-                </span>
-              )}
+              <Bell />
+              {changes.length > 0 && <i />}
             </button>
+            {route === '/' && (
+              <button
+                title={showCharts ? 'Hide charts' : 'Show charts'}
+                aria-expanded={showCharts}
+                onClick={() => setShowCharts(!showCharts)}
+              >
+                <ChartNoAxesColumn />
+              </button>
+            )}
             {avatar}
           </div>
         </header>
@@ -633,90 +553,19 @@ function Dashboard({
             </p>
           )}
           {route === '/' && (
-            <section className="brief">
-              <div className="brief-head row">
-                <h2>
-                  <Greeting size={18} /> Good{' '}
-                  {hr < 12 ? 'morning' : hr < 18 ? 'afternoon' : 'evening'}
-                  {user.name !== user.role && !user.demo
-                    ? ', ' + user.name.split(' ')[0]
-                    : ''}
-                  .
-                </h2>
-              </div>
-              <div className="summary">
-                {active.length ? (
-                  <>
-                    <button onClick={() => filter({})}>
-                      {active.length} active{' '}
-                      {active.length === 1 ? 'project' : 'projects'}
-                    </button>{' '}
-                    across {new Set(active.map((p) => p.category)).size}{' '}
-                    {q.category ? 'category' : 'categories'}.{' '}
-                    {top.n > 0 && (
-                      <>
-                        {top.owner} leads with{' '}
-                        <button
-                          onClick={() => filter({ department: top.owner })}
-                        >
-                          {top.n} pending actions
-                        </button>
-                        .{' '}
-                      </>
-                    )}
-                    <button onClick={() => filter({ stage: 'Sign-off' })}>
-                      {ready} ready for sign-off
-                    </button>{' '}
-                    ·{' '}
-                    <button
-                      className={late ? 'bad' : ''}
-                      onClick={() => filter({ health: 'Overdue' })}
-                    >
-                      {late} overdue actions
-                    </button>
-                    {!!corrections.length && (
-                      <>
-                        {' '}
-                        ·{' '}
-                        <button
-                          onClick={() =>
-                            display('Supplier corrections', [
-                              ...new Set(corrections.map((a) => a.project)),
-                            ])
-                          }
-                        >
-                          {corrections.length} supplier corrections
-                        </button>
-                      </>
-                    )}
-                  </>
-                ) : (
-                  'No active projects in this view.'
-                )}
-                {!!changes.length && (
-                  <>
-                    {' '}
-                    ·{' '}
-                    <button
-                      onClick={() =>
-                        display('Changes since last visit', changes)
-                      }
-                    >
-                      Since your last visit ·{' '}
-                      {highlights || changes.length + ' updated projects'}
-                    </button>
-                  </>
-                )}
-              </div>
-            </section>
+            <>
+              <Brief user={user} now={now} />
+              {!active.length && (
+                <small>No active projects in this view.</small>
+              )}
+            </>
           )}
           {route !== '/master' && (
             <div className="row between strip">
               <div className="categories">
                 {['All projects', ...categories].map((c) => {
                   const Icon = icons[c],
-                    is = (q.category || 'All projects') === c,
-                    count = categoryCounts.get(c) ?? 0
+                    is = (q.category || 'All projects') === c
                   return (
                     <button
                       key={c}
@@ -737,40 +586,42 @@ function Dashboard({
                           transition={{ duration: 0.24 }}
                         />
                       )}
-                      {c !== 'All projects' && <Icon size={18} />}
-                      <span>{c === 'All projects' ? 'All' : c}</span>
-                      <small className="cat-count">{count}</small>
+                      {c !== 'All projects' && <Icon size={19} />}
+                      {c === 'All projects' ? 'All' : c}
+                      <small>
+                        {c === 'All projects'
+                          ? counts.length
+                          : counts.filter((p) => p.category === c).length}
+                      </small>
                     </button>
                   )
                 })}
               </div>
-              {route === '/' && (
-                <button
-                  type="button"
-                  className="charts-toggle"
-                  aria-expanded={showCharts}
-                  onClick={() => setShowCharts((v) => !v)}
-                >
-                  <ChartNoAxesColumn size={15} />
-                  <span>{showCharts ? 'Hide charts' : 'Show charts'}</span>
-                </button>
-              )}
             </div>
           )}
-          <motion.div
-            key={route}
-            className="route-view"
-            initial={{ opacity: 0.01 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-          >
-            {((route === '/' && showCharts) || route === '/analytics') && (
-              <>
-                <LivingSankey
+          {((route === '/' && showCharts) || route === '/analytics') && (
+            <>
+              <LivingSankey
+                department={q.department}
+                activeProjects={active}
+                reset={clear}
+                all={all}
+                now={now}
+                filter={filterInPlace}
+              />
+              <div className="charts">
+                <Trend
+                  projects={filtered}
+                  active={active}
+                  q={q}
+                  now={now}
+                  change={update}
+                  show={display}
+                />
+                <Workload
+                  department={q.department}
                   all={all}
                   now={now}
-                  activeDepartment={route === '/' ? q.department : undefined}
-                  activeHealth={route === '/' ? q.health : undefined}
                   filter={
                     route === '/'
                       ? filter
@@ -785,65 +636,38 @@ function Dashboard({
                           )
                   }
                 />
-                <div className="charts">
-                  <Trend
-                    projects={filtered}
-                    active={active}
-                    q={q}
-                    now={now}
-                    change={update}
-                    show={display}
-                  />
-                  <Workload
-                    all={all}
-                    now={now}
-                    activeDepartment={route === '/' ? q.department : undefined}
-                    activeHealth={route === '/' ? q.health : undefined}
-                    filter={
-                      route === '/'
-                        ? filter
-                        : (f) =>
-                            display(
-                              'Matching projects',
-                              portfolio(
-                                projects,
-                                { category: q.category, ...f },
-                                now,
-                              ).board,
-                            )
-                    }
-                  />
-                </div>
-              </>
-            )}
-            {(route === '/' || route === '/activity') && (
-              <Board
-                board={board}
-                q={q}
-                change={update}
-                clear={clear}
-                open={open}
-                now={now}
-                selected={selection}
-                activity={route === '/activity'}
-                role={user.role}
-                navigate={navigate}
-              />
-            )}
-            {route === '/master' && (
-              <section className="panel results">
-                <h2>Project SKUs</h2>
-                <small>From recorded projects only</small>
-                {projects
-                  .filter((p) => p.sku)
-                  .map((p) => (
-                    <button key={p.id} onClick={() => open(p, true)}>
-                      {p.sku} · {p.title}
-                    </button>
-                  ))}
-              </section>
-            )}
-          </motion.div>
+              </div>
+            </>
+          )}
+          {(route === '/' || route === '/activity') && (
+            <Board
+              role={user.role}
+              navigate={navigate}
+              key={route}
+              create={marketing ? () => show('create') : undefined}
+              board={board}
+              q={q}
+              change={update}
+              clear={clear}
+              open={open}
+              now={now}
+              selected={selection}
+              activity={route === '/activity'}
+            />
+          )}
+          {route === '/master' && (
+            <section className="panel results">
+              <h2>Project SKUs</h2>
+              <small>From recorded projects only</small>
+              {projects
+                .filter((p) => p.sku)
+                .map((p) => (
+                  <button key={p.id} onClick={() => open(p, true)}>
+                    {p.sku} · {p.title}
+                  </button>
+                ))}
+            </section>
+          )}
         </main>
       </div>
       {overlay}

@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { ProofViewer } from './ProofViewer'
+import { useState, useEffect } from 'react'
 import {
   Clock3,
   ArrowUpRight,
@@ -127,6 +128,12 @@ export function Inspector({
       p.items.findIndex((i) => i === pending[0]?.item),
     ),
   )
+  const [notice, notify] = useState('')
+  useEffect(() => {
+    if (!notice) return
+    const id = setTimeout(() => notify(''), 2600)
+    return () => clearTimeout(id)
+  }, [notice])
   const [version, choose] = useState(-1)
   const item = p.items[idx],
     number = version < 0 ? item.versions.length : version + 1
@@ -143,6 +150,12 @@ export function Inspector({
       <div className="detail">
         <div>
           <Artwork project={p} proof={proof} hero />
+          <ProofViewer
+            key={idx + '-' + number}
+            project={p}
+            versions={item.versions}
+            index={number - 1}
+          />
           <h2>{p.title}</h2>
           {!full && (
             <small className="proof-caption">
@@ -282,8 +295,24 @@ export function Inspector({
               key={idx + '-' + p.log.length}
               p={p}
               item={idx}
-              save={save}
+              save={async (command) => {
+                const saved = await save(command)
+                notify(
+                  command.kind === 'close'
+                    ? 'Project closed'
+                    : command.kind === 'decision'
+                      ? command.fields.status + ' · ' + command.fields.owner
+                      : 'Project updated',
+                )
+                return saved
+              }}
             />
+          )}
+          {notice && (
+            <div className="notice" role="status">
+              <CircleCheck size={18} />
+              {notice}
+            </div>
           )}
           <h3>Activity log</h3>
           {[...p.log]
@@ -309,7 +338,7 @@ export function Inspector({
               </div>
             ))}
           {!full && (
-            <button className="primary" onClick={expand}>
+            <button className="primary stickyOpen" onClick={expand}>
               Open full project <ArrowUpRight size={16} />
             </button>
           )}

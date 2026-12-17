@@ -209,6 +209,10 @@ export function Workflow({
               <option>Rejected</option>
             </select>
           </label>
+          <label>
+            {rejected ? 'Rejection reason' : 'Review comment'}
+            <textarea name="comment" maxLength={200} rows={2} />
+          </label>
           <DateField name="response" label="Actual response" />
           {rejected && (
             <>

@@ -109,6 +109,7 @@ export function examples(now: number) {
         }
       })
       p.items[0].versions.push({
+        sample: 'current',
         type: i % 3 ? 'Digital proof' : 'Artwork',
         at: start,
         gates,

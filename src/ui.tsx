@@ -1,3 +1,4 @@
+import { SamplePack, samplePack } from './SamplePack'
 import { useEffect, useRef, type ReactNode } from 'react'
 import {
   Box,
@@ -100,7 +101,9 @@ export function Artwork({
   const v = proof
   return (
     <div className={hero ? 'art hero' : 'art'}>
-      {v?.image && (hero || v.thumbnail) ? (
+      {samplePack(project, v) ? (
+        <SamplePack project={project} />
+      ) : v?.image && (hero || v.thumbnail) ? (
         <img
           loading="lazy"
           src={'/api/files/' + v.file + (hero ? '' : '-thumb')}
@@ -147,7 +150,12 @@ export function Modal({
       d.querySelector<HTMLElement>('[data-focus]')?.focus()
     }
     const escape = (e: KeyboardEvent) => {
-      if (variant === 'drawer' && wide.matches && e.key === 'Escape')
+      if (
+        variant === 'drawer' &&
+        wide.matches &&
+        e.key === 'Escape' &&
+        !document.querySelector('dialog:modal')
+      )
         d.dispatchEvent(new Event('cancel', { cancelable: true }))
     }
     sync()
@@ -165,6 +173,7 @@ export function Modal({
       ref={ref}
       className={variant}
       onCancel={(e) => {
+        e.stopPropagation()
         e.preventDefault()
         close()
       }}
