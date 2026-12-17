@@ -1,4 +1,4 @@
-import { memo } from 'react'
+import { memo, useMemo } from 'react'
 import { hues } from './ui'
 
 type RibbonProps = {
@@ -92,8 +92,51 @@ const ends: Record<string, string> = {
 }
 
 export const SilkRibbon = memo(function SilkRibbon(props: RibbonProps) {
-  const { id, source, target, width, peak, gold } = props
-  const { curve, seed } = shape(props)
+  const { id, source, target, width, peak, gold, start, end, startScale, endScale } = props
+  const {
+    body,
+    centerCurve,
+    foldCurve,
+    rimOuter,
+    rimInner,
+    lightMain,
+    lightFlare,
+    strands,
+    seed,
+  } = useMemo(() => {
+    const { curve, seed } = shape(props)
+    const count = Math.max(4, Math.min(14, Math.round(width * 0.3)))
+    const strands = Array.from({ length: count }, (_, index) => {
+      const t = index / (count - 1)
+      const edge = index === 0 || index === count - 1
+      const gleam = 0.5 + 0.5 * Math.sin(index * 4.36 + seed)
+      const fold =
+        Math.pow(1 - t, 5) + 0.43 * Math.exp(-120 * (t - 0.67) ** 2)
+      return {
+        d: curve(t - 0.5),
+        edge,
+        strokeWidth: edge ? 1.25 : 0.45 + gleam * 0.6,
+        strokeOpacity: edge
+          ? index === 0
+            ? 0.95
+            : 0.62
+          : 0.08 + gleam * 0.38 + fold * 0.58,
+      }
+    })
+    return {
+      body: curve(-0.5) + curve(0.5, true) + 'Z',
+      centerCurve: curve(0),
+      foldCurve: curve(0.03),
+      rimOuter: curve(-0.47),
+      rimInner: curve(-0.38),
+      lightMain: curve(-0.46),
+      lightFlare: curve(-0.42),
+      strands,
+      seed,
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [source, target, gold, start, end, width, startScale, endScale])
+
   const from =
     source === 'Labels' && target === 'Arabic' ? '#9dfd67' : origins[source]
   const to = gold ? '#ffb731' : ends[target]
@@ -107,8 +150,11 @@ export const SilkRibbon = memo(function SilkRibbon(props: RibbonProps) {
         : source === 'Labels'
           ? 0.13 + seed * 0.025
           : 0.33 + seed * 0.018
-  const count = Math.max(5, Math.min(88, Math.round(width * 1.4)))
-  const body = ribbonPath(props)
+  const haloWidth = Math.min(
+    56,
+    width + (source === 'POSM' || source === 'Misc' ? 14 : 8),
+  )
+
   return (
     <g className={'silk' + (gold ? ' golden' : '')} pointerEvents="none">
       <defs>
@@ -160,84 +206,70 @@ export const SilkRibbon = memo(function SilkRibbon(props: RibbonProps) {
         </linearGradient>
       </defs>
       <path className="day-ribbon" d={body} fill={`url(#${id}day)`} />
-      <g className="night-ribbon" opacity={0.55 + energy * 0.4}>
+      <g className="night-ribbon" opacity={0.58 + energy * 0.38}>
         <path
-          d={curve(0)}
+          d={centerCurve}
           className="silk-halo"
           stroke={`url(#${id})`}
-          strokeWidth={Math.min(
-            58,
-            width + (source === 'POSM' || source === 'Misc' ? 16 : 9),
-          )}
+          strokeWidth={haloWidth}
           fill="none"
         />
         <path d={body} fill={`url(#${id})`} />
         <path d={body} fill={`url(#${id}shine)`} opacity=".2" />
         <path
-          d={curve(0.03)}
+          d={foldCurve}
           fill="none"
           stroke={gold ? '#794112' : '#041f1c'}
-          strokeOpacity=".21"
-          strokeWidth={width * 0.34}
+          strokeOpacity=".16"
+          strokeWidth={width * 0.32}
           className="fold-shadow"
         />
         <g fill="none">
-          {Array.from({ length: count }, (_, index) => {
-            const t = index / (count - 1)
-            const edge = index === 0 || index === count - 1
-            const gleam = 0.5 + 0.5 * Math.sin(index * 4.36 + seed)
-            const fold =
-              Math.pow(1 - t, 5) + 0.43 * Math.exp(-120 * (t - 0.67) ** 2)
-            return (
-              <path
-                key={index}
-                d={curve(t - 0.5)}
-                stroke={edge ? '#fff' : `url(#${id}shine)`}
-                strokeWidth={edge ? 1.27 : 0.3 + gleam * 0.64}
-                strokeOpacity={
-                  edge
-                    ? index === 0
-                      ? 1
-                      : 0.64
-                    : 0.04 + gleam * 0.42 + fold * 0.79
-                }
-              />
-            )
-          })}
+          {strands.map((s, index) => (
+            <path
+              key={index}
+              d={s.d}
+              stroke={s.edge ? '#fff' : `url(#${id}shine)`}
+              strokeWidth={s.strokeWidth}
+              strokeOpacity={s.strokeOpacity}
+            />
+          ))}
           <path
-            d={curve(-0.47)}
+            d={rimOuter}
             stroke="#fffee9"
             strokeWidth={Math.min(width * 0.04, 1.1)}
             opacity=".75"
           />
           <path
-            d={curve(-0.38)}
+            d={rimInner}
             stroke={`url(#${id}shine)`}
             strokeWidth={Math.min(4, width * 0.21)}
             opacity=".88"
           />
           <g className="silk-light">
             <path
-              d={curve(-0.46)}
+              d={lightMain}
               pathLength={1}
               stroke="#fff"
-              strokeWidth="1.1"
+              strokeWidth="1.2"
               strokeLinecap="round"
             />
             <path
-              d={curve(-0.42)}
+              d={lightFlare}
               pathLength={1}
               stroke="#ffffd1"
-              strokeWidth="5"
+              strokeOpacity=".35"
+              strokeWidth="4.5"
               strokeLinecap="round"
               className="silk-flare"
             />
           </g>
           <path
             className="silk-flare"
-            d={curve(-0.47)}
+            d={rimOuter}
             stroke={`url(#${id}shine)`}
-            strokeWidth="3"
+            strokeOpacity=".55"
+            strokeWidth="2.4"
           />
         </g>
       </g>

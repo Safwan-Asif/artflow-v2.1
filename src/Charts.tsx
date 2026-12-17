@@ -24,7 +24,13 @@ import {
 } from './metrics'
 import { Badge, Empty, Hint, hues, Tabs } from './ui'
 import { SilkRibbon, ribbonPath } from './SilkRibbon'
-type Props = { all: Action[]; now: number; filter: Filter }
+type Props = {
+  all: Action[]
+  now: number
+  filter: Filter
+  activeDepartment?: string
+  activeHealth?: string
+}
 function Details({
   title,
   rows,
@@ -51,7 +57,13 @@ function Details({
 }
 type Link = { rows: Action[] }
 type Node = { id: string }
-export function LivingSankey({ all, now, filter }: Props) {
+export function LivingSankey({
+  all,
+  now,
+  filter,
+  activeDepartment,
+  activeHealth,
+}: Props) {
   const [mode, set] = useState<Mode>('Workload')
   const [hover, highlight] = useState('')
   const graph = useMemo(() => {
@@ -104,13 +116,59 @@ export function LivingSankey({ all, now, filter }: Props) {
       })
     })
     layout.links.sort((a, b) => a.value - b.value)
-    return { ...layout, scales, peak: maxValue * unit }
+    const peak = maxValue * unit
+    const lead = layout.nodes
+      .filter((n) => n.depth)
+      .sort((a, b) => b.value! - a.value!)[0]?.id
+    const renderedLinks = layout.links.map((l) => {
+      const a = l.source as Node,
+        b = l.target as Node,
+        id = 'r' + l.index
+      const silk = {
+        id,
+        source: a.id,
+        target: b.id,
+        gold: b.id === lead,
+        start: l.y0!,
+        end: l.y1!,
+        width: l.width!,
+        peak,
+        startScale: scales[0],
+        endScale: scales[1],
+      }
+      return {
+        link: l,
+        id,
+        sourceId: a.id,
+        targetId: b.id,
+        silk,
+        pathD: ribbonPath(silk),
+        hitStroke: Math.max(0, 10 - silk.width),
+      }
+    })
+    const visible = layout.links.flatMap((l) => l.rows)
+    const nodeRows = new Map<string, Action[]>()
+    for (const n of layout.nodes) {
+      const left = !n.depth
+      nodeRows.set(
+        n.id,
+        visible.filter((a) =>
+          left ? a.project.category === n.id : a.gate.owner === n.id,
+        ),
+      )
+    }
+    return {
+      ...layout,
+      scales,
+      peak,
+      lead,
+      renderedLinks,
+      nodeRows,
+      summary: summary(visible, now),
+    }
   }, [all, now, mode])
-  const lead = graph?.nodes
-    .filter((n) => n.depth)
-    .sort((a, b) => b.value! - a.value!)[0]?.id
-  const visible = graph?.links.flatMap((l) => l.rows) ?? []
-  const s = summary(visible, now)
+  const lead = graph?.lead
+  const s = graph?.summary ?? summary([], now)
   const hours = mode === 'Waiting hours'
   const unit = (v: number) =>
     hours
@@ -126,7 +184,9 @@ export function LivingSankey({ all, now, filter }: Props) {
     onFocus: () => highlight(id),
     onBlur: () => highlight(''),
   })
-  const active = graph?.links.find((l) => hover === 'r' + l.index)
+  const active = hover
+    ? graph?.renderedLinks.find((l) => hover === l.id)
+    : undefined
   return (
     <section className="panel flow">
       <div className="between row wrap">
@@ -164,42 +224,28 @@ export function LivingSankey({ all, now, filter }: Props) {
             preserveAspectRatio="none"
             aria-label="Outstanding actions by category and owner"
           >
-            {graph.links.map((l) => {
-              const a = l.source as Node,
-                b = l.target as Node,
-                id = 'r' + l.index
-              const silk = {
-                id,
-                source: a.id,
-                target: b.id,
-                gold: b.id === lead,
-                start: l.y0!,
-                end: l.y1!,
-                width: l.width!,
-                peak: graph.peak,
-                startScale: graph.scales[0],
-                endScale: graph.scales[1],
-              }
-              const match = !hover || [id, a.id, b.id].includes(hover)
+            {graph.renderedLinks.map((item) => {
+              const { link: l, id, sourceId, targetId, silk, pathD, hitStroke } =
+                item
+              const match = hover
+                ? [id, sourceId, targetId].includes(hover)
+                : !activeDepartment || targetId === activeDepartment
               const select = () =>
-                filter({ category: a.id, department: b.id, health })
-              const label = a.id + ' to ' + b.id + ' · ' + unit(l.value)
+                filter({ category: sourceId, department: targetId, health })
+              const label = sourceId + ' to ' + targetId + ' · ' + unit(l.value)
               return (
                 <g
-                  key={a.id + b.id}
+                  key={sourceId + targetId}
+                  data-dim={match ? undefined : 'true'}
                   {...on(id)}
-                  style={{
-                    opacity: match ? 1 : 0.12,
-                    transition: 'opacity .2s',
-                  }}
                 >
                   <SilkRibbon {...silk} />
                   <path
                     className="ribbon-hit"
-                    d={ribbonPath(silk)}
+                    d={pathD}
                     stroke="transparent"
                     fill="transparent"
-                    strokeWidth={Math.max(0, 10 - silk.width)}
+                    strokeWidth={hitStroke}
                     role="button"
                     aria-label={label}
                     tabIndex={0}
@@ -217,9 +263,10 @@ export function LivingSankey({ all, now, filter }: Props) {
           </svg>
           {graph.nodes.map((n) => {
             const left = !n.depth
-            const rows = visible.filter((a) =>
-              left ? a.project.category === n.id : a.gate.owner === n.id,
-            )
+            const rows = graph.nodeRows.get(n.id) ?? []
+            const isFilterActive = !left && activeDepartment === n.id
+            const dimNode =
+              !hover && !!activeDepartment && !left && activeDepartment !== n.id
             return (
               <button
                 key={n.id}
@@ -227,15 +274,19 @@ export function LivingSankey({ all, now, filter }: Props) {
                   'node ' +
                   (hours ? 'hours ' : '') +
                   (left ? 'source' : 'target') +
-                  (n.id === lead ? ' lead' : '')
+                  (n.id === lead ? ' lead' : '') +
+                  (isFilterActive ? ' active-filter' : '')
                 }
+                data-dim={dimNode ? 'true' : undefined}
                 style={{ top: (n.y0! + n.y1!) / 5.12 + '%' }}
                 {...on(n.id)}
                 onClick={() =>
                   filter(
                     left
                       ? { category: n.id, health }
-                      : { department: n.id, health },
+                      : isFilterActive && (!health || activeHealth === health)
+                        ? { department: '', health: '' }
+                        : { department: n.id, health },
                   )
                 }
               >
@@ -250,10 +301,8 @@ export function LivingSankey({ all, now, filter }: Props) {
           })}
           {active && (
             <Details
-              title={
-                (active.source as Node).id + ' → ' + (active.target as Node).id
-              }
-              rows={active.rows}
+              title={active.sourceId + ' → ' + active.targetId}
+              rows={active.link.rows}
               now={now}
             />
           )}
@@ -262,16 +311,31 @@ export function LivingSankey({ all, now, filter }: Props) {
     </section>
   )
 }
-export function Workload({ all, filter, now }: Props) {
-  const groups = departments
-    .map((owner) => ({
-      owner,
-      rows: all.filter((a) => a.gate.owner === owner),
-    }))
-    .filter((g) => g.rows.length)
-    .sort((a, b) => b.rows.length - a.rows.length)
+export function Workload({
+  all,
+  filter,
+  now,
+  activeDepartment,
+  activeHealth,
+}: Props) {
+  const groups = useMemo(
+    () =>
+      departments
+        .map((owner) => {
+          const rows = all.filter((a) => a.gate.owner === owner)
+          return { owner, rows, summary: summary(rows, now) }
+        })
+        .filter((g) => g.rows.length)
+        .sort((a, b) => b.rows.length - a.rows.length),
+    [all, now],
+  )
   return (
-    <section className="panel workload">
+    <section
+      className={
+        'panel workload' +
+        (activeHealth === 'Overdue' ? ' overdue-filter' : '')
+      }
+    >
       <div className="row between wrap">
         <h2>
           <ChartNoAxesGantt />
@@ -284,25 +348,47 @@ export function Workload({ all, filter, now }: Props) {
       ) : (
         <>
           <div className="bars">
-            {groups.map(({ owner, rows }) => {
-              const s = summary(rows, now)
+            {groups.map(({ owner, rows, summary: s }) => {
+              const isActive = activeDepartment === owner
+              const isDim = !!activeDepartment && !isActive
               return (
-                <div className="bar" key={owner}>
-                  <button onClick={() => filter({ department: owner })}>
+                <div
+                  className={'bar' + (isActive ? ' active-filter' : '')}
+                  data-dim={isDim ? 'true' : undefined}
+                  key={owner}
+                >
+                  <button
+                    onClick={() =>
+                      filter(
+                        isActive && !activeHealth
+                          ? { department: '' }
+                          : { department: owner },
+                      )
+                    }
+                  >
                     {owner}
                   </button>
                   <div className="track">
                     <motion.div
-                      initial={{ width: 0 }}
-                      animate={{
+                      initial={{ scaleX: 0 }}
+                      animate={{ scaleX: 1 }}
+                      transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+                      style={{
                         width: (s.count / groups[0].rows.length) * 100 + '%',
+                        transformOrigin: 'left center',
                       }}
                     >
                       {s.within > 0 && (
                         <button
                           aria-label={owner + ' workload'}
                           style={{ background: hues[owner], flex: s.within }}
-                          onClick={() => filter({ department: owner })}
+                          onClick={() =>
+                            filter(
+                              isActive && !activeHealth
+                                ? { department: '' }
+                                : { department: owner },
+                            )
+                          }
                         />
                       )}
                       {s.overdue > 0 && (
@@ -311,7 +397,11 @@ export function Workload({ all, filter, now }: Props) {
                           style={{ flex: s.overdue }}
                           aria-label={owner + ' overdue'}
                           onClick={() =>
-                            filter({ department: owner, health: 'Overdue' })
+                            filter(
+                              isActive && activeHealth === 'Overdue'
+                                ? { department: '', health: '' }
+                                : { department: owner, health: 'Overdue' },
+                            )
                           }
                         />
                       )}
@@ -346,42 +436,60 @@ export function Trend({ projects, active, q, change, now, show }: TrendProps) {
   const [focus, select] = useState<number>()
   const age = mode === 'Ageing'
   const period = q.period || '30D'
-  const bins = age ? ages(active, now) : periods(projects, now, q)
-  const rows = bins.flatMap((b) => b.rows),
-    previous = bins.flatMap((b) => b.previous)
-  const info = stats(rows, now, age),
-    prev = stats(previous, now).avg
-  const delta =
-    prev && info.avg !== null ? ((info.avg - prev) / prev) * 100 : null
-  const data = bins.map((b) => ({
-    ...b,
-    value: age ? b.rows.length : stats(b.rows, now).avg,
-    old: stats(b.previous, now).avg,
-    median: stats(b.rows, now).median,
-  }))
-  const max = Math.max(
-    1,
-    Math.ceil(Math.max(...data.flatMap((b) => [b.value || 0, b.old || 0]))),
-  )
-  const x = (i: number) =>
-    age
-      ? ((i + 0.5) * 600) / data.length
-      : data.length === 1
-        ? 300
-        : (i * 600) / (data.length - 1)
-  const y = (n: number) => 103 - (n / max) * 98
-  const path = line<number | null>()
-    .defined((v) => v !== null)
-    .x((_, i) => x(i))
-    .y((v) => y(v!))
-    .curve(curveMonotoneX)
-  const under = area<number | null>()
-    .defined((v) => v !== null)
-    .x((_, i) => x(i))
-    .y0(103)
-    .y1((v) => y(v!))
-    .curve(curveMonotoneX)
-  const values = data.map((b) => b.value)
+  const computed = useMemo(() => {
+    const bins = age ? ages(active, now) : periods(projects, now, q)
+    const rows = bins.flatMap((b) => b.rows),
+      previous = bins.flatMap((b) => b.previous)
+    const info = stats(rows, now, age),
+      prev = stats(previous, now).avg
+    const delta =
+      prev && info.avg !== null ? ((info.avg - prev) / prev) * 100 : null
+    const data = bins.map((b) => ({
+      ...b,
+      value: age ? b.rows.length : stats(b.rows, now).avg,
+      old: stats(b.previous, now).avg,
+      median: stats(b.rows, now).median,
+    }))
+    const max = Math.max(
+      1,
+      Math.ceil(Math.max(...data.flatMap((b) => [b.value || 0, b.old || 0]))),
+    )
+    const x = (i: number) =>
+      age
+        ? ((i + 0.5) * 600) / data.length
+        : data.length === 1
+          ? 300
+          : (i * 600) / (data.length - 1)
+    const y = (n: number) => 103 - (n / max) * 98
+    const path = line<number | null>()
+      .defined((v) => v !== null)
+      .x((_, i) => x(i))
+      .y((v) => y(v!))
+      .curve(curveMonotoneX)
+    const under = area<number | null>()
+      .defined((v) => v !== null)
+      .x((_, i) => x(i))
+      .y0(103)
+      .y1((v) => y(v!))
+      .curve(curveMonotoneX)
+    const values = data.map((b) => b.value)
+    return {
+      bins,
+      rows,
+      previous,
+      info,
+      delta,
+      data,
+      max,
+      x,
+      y,
+      lineD: path(values) || '',
+      underD: under(values) || '',
+      prevD: path(data.map((b) => b.old)) || '',
+    }
+  }, [age, active, projects, now, q])
+  const { bins, rows, previous, info, delta, data, max, x, y, lineD, underD, prevD } =
+    computed
   const today = dateInput(now).slice(0, 10)
   return (
     <section className="panel trend">
@@ -471,12 +579,7 @@ export function Trend({ projects, active, q, change, now, show }: TrendProps) {
             )}
           </div>
           <div className="plot" onMouseLeave={() => select(undefined)}>
-            <svg
-              viewBox="0 0 600 110"
-              preserveAspectRatio="none"
-              aria-hidden
-              key={period + mode + q.category}
-            >
+            <svg viewBox="0 0 600 110" preserveAspectRatio="none" aria-hidden>
               <defs>
                 <linearGradient id="shade" x2="0" y2="1">
                   <stop stopColor="var(--accent-primary)" stopOpacity=".98" />
@@ -514,18 +617,25 @@ export function Trend({ projects, active, q, change, now, show }: TrendProps) {
                 ))
               ) : (
                 <>
-                  <path d={under(values) || ''} fill="url(#shade)" />
+                  <path d={underD} fill="url(#shade)" />
                   <path
-                    d={path(data.map((b) => b.old)) || ''}
+                    d={prevD}
                     className="comparison"
                     strokeDasharray="4 5"
                     fill="none"
                   />
+                  <path
+                    d={lineD}
+                    stroke="var(--accent-primary)"
+                    strokeOpacity={0.22}
+                    fill="none"
+                    strokeWidth={6}
+                  />
                   <motion.path
-                    d={path(values) || ''}
+                    d={lineD}
                     initial={{ pathLength: 0 }}
                     animate={{ pathLength: 1 }}
-                    transition={{ duration: 0.65 }}
+                    transition={{ duration: 0.28, ease: [0.16, 1, 0.3, 1] }}
                     stroke="var(--accent-primary)"
                     fill="none"
                     strokeWidth={2.5}

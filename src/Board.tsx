@@ -1,5 +1,4 @@
-import { useState, useRef, useEffect } from 'react'
-import { motion } from 'motion/react'
+import { memo, useMemo, useState } from 'react'
 import {
   CircleCheck,
   Clock3,
@@ -9,6 +8,11 @@ import {
   ArrowUpRight,
   Search,
   X,
+  Maximize2,
+  Minimize2,
+  AlertTriangle,
+  Flame,
+  UserCheck,
 } from 'lucide-react'
 import {
   actions,
@@ -19,6 +23,7 @@ import {
   stages,
   type Project,
   type Gate,
+  type User,
 } from './domain'
 import { date, duration, type Query, type Filter } from './metrics'
 import { Artwork, Empty, Tabs } from './ui'
@@ -40,49 +45,63 @@ export function Status({ gate }: { gate?: Gate }) {
   )
 }
 export type Open = (p: Project, full?: boolean) => void
-export function Card({
-  p,
-  open,
-  now,
-  selected,
-  q,
-  index,
-}: {
-  p: Project
-  open: Open
-  now: number
-  selected?: string
-  q: Query
-  index: number
-}) {
-  const timer = useRef<number>(undefined)
-  useEffect(() => () => window.clearTimeout(timer.current), [])
+
+function projectSummary(
+  p: Project,
+  now: number,
+  department?: string,
+  health?: string,
+) {
   const pending = actions(p)
   const blocker =
     pending.find(
       (a) =>
-        (!q.department || q.department === a.gate.owner) &&
-        (q.health !== 'Overdue' || a.gate.due < now),
+        (!department || department === a.gate.owner) &&
+        (health !== 'Overdue' || a.gate.due < now),
     ) ?? pending[0]
-  const item = blocker?.item ?? p.items[0],
-    v = current(item)
-  const late = blocker && blocker.gate.due < now
+  const item = blocker?.item ?? p.items[0]
+  const v = current(item)
+  const late = !!(blocker && blocker.gate.due < now)
+  const overdueMs = pending.reduce(
+    (max, a) => Math.max(max, now - a.gate.due),
+    0,
+  )
+  const waitMs = pending.reduce(
+    (max, a) => Math.max(max, now - a.gate.start),
+    0,
+  )
+  return { pending, blocker, item, v, late, overdueMs, waitMs }
+}
+
+export const Card = memo(function Card({
+  p,
+  open,
+  now,
+  isSelected,
+  department,
+  health,
+  role,
+}: {
+  p: Project
+  open: Open
+  now: number
+  isSelected: boolean
+  department?: string
+  health?: string
+  role?: User['role']
+}) {
+  const { pending, blocker, item, v, late } = projectSummary(
+    p,
+    now,
+    department,
+    health,
+  )
+  const yourTurn = role === 'Marketing' && blocker?.gate.owner === 'Marketing'
   return (
-    <motion.button
-      initial={{ opacity: 0, y: 4 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: Math.min(index, 6) * 0.035 }}
-      className={'card ' + (selected === p.id ? 'selected' : '')}
-      onClick={(e) => {
-        window.clearTimeout(timer.current)
-        if (e.detail === 0) open(p, e.shiftKey)
-        else if (e.detail === 1)
-          timer.current = window.setTimeout(() => open(p), 280)
-      }}
-      onDoubleClick={() => {
-        window.clearTimeout(timer.current)
-        open(p, true)
-      }}
+    <button
+      className={'card ' + (isSelected ? 'selected' : '')}
+      onClick={(e) => open(p, e.shiftKey)}
+      onDoubleClick={() => open(p, true)}
     >
       <div className="row">
         <Artwork project={p} proof={v} />
@@ -111,6 +130,7 @@ export function Card({
             )
           })}
         </div>
+        {yourTurn && <span className="your-turn">Your turn</span>}
         {p.urgent && <small className="bad">High priority</small>}
         {blocker ? (
           <small className={late ? 'bad' : ''}>
@@ -125,9 +145,109 @@ export function Card({
           </small>
         )}
       </div>
-    </motion.button>
+    </button>
   )
-}
+})
+
+const ListRow = memo(function ListRow({
+  p,
+  open,
+  now,
+  isSelected,
+  department,
+  health,
+  role,
+}: {
+  p: Project
+  open: Open
+  now: number
+  isSelected: boolean
+  department?: string
+  health?: string
+  role?: User['role']
+}) {
+  const { pending, blocker, item, v, late } = projectSummary(
+    p,
+    now,
+    department,
+    health,
+  )
+  const s = stage(p)
+  const yourTurn = role === 'Marketing' && blocker?.gate.owner === 'Marketing'
+  return (
+    <button
+      className={'card list-row ' + (isSelected ? 'selected' : '')}
+      onClick={(e) => open(p, e.shiftKey)}
+      onDoubleClick={() => open(p, true)}
+    >
+      <div className="row cell-project">
+        <Artwork project={p} proof={v} />
+        <div className="identity">
+          <strong>{p.title}</strong>
+          <small>
+            {[
+              p.sku,
+              item.name +
+                (v ? ' · ' + v.type + ' v' + item.versions.length : ''),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </small>
+        </div>
+      </div>
+      <div className="cell-stage">
+        <span>{s}</span>
+        {p.urgent && <small className="bad">High priority</small>}
+      </div>
+      <div className="cell-owner">
+        {blocker ? (
+          <>
+            <span>
+              {blocker.gate.owner}
+              {pending.length > 1 ? ' +' + (pending.length - 1) : ''}
+            </span>
+            {yourTurn && <span className="your-turn">Your turn</span>}
+          </>
+        ) : (
+          <small>{p.closed ? 'Completed' : s}</small>
+        )}
+      </div>
+      <div className="gates cell-gates">
+        {departments.slice(0, 4).map((o) => {
+          const g = v?.gates.find((g) => g.owner === o)
+          return (
+            <span key={o} title={o + ' · ' + (g?.status || 'Not applicable')}>
+              <Status gate={g} />
+            </span>
+          )
+        })}
+      </div>
+      <div className="cell-wait">
+        {blocker ? (
+          <span className={late ? 'bad' : ''}>
+            {duration(now - blocker.gate.start)}
+            {late ? ' · Late' : ''}
+          </span>
+        ) : (
+          <small>{date(p.closed, true)}</small>
+        )}
+      </div>
+      <div className="cell-deadline">
+        <small>{date(p.deadline, true)}</small>
+      </div>
+    </button>
+  )
+})
+
+const sortOptions = [
+  'Overdue & urgent',
+  'Deadline',
+  'Longest waiting',
+  'Priority',
+  'Newest',
+  'Oldest',
+] as const
+
 export function Board({
   board,
   q,
@@ -137,6 +257,8 @@ export function Board({
   now,
   selected,
   activity,
+  role,
+  navigate,
 }: {
   board: Project[]
   q: Query
@@ -146,43 +268,113 @@ export function Board({
   now: number
   selected?: string
   activity: boolean
+  role?: User['role']
+  navigate?: (to: string) => void
 }) {
   const [filtering, toggleFilters] = useState(activity)
-  const [sort, setSort] = useState('Newest')
+  const [sort, setSort] = useState<string>('Overdue & urgent')
+  const [urgentOnly, setUrgentOnly] = useState(false)
+  const [yourTurnOnly, setYourTurnOnly] = useState(false)
+  const [expandedBoard, setExpandedBoard] = useState(false)
+  const marketing = role === 'Marketing'
   const list =
     activity ||
     q.view === 'List' ||
     ['Closed', 'On hold', 'Cancelled'].includes(q.stage)
-  const rows = [...board].sort((a, b) =>
-    sort === 'Newest'
-      ? b.registered - a.registered
-      : sort === 'Priority'
-        ? Number(b.urgent) - Number(a.urgent)
-        : sort === 'Deadline'
-          ? a.deadline - b.deadline
-          : a.registered - b.registered,
+
+  const rows = useMemo(() => {
+    const base = board.filter(
+      (p) =>
+        (!urgentOnly || p.urgent) &&
+        (!yourTurnOnly || actions(p).some((a) => a.gate.owner === 'Marketing')),
+    )
+    const metrics = new Map(
+      base.map((p) => [p.id, projectSummary(p, now, q.department, q.health)]),
+    )
+    return [...base].sort((a, b) => {
+      const ma = metrics.get(a.id)!
+      const mb = metrics.get(b.id)!
+      if (sort === 'Overdue & urgent') {
+        return (
+          Number(mb.overdueMs > 0) - Number(ma.overdueMs > 0) ||
+          mb.overdueMs - ma.overdueMs ||
+          Number(b.urgent) - Number(a.urgent) ||
+          mb.waitMs - ma.waitMs ||
+          a.deadline - b.deadline
+        )
+      }
+      if (sort === 'Longest waiting') {
+        return mb.waitMs - ma.waitMs || a.deadline - b.deadline
+      }
+      if (sort === 'Priority') {
+        return (
+          Number(b.urgent) - Number(a.urgent) ||
+          mb.overdueMs - ma.overdueMs ||
+          a.deadline - b.deadline
+        )
+      }
+      if (sort === 'Deadline') {
+        return a.deadline - b.deadline || b.registered - a.registered
+      }
+      if (sort === 'Oldest') {
+        return a.registered - b.registered
+      }
+      return b.registered - a.registered
+    })
+    }, [board, urgentOnly, yourTurnOnly, sort, now, q.department, q.health])
+
+  const columns = useMemo(
+    () =>
+      list
+        ? []
+        : stages.map((s) => {
+            const items = rows.filter((p) => stage(p) === s)
+            const lateCount = items.filter((p) =>
+              actions(p).some((a) => a.gate.due < now),
+            ).length
+            return { stage: s, items, lateCount }
+          }),
+    [list, rows, now],
   )
+
   const chips = ['category', 'department', 'health', 'stage', 'search'].filter(
     (k) => q[k],
   )
-  const render = (p: Project, i: number) => (
+  const renderCard = (p: Project) => (
     <Card
       key={p.id}
       p={p}
       open={open}
-      q={q}
       now={now}
-      selected={selected}
-      index={i}
+      isSelected={selected === p.id}
+      department={q.department}
+      health={q.health}
+      role={role}
     />
   )
+  const renderRow = (p: Project) => (
+    <ListRow
+      key={p.id}
+      p={p}
+      open={open}
+      now={now}
+      isSelected={selected === p.id}
+      department={q.department}
+      health={q.health}
+      role={role}
+    />
+  )
+
   return (
-    <section id="board" className="board">
-      <div className="between row wrap">
+    <section
+      id="board"
+      className={'board ' + (expandedBoard ? 'board-expanded' : 'board-fixed')}
+    >
+      <div className="between row wrap board-head">
         <h2>
           {activity ? 'Activity' : 'Project board'} <small>{rows.length}</small>
         </h2>
-        <div className="row wrap tools">
+        <div className="row wrap tools tools-primary">
           {!activity && (
             <Tabs
               options={['Board', 'List']}
@@ -200,25 +392,82 @@ export function Board({
             />
           )}
           <button
+            type="button"
+            className="filter-button"
+            aria-pressed={expandedBoard}
+            onClick={() => setExpandedBoard((v) => !v)}
+            title={
+              expandedBoard
+                ? 'Limit view to 6 projects'
+                : 'Show all projects without scrolling inside lanes'
+            }
+          >
+            {expandedBoard ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+            {expandedBoard ? 'Fixed 6' : 'Show all'}
+          </button>
+          <button
+            type="button"
             aria-expanded={filtering}
             className="filter-button"
             onClick={() => toggleFilters(!filtering)}
           >
-            <Funnel size={17} />
+            <Funnel size={16} />
             Filter
           </button>
         </div>
       </div>
+      <div className="row wrap tools board-bar">
+        <label className="search">
+          <Search size={15} />
+          <input
+            placeholder="Search projects"
+            value={q.search || ''}
+            onChange={(e) => change({ search: e.target.value })}
+          />
+        </label>
+        <button
+          type="button"
+          className="toggle-chip"
+          aria-pressed={q.health === 'Overdue'}
+          onClick={() =>
+            change({ health: q.health === 'Overdue' ? '' : 'Overdue' })
+          }
+        >
+          <AlertTriangle size={14} />
+          Overdue
+        </button>
+        <button
+          type="button"
+          className="toggle-chip"
+          aria-pressed={urgentOnly}
+          onClick={() => setUrgentOnly((v) => !v)}
+        >
+          <Flame size={14} />
+          Urgent
+        </button>
+        {marketing && (
+          <button
+            type="button"
+            className="toggle-chip"
+            aria-pressed={yourTurnOnly}
+            onClick={() => setYourTurnOnly((v) => !v)}
+          >
+            <UserCheck size={14} />
+            Your turn
+          </button>
+        )}
+        <select
+          aria-label="Sort projects"
+          value={sort}
+          onChange={(e) => setSort(e.target.value)}
+        >
+          {sortOptions.map((s) => (
+            <option key={s}>{s}</option>
+          ))}
+        </select>
+      </div>
       {filtering && (
         <div className="filter-fields row wrap">
-          <label className="search">
-            <Search size={15} />
-            <input
-              placeholder="Search projects"
-              value={q.search || ''}
-              onChange={(e) => change({ search: e.target.value })}
-            />
-          </label>
           <select
             aria-label="Filter by stage"
             value={q.stage || ''}
@@ -231,27 +480,51 @@ export function Board({
               <option key={s}>{s}</option>
             ))}
           </select>
-          <select
-            aria-label="Sort projects"
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-          >
-            {['Newest', 'Oldest', 'Deadline', 'Priority'].map((s) => (
-              <option key={s}>{s}</option>
-            ))}
-          </select>
         </div>
       )}
-      {!!chips.length && (
+      {(chips.length > 0 || urgentOnly || yourTurnOnly) && (
         <div className="row wrap chips">
           {chips.map((k) => (
             <button key={k} onClick={() => change({ [k]: '' })}>
               {q[k]} <X size={14} />
             </button>
           ))}
-          <button onClick={clear}>Clear all</button>
+          {urgentOnly && (
+            <button onClick={() => setUrgentOnly(false)}>
+              Urgent <X size={14} />
+            </button>
+          )}
+          {yourTurnOnly && (
+            <button onClick={() => setYourTurnOnly(false)}>
+              Your turn <X size={14} />
+            </button>
+          )}
+          <button
+            onClick={() => {
+              setUrgentOnly(false)
+              setYourTurnOnly(false)
+              clear()
+            }}
+          >
+            Clear all
+          </button>
           {!activity && (
-            <a href={'/activity' + location.search}>
+            <a
+              href={'/activity' + location.search}
+              onClick={(e) => {
+                if (
+                  navigate &&
+                  !e.metaKey &&
+                  !e.ctrlKey &&
+                  !e.shiftKey &&
+                  !e.altKey &&
+                  e.button === 0
+                ) {
+                  e.preventDefault()
+                  navigate('/activity' + location.search)
+                }
+              }}
+            >
               Open Activity <ArrowUpRight size={14} />
             </a>
           )}
@@ -260,22 +533,50 @@ export function Board({
       {!rows.length ? (
         <Empty>No projects match this view</Empty>
       ) : list ? (
-        <div className="list">{rows.map(render)}</div>
+        <div className="list">
+          <div className="list-head" aria-hidden="true">
+            <span>Project</span>
+            <span>Stage</span>
+            <span>Blocker</span>
+            <span>Gates</span>
+            <span className="num">Waiting</span>
+            <span className="num">Deadline</span>
+          </div>
+          <div
+            className={
+              'list-body' +
+              (!expandedBoard && rows.length > 6 ? ' has-more' : '')
+            }
+          >
+            {rows.map(renderRow)}
+          </div>
+        </div>
       ) : (
         <div className="columns">
-          {stages.map((s, i) => {
-            const items = rows.filter((p) => stage(p) === s)
-            return (
-              <section key={s}>
-                <h3>
-                  <i className={'dot d' + i} />
-                  {s}
-                  <small>{items.length}</small>
-                </h3>
-                {items.length ? items.map(render) : <small>No projects</small>}
-              </section>
-            )
-          })}
+          {columns.map(({ stage: s, items, lateCount }, i) => (
+            <section key={s}>
+              <h3>
+                <i className={'dot d' + i} />
+                {s}
+                {lateCount > 0 && (
+                  <span className="lane-late">{lateCount} late</span>
+                )}
+                <small>{items.length}</small>
+              </h3>
+              <div
+                className={
+                  'lane-body' +
+                  (!expandedBoard && items.length > 6 ? ' has-more' : '')
+                }
+              >
+                {items.length ? (
+                  items.map(renderCard)
+                ) : (
+                  <small>No projects</small>
+                )}
+              </div>
+            </section>
+          ))}
         </div>
       )}
     </section>

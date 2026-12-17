@@ -136,6 +136,8 @@ if (dev) {
   const server = await vite.createServer({
     server: {
       middlewareMode: true,
+      allowedHosts: true,
+      hmr: false,
       fs: {
         deny: [
           '.env',
@@ -156,7 +158,7 @@ if (dev) {
     res.sendFile('index.html', { root: 'dist' }),
   )
 }
-app.listen(Number(process.env.PORT || 5173), '127.0.0.1', () =>
+app.listen(Number(process.env.PORT || 3000), '0.0.0.0', () =>
   console.log(
     'ARTFLOW listening',
     demo ? '· Demo mode' : '· Authentication required',
