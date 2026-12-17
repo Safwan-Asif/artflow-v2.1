@@ -110,21 +110,23 @@ button:active:not(:disabled, .node, .tick, .card) {
   font-weight: 540;
 }
 .flowControls {
-  margin-bottom: 3px;
+  margin-bottom: 0;
 }
 .diagram .silk.golden .silk-light {
-  display: inline;
-  animation: travel 1.9s ease-out both;
+  opacity: 0.34;
+  animation: travel 3s linear infinite;
 }
 .diagram .node {
   transition:
-    background-color 0.16s,
-    box-shadow 0.16s,
-    border-color 0.16s;
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.24s ease,
+    background-color 0.24s ease,
+    box-shadow 0.24s ease,
+    border-color 0.24s ease;
 }
 .diagram .node.lead {
-  background: linear-gradient(110deg, #805204, #a06400);
-  border-color: #ffce76;
+  background: color-mix(in srgb, #ffb642 20%, var(--tile));
+  border-color: color-mix(in srgb, #ffce76 76%, transparent);
 }
 .bar[data-picked='true'] {
   color: var(--champagne);

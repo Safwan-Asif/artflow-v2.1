@@ -368,10 +368,64 @@ aside .wordmark {
   border: none;
   padding: 0 1.6cqw;
   box-shadow: none;
-  gap: 4px;
+  gap: 8px;
+}
+.flow-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 .flowControls {
-  justify-content: center;
+  justify-content: flex-start;
+  flex: none;
+}
+.flow-readout {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-height: 28px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--readout-hue, var(--border)) 36%, var(--border));
+  font-size: 12px;
+  color: var(--text-secondary);
+  box-shadow: 0 2px 10px #00000018;
+  transition:
+    border-color 0.24s ease,
+    background-color 0.24s ease,
+    opacity 0.2s ease;
+}
+.flow-readout.is-idle {
+  background: transparent;
+  border-color: color-mix(in srgb, var(--border) 60%, transparent);
+  box-shadow: none;
+  color: color-mix(in srgb, var(--text-secondary) 78%, transparent);
+}
+.flow-readout strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-primary);
+  font-weight: 620;
+}
+.flow-readout strong i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--readout-hue, var(--accent));
+  box-shadow: 0 0 8px var(--readout-hue, var(--accent));
+}
+.flow-readout-sep {
+  opacity: 0.45;
+}
+.flow-readout-muted {
+  color: var(--muted);
+  padding-left: 6px;
+  border-left: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
 }
 .charts h2 svg {
   display: none;
@@ -396,36 +450,52 @@ aside .wordmark {
   min-height: calc(var(--owners) * 33px);
 }
 .diagram > svg {
+  z-index: 1;
   overflow: visible;
   isolation: isolate;
-  animation: flow-in 0.18s ease-out;
+  animation: flow-in 0.22s ease-out;
 }
 @keyframes flow-in {
   from {
     opacity: 0.35;
   }
 }
+.diagram .ribbon-group {
+  transition:
+    opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    filter 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.diagram .ribbon-group.is-active .night-ribbon {
+  filter: brightness(1.14) saturate(1.1);
+}
+[data-theme='light'] .diagram .ribbon-group.is-active .day-ribbon {
+  opacity: 0.94;
+}
 .silk-halo {
-  opacity: 0.12;
+  opacity: 0.14;
+  transition: opacity 0.28s ease;
+}
+.diagram .ribbon-group.is-active .silk-halo {
+  opacity: 0.34;
 }
 .silk.golden .silk-flare {
   filter: blur(2px);
 }
 .silk-light {
-  stroke-dasharray: 0.078 1.15;
-  display: none;
-  opacity: 0.68;
+  stroke-dasharray: 0.11 1.05;
+  opacity: 0;
+  transition: opacity 0.3s ease;
 }
 .diagram g:has(> .ribbon-hit:is(:hover, :focus-visible)) .silk-light {
-  display: inline;
-  animation: travel 2.7s ease-in-out both;
+  opacity: 0.42;
+  animation: travel 3s linear infinite;
 }
 @keyframes travel {
   from {
-    stroke-dashoffset: 0.09;
+    stroke-dashoffset: 0.12;
   }
   to {
-    stroke-dashoffset: -1.138;
+    stroke-dashoffset: -1.04;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -435,10 +505,10 @@ aside .wordmark {
 }
 .silk.golden .silk-halo {
   filter: blur(6px);
-  opacity: 0.68;
+  opacity: 0.56;
 }
 .fold-shadow {
-  opacity: 0.6;
+  opacity: 0.52;
 }
 .silk .day-ribbon {
   display: none;
@@ -448,13 +518,15 @@ aside .wordmark {
 }
 [data-theme='light'] .silk .day-ribbon {
   display: inline;
-  opacity: 0.64;
+  opacity: 0.72;
+  transition: opacity 0.26s ease;
 }
 .diagram g:has(> .ribbon-hit:hover) .night-ribbon,
 .diagram g:has(> .ribbon-hit:focus-visible) .night-ribbon {
   opacity: 1;
 }
 .node {
+  z-index: 2;
   width: var(--node);
   height: clamp(34px, 4.15vh, 46px);
   border-radius: 12px;
@@ -466,6 +538,12 @@ aside .wordmark {
   font-size: clamp(13px, 1.55cqw, 17px);
   font-weight: 500;
   justify-content: flex-start;
+  transition:
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.24s ease,
+    border-color 0.24s ease,
+    box-shadow 0.24s ease,
+    background-color 0.24s ease;
 }
 .source {
   right: 100%;
@@ -475,6 +553,29 @@ aside .wordmark {
 .target {
   left: 100%;
   max-height: calc(87% / var(--owners));
+}
+.diagram .source::after,
+.diagram .target::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 3.5px;
+  height: 54%;
+  border-radius: 99px;
+  background: var(--node-hue, var(--accent));
+  opacity: 0.72;
+  box-shadow: 0 0 8px color-mix(in srgb, var(--node-hue, var(--accent)) 45%, transparent);
+  transition:
+    height 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.24s ease,
+    box-shadow 0.24s ease;
+}
+.diagram .source::after {
+  right: -1.5px;
+}
+.diagram .target::before {
+  left: -1.5px;
 }
 .node b {
   font-size: inherit;
@@ -498,15 +599,38 @@ aside .wordmark {
   font-size: 20px;
   font-weight: 500;
 }
+.node.connected,
+.node.is-hovered {
+  transform: translateY(calc(-50% - 1.5px));
+  border-color: color-mix(in srgb, var(--node-hue, var(--accent)) 68%, transparent);
+  box-shadow:
+    var(--shadow),
+    0 0 18px color-mix(in srgb, var(--node-hue, var(--accent)) 28%, transparent);
+}
+.node.connected::after,
+.node.connected::before,
+.node.is-hovered::after,
+.node.is-hovered::before {
+  height: 74%;
+  opacity: 1;
+  box-shadow: 0 0 12px color-mix(in srgb, var(--node-hue, var(--accent)) 85%, transparent);
+}
+.node.is-dim {
+  opacity: 0.46;
+}
 .node.lead {
-  background: #946009;
-  border-color: #ffca62;
-  color: white;
-  box-shadow: 0 0 13px #ffb52f95;
+  background: color-mix(in srgb, #ffb642 18%, var(--tile));
+  border-color: color-mix(in srgb, #ffca62 72%, transparent);
+  box-shadow: 0 0 16px #ffb52f44;
   font-weight: 600;
 }
-.node:not(.lead):hover {
-  border-color: var(--accent);
+.node.lead::before {
+  background: #ffca62;
+  height: 74%;
+  opacity: 1;
+}
+.node:not(.lead, .connected):hover {
+  border-color: color-mix(in srgb, var(--node-hue, var(--accent)) 65%, transparent);
   box-shadow: var(--glow);
 }
 .node .hint {

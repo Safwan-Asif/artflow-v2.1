@@ -32,41 +32,46 @@ function shape({
   const seed = (source.charCodeAt(0) * 7 + target.charCodeAt(1) * 13) % 19
   const drop =
     deepFold && delta > 0
-      ? 72
+      ? 62
       : deepFold
-        ? 38
+        ? 32
         : target === 'Design'
           ? delta < -150
-            ? -24
+            ? -22
             : 12
           : target === 'Production'
             ? delta > 0
-              ? 52
-              : 9
+              ? 46
+              : 8
             : target === 'Marketing'
               ? delta > 90
-                ? -29
-                : 38
+                ? -26
+                : 34
               : target === 'Arabic'
-                ? -32
-                : (seed - 9) * 2.7
+                ? -28
+                : (seed - 9) * 2.4
   const mid = Math.max(
     14 + width * 0.53,
     Math.min(242 - width * 0.53, (start + end) / 2 + drop),
   )
-  const split = deepFold ? 417 : 388 + seed * 12
-  const tilt = delta * 0.28 - (deepFold ? 23 : 0)
-  const curve = (fraction: number, reverse = false) => {
+  const split = deepFold ? 424 : 396 + seed * 11
+  const tilt = delta * 0.24 - (deepFold ? 18 : 0)
+  const curve = (fraction: number, reverse = false, bleed = 0) => {
     const y0 = start + width * startScale * fraction
     const y1 = end + width * endScale * fraction
     const ym = mid + width * fraction
-    const pull = width * fraction * 0.27
-    const left = y0 + (seed - 9) * 1.1 + pull - (deepFold ? 14 : 0)
-    const right = y1 - (seed - 9) * 0.92 + pull - (deepFold ? 5 : 0)
+    const pull = width * fraction * 0.16
     const slope = tilt + pull
-    return reverse
-      ? `L1000 ${y1} C785 ${right} ${split + 145} ${ym + slope} ${split} ${ym} C${split - 145} ${ym - slope} 205 ${left} 0 ${y0}`
-      : `M0 ${y0} C205 ${left} ${split - 145} ${ym - slope} ${split} ${ym} C${split + 145} ${ym + slope} 785 ${right} 1000 ${y1}`
+    const x0 = -bleed
+    const x1 = 1000 + bleed
+    if (reverse) {
+      const capR = bleed ? `L${x1} ${y1} L1000 ${y1}` : `L1000 ${y1}`
+      const capL = bleed ? `0 ${y0} L${x0} ${y0}` : `0 ${y0}`
+      return `${capR} C825 ${y1} ${split + 150} ${ym + slope} ${split} ${ym} C${split - 150} ${ym - slope} 175 ${y0} ${capL}`
+    }
+    const leadL = bleed ? `M${x0} ${y0} L0 ${y0}` : `M0 ${y0}`
+    const leadR = bleed ? `1000 ${y1} L${x1} ${y1}` : `1000 ${y1}`
+    return `${leadL} C175 ${y0} ${split - 150} ${ym - slope} ${split} ${ym} C${split + 150} ${ym + slope} 825 ${y1} ${leadR}`
   }
   return { curve, seed }
 }
@@ -117,31 +122,31 @@ export const SilkRibbon = memo(function SilkRibbon(props: RibbonProps) {
     seed,
   } = useMemo(() => {
     const { curve, seed } = shape(props)
-    const count = Math.max(5, Math.min(32, Math.round(width * 0.85)))
+    const count = Math.max(5, Math.min(28, Math.round(width * 0.85)))
     const strands = Array.from({ length: count }, (_, index) => {
       const t = index / (count - 1)
       const edge = index === 0 || index === count - 1
       const gleam = 0.5 + 0.5 * Math.sin(index * 4.36 + seed)
       const fold = Math.pow(1 - t, 5) + 0.43 * Math.exp(-120 * (t - 0.67) ** 2)
       return {
-        d: curve(t - 0.5),
+        d: curve(t - 0.5, false, 4),
         edge,
-        strokeWidth: edge ? 1.25 : 0.45 + gleam * 0.6,
+        strokeWidth: edge ? 1.1 : 0.45 + gleam * 0.55,
         strokeOpacity: edge
           ? index === 0
-            ? 0.95
-            : 0.62
-          : 0.08 + gleam * 0.38 + fold * 0.58,
+            ? 0.78
+            : 0.5
+          : 0.08 + gleam * 0.34 + fold * 0.52,
       }
     })
     return {
-      body: curve(-0.5) + curve(0.5, true) + 'Z',
-      centerCurve: curve(0),
-      foldCurve: curve(0.03),
-      rimOuter: curve(-0.47),
-      rimInner: curve(-0.38),
-      lightMain: curve(-0.46),
-      lightFlare: curve(-0.42),
+      body: curve(-0.5, false, 4) + curve(0.5, true, 4) + 'Z',
+      centerCurve: curve(0, false, 2),
+      foldCurve: curve(0.03, false, 2),
+      rimOuter: curve(-0.47, false, 3),
+      rimInner: curve(-0.38, false, 3),
+      lightMain: curve(-0.46, false, 2),
+      lightFlare: curve(-0.42, false, 2),
       strands,
       seed,
     }
@@ -162,25 +167,25 @@ export const SilkRibbon = memo(function SilkRibbon(props: RibbonProps) {
           ? 0.13 + seed * 0.025
           : 0.33 + seed * 0.018
   const haloWidth = Math.min(
-    56,
-    width + (source === 'POSM' || source === 'Misc' ? 14 : 8),
+    44,
+    width + (source === 'POSM' || source === 'Misc' ? 10 : 6),
   )
 
   return (
     <g className={'silk' + (gold ? ' golden' : '')} pointerEvents="none">
       <defs>
         <linearGradient id={id} gradientUnits="userSpaceOnUse" x1="0" x2="1000">
-          <stop stopColor={from} stopOpacity=".50" />
-          <stop offset=".12" stopColor={from} stopOpacity=".69" />
-          <stop offset=".36" stopColor={from} stopOpacity=".29" />
+          <stop offset="0" stopColor={from} stopOpacity=".22" />
+          <stop offset=".06" stopColor={from} stopOpacity=".74" />
+          <stop offset=".34" stopColor={from} stopOpacity=".36" />
           <stop
             offset=".54"
             stopColor={gold ? '#ffda91' : to}
-            stopOpacity={gold ? 0.78 : 0.44}
+            stopOpacity={gold ? 0.8 : 0.48}
           />
-          <stop offset=".78" stopColor={to} stopOpacity={gold ? 0.99 : 0.67} />
-          <stop offset=".96" stopColor={to} stopOpacity={gold ? 0.9 : 0.3} />
-          <stop offset="1" stopColor={to} stopOpacity=".34" />
+          <stop offset=".78" stopColor={to} stopOpacity={gold ? 0.99 : 0.72} />
+          <stop offset=".94" stopColor={to} stopOpacity={gold ? 0.88 : 0.64} />
+          <stop offset="1" stopColor={to} stopOpacity=".22" />
         </linearGradient>
         <linearGradient
           id={id + 'shine'}
@@ -188,23 +193,23 @@ export const SilkRibbon = memo(function SilkRibbon(props: RibbonProps) {
           x1="0"
           x2="1000"
         >
-          <stop stopColor={from} stopOpacity=".04" />
+          <stop stopColor={from} stopOpacity=".02" />
           <stop
-            offset={Math.max(0, glint - 0.18)}
+            offset={Math.max(0.03, glint - 0.18)}
             stopColor={from}
-            stopOpacity=".15"
+            stopOpacity=".16"
           />
           <stop
             offset={glint}
             stopColor={gold ? '#fffad8' : '#efffff'}
-            stopOpacity="1"
+            stopOpacity=".95"
           />
           <stop
-            offset={glint + 0.1}
+            offset={Math.min(0.97, glint + 0.1)}
             stopColor={gold ? '#ffde98' : to}
-            stopOpacity=".53"
+            stopOpacity=".5"
           />
-          <stop offset="1" stopColor={to} stopOpacity=".07" />
+          <stop offset="1" stopColor={to} stopOpacity=".04" />
         </linearGradient>
         <linearGradient
           id={id + 'day'}
@@ -212,12 +217,21 @@ export const SilkRibbon = memo(function SilkRibbon(props: RibbonProps) {
           x1="0"
           x2="1000"
         >
-          <stop stopColor={hues[source]} />
+          <stop offset="0" stopColor={hues[source]} stopOpacity=".38" />
+          <stop offset=".07" stopColor={hues[source]} stopOpacity=".86" />
+          <stop
+            offset=".93"
+            stopColor={
+              gold ? '#e49318' : target === 'Quality' ? '#4e91cb' : hues[target]
+            }
+            stopOpacity=".86"
+          />
           <stop
             offset="1"
             stopColor={
               gold ? '#e49318' : target === 'Quality' ? '#4e91cb' : hues[target]
             }
+            stopOpacity=".38"
           />
         </linearGradient>
       </defs>

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { sankey } from 'd3-sankey'
 import { area, line, curveMonotoneX } from 'd3-shape'
 import { motion } from 'motion/react'
@@ -26,7 +26,7 @@ import {
   type Query,
   type Filter,
 } from './metrics'
-import { Badge, Empty, Hint, Tabs } from './ui'
+import { Badge, Empty, Hint, hues, Tabs } from './ui'
 import { SilkRibbon, ribbonPath } from './SilkRibbon'
 type Props = { all: Action[]; now: number; filter: Filter }
 function Details({
@@ -65,6 +65,80 @@ function Details({
     </Hint>
   )
 }
+function FlowReadout({
+  title,
+  rows,
+  now,
+  accent,
+}: {
+  title?: string
+  rows?: Action[]
+  now: number
+  accent?: string
+}) {
+  if (!title || !rows) {
+    return (
+      <div className="flow-readout is-idle" aria-live="polite">
+        <span>Hover a stream or node to inspect · Click to filter board</span>
+      </div>
+    )
+  }
+  if (rows[0]?.gate.status === 'Rejected') {
+    const projectCount = new Set(rows.map((a) => a.project.id)).size
+    return (
+      <div
+        className="flow-readout"
+        aria-live="polite"
+        style={{ '--readout-hue': accent || 'var(--champagne)' } as CSSProperties}
+      >
+        <strong>
+          <i />
+          {title}
+        </strong>
+        <span>
+          {rows.length} rejection events · {projectCount}{' '}
+          {projectCount === 1 ? 'project' : 'projects'}
+        </span>
+        <span className="flow-readout-muted">All versions of active projects</span>
+      </div>
+    )
+  }
+  const s = summary(rows, now)
+  const dueSoon = rows.filter((a) => urgency(a, now) === 'Due soon').length
+  return (
+    <div
+      className="flow-readout"
+      aria-live="polite"
+      style={{ '--readout-hue': accent || 'var(--accent)' } as CSSProperties}
+    >
+      <strong>
+        <i />
+        {title}
+      </strong>
+      <span>
+        {s.projects} {s.projects === 1 ? 'project' : 'projects'} · {s.count}{' '}
+        {s.count === 1 ? 'action' : 'actions'}
+      </span>
+      <span className="flow-readout-sep">·</span>
+      <span className="good">{s.within} on track</span>
+      {dueSoon > 0 && (
+        <>
+          <span className="flow-readout-sep">·</span>
+          <span className="Pending">{dueSoon} due ≤24h</span>
+        </>
+      )}
+      {s.overdue > 0 && (
+        <>
+          <span className="flow-readout-sep">·</span>
+          <span className="bad">{s.overdue} overdue</span>
+        </>
+      )}
+      <span className="flow-readout-muted">
+        Avg {s.average} · Oldest {s.oldest}
+      </span>
+    </div>
+  )
+}
 type Link = { rows: Action[] }
 type Node = { id: string }
 export function LivingSankey({
@@ -85,6 +159,18 @@ export function LivingSankey({
 }) {
   const [mode, set] = useState<Mode>('Workload')
   const [hover, highlight] = useState('')
+  const leaveTimer = useRef<number>(undefined)
+  useEffect(() => () => window.clearTimeout(leaveTimer.current), [])
+
+  const enter = (id: string) => {
+    window.clearTimeout(leaveTimer.current)
+    highlight(id)
+  }
+  const leave = () => {
+    window.clearTimeout(leaveTimer.current)
+    leaveTimer.current = window.setTimeout(() => highlight(''), 55)
+  }
+
   const graph = useMemo(() => {
     const links = flows(
       mode === 'Rework' ? rejections(activeProjects) : all,
@@ -104,20 +190,20 @@ export function LivingSankey({
         [0, 8],
         [1000, 248],
       ])({ nodes, links })
-    // Keep the flow proportional at every cross-section. The busiest port
-    // on each side sets a shared taper for all ribbons at that edge.
+    // Keep every port bundle strictly inside the flat straight vertical edge of
+    // each rounded box so ribbons never spill past corner radii.
     const columns = [0, 1].map((depth) =>
       layout.nodes.filter((n) => n.depth === depth),
     )
     const maxValue = Math.max(...links.map((link) => link.value))
     const unit = Math.min(
-      48 / maxValue,
-      235 / links.reduce((sum, l) => sum + l.value, 0),
+      34 / maxValue,
+      190 / links.reduce((sum, l) => sum + l.value, 0),
     )
     const scales = columns.map((column) =>
       Math.min(
         1,
-        Math.min(44, 224 / column.length) /
+        Math.min(20, 148 / column.length) /
           (unit * Math.max(...column.map((n) => n.value!))),
       ),
     )
@@ -152,53 +238,98 @@ export function LivingSankey({
       : v
   const health = mode === 'Workload' ? '' : mode
   const on = (id: string) => ({
-    onMouseEnter: () => highlight(id),
-    onMouseLeave: () => highlight(''),
-    onFocus: () => highlight(id),
+    onMouseEnter: () => enter(id),
+    onMouseLeave: leave,
+    onFocus: () => enter(id),
     onBlur: () => highlight(''),
   })
   const active = graph?.links.find((l) => hover === 'r' + l.index)
+  const hoveredNode = graph?.nodes.find((n) => n.id === hover)
+  const connectedNodes = useMemo(() => {
+    const setIds = new Set<string>()
+    if (!graph || !hover) return setIds
+    if (active) {
+      setIds.add((active.source as Node).id)
+      setIds.add((active.target as Node).id)
+      return setIds
+    }
+    setIds.add(hover)
+    for (const l of graph.links) {
+      const sId = (l.source as Node).id
+      const tId = (l.target as Node).id
+      if (sId === hover) setIds.add(tId)
+      if (tId === hover) setIds.add(sId)
+    }
+    return setIds
+  }, [graph, hover, active])
   const selected = department || (active ? (active.target as Node).id : hover)
   const lead = graph?.nodes.find((n) => n.depth && n.id === selected)?.id
+
+  const readout = active
+    ? {
+        title: (active.source as Node).id + ' → ' + (active.target as Node).id,
+        rows: active.rows,
+        accent: hues[(active.source as Node).id],
+      }
+    : hoveredNode
+      ? {
+          title: hoveredNode.id,
+          rows: visible.filter((a) =>
+            !hoveredNode.depth
+              ? a.project.category === hoveredNode.id
+              : a.gate.owner === hoveredNode.id,
+          ),
+          accent: hues[hoveredNode.id],
+        }
+      : undefined
+
   return (
     <section
       className="panel flow"
       data-mode={mode}
       aria-label="Workflow by category and department"
     >
-      <div className="row flowControls">
-        <Tabs
-          options={modes}
-          value={mode}
-          set={(m) => {
-            highlight('')
-            set(m)
-          }}
-          id="flow"
-        />
-        <button
-          title="Reset flow and filters"
-          onClick={() => {
-            reset()
-            set('Workload')
-            highlight('')
-          }}
-        >
-          <RotateCcw size={15} />
-        </button>
-        {document.fullscreenEnabled && (
+      <div className="flow-header">
+        <div className="row flowControls">
+          <Tabs
+            options={modes}
+            value={mode}
+            set={(m) => {
+              highlight('')
+              set(m)
+            }}
+            id="flow"
+          />
           <button
-            title="Toggle full screen"
-            onClick={(e) =>
-              document.fullscreenElement
-                ? document.exitFullscreen()
-                : e.currentTarget.closest('section')?.requestFullscreen()
-            }
+            title="Reset flow and filters"
+            onClick={() => {
+              reset()
+              set('Workload')
+              highlight('')
+            }}
           >
-            <Maximize2 size={15} />
-            <Minimize2 size={15} />
+            <RotateCcw size={15} />
           </button>
-        )}
+          {document.fullscreenEnabled && (
+            <button
+              title="Toggle full screen"
+              onClick={(e) =>
+                document.fullscreenElement
+                  ? document.exitFullscreen()
+                  : e.currentTarget.closest('section')?.requestFullscreen()
+              }
+            >
+              <Maximize2 size={15} />
+              <Minimize2 size={15} />
+            </button>
+          )}
+        </div>
+        <FlowReadout
+          title={readout?.title}
+          rows={readout?.rows}
+          now={now}
+          accent={readout?.accent}
+        />
       </div>
       {!graph ? (
         <Empty>
@@ -211,27 +342,11 @@ export function LivingSankey({
       ) : (
         <div
           className="diagram"
-          onPointerMove={(e) => {
-            if (
-              e.pointerType !== 'mouse' ||
-              !(e.target instanceof SVGPathElement)
-            )
-              return
-            const diagram = e.currentTarget
-            const tip = diagram.querySelector<HTMLElement>(':scope > .hint')
-            if (!tip) return
-            const box = diagram.getBoundingClientRect()
-            const x = Math.max(0, Math.min(box.width, e.clientX - box.left))
-            tip.style.left = x + 'px'
-            tip.style.top =
-              (e.clientY - box.top > box.height / 2
-                ? e.clientY - box.top - tip.offsetHeight / 2 - 15
-                : e.clientY - box.top + tip.offsetHeight / 2 + 15) + 'px'
-          }}
+          data-hovering={hover ? 'true' : 'false'}
           style={
             {
               '--owners': graph.nodes.filter((n) => n.depth).length,
-            } as React.CSSProperties
+            } as CSSProperties
           }
         >
           <svg
@@ -272,10 +387,19 @@ export function LivingSankey({
               return (
                 <g
                   key={a.id + b.id}
+                  className={
+                    'ribbon-group ' +
+                    (hover
+                      ? match
+                        ? 'is-active'
+                        : 'is-dim'
+                      : lead === b.id
+                        ? 'is-active'
+                        : 'is-rest')
+                  }
                   {...on(id)}
                   style={{
-                    opacity: match ? 1 : hover ? 0.15 : 0.38,
-                    transition: 'opacity .12s',
+                    opacity: match ? 1 : hover ? 0.14 : 0.56,
                   }}
                 >
                   <SilkRibbon {...silk} />
@@ -284,7 +408,7 @@ export function LivingSankey({
                     d={ribbonPath(silk)}
                     stroke="transparent"
                     fill="transparent"
-                    strokeWidth={Math.max(0, 10 - silk.width)}
+                    strokeWidth={Math.max(0, 12 - silk.width)}
                     role="button"
                     aria-label={label}
                     tabIndex={0}
@@ -306,9 +430,9 @@ export function LivingSankey({
           </svg>
           {graph.nodes.map((n) => {
             const left = !n.depth
-            const rows = visible.filter((a) =>
-              left ? a.project.category === n.id : a.gate.owner === n.id,
-            )
+            const isConnected = connectedNodes.has(n.id)
+            const isHovered = hover === n.id
+            const isDim = !!hover && !isConnected
             return (
               <button
                 key={n.id}
@@ -317,9 +441,17 @@ export function LivingSankey({
                   'node ' +
                   (hours ? 'hours ' : '') +
                   (left ? 'source' : 'target') +
-                  (n.id === lead ? ' lead' : '')
+                  (n.id === lead ? ' lead' : '') +
+                  (isConnected ? ' connected' : '') +
+                  (isHovered ? ' is-hovered' : '') +
+                  (isDim ? ' is-dim' : '')
                 }
-                style={{ top: (n.y0! + n.y1!) / 5.12 + '%' }}
+                style={
+                  {
+                    top: (n.y0! + n.y1!) / 5.12 + '%',
+                    '--node-hue': hues[n.id] || 'var(--accent)',
+                  } as CSSProperties
+                }
                 {...on(n.id)}
                 onClick={() =>
                   filter(
@@ -333,21 +465,9 @@ export function LivingSankey({
                 <Badge name={n.id} />
                 <span>{n.id}</span>
                 <b>{unit(n.value!)}</b>
-                {hover === n.id && (
-                  <Details title={n.id} rows={rows} now={now} />
-                )}
               </button>
             )
           })}
-          {active && (
-            <Details
-              title={
-                (active.source as Node).id + ' → ' + (active.target as Node).id
-              }
-              rows={active.rows}
-              now={now}
-            />
-          )}
         </div>
       )}
     </section>
