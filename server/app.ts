@@ -206,7 +206,20 @@ export async function createApp(options: AppOptions = {}) {
     store.saveFile(id, match[1], bytes)
   }
 
-  app.post('/api/projects', express.json({ limit: '12mb' }), (req, res) => {
+  const jsonBody = express.json({ limit: '12mb' })
+  app.post(
+    '/api/projects',
+    (req, res, next) => {
+      if (
+        req.body &&
+        typeof req.body === 'object' &&
+        !Buffer.isBuffer(req.body)
+      ) {
+        return next()
+      }
+      return jsonBody(req, res, next)
+    },
+    (req, res) => {
     try {
       const saved = store.transaction(() => {
         const c: Command = req.body
