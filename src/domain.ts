@@ -48,10 +48,7 @@ export type Entry = {
   version?: number
 }
 export type WorkflowType =
-  | 'artwork'
-  | 'digital_proof'
-  | 'cromalin'
-  | 'cylinder_proof'
+  'artwork' | 'digital_proof' | 'cromalin' | 'cylinder_proof'
 export type PriorityLevel = 'Normal' | 'High' | 'Urgent'
 export type ApproverInfo = {
   userId?: string
@@ -71,6 +68,7 @@ export type WorkflowMeta = {
   referenceCode: string
   selectedReviewDepts: Owner[]
   assignedApprovers?: Partial<Record<Owner, ApproverInfo>>
+  attachmentId?: string
   attachmentFileName?: string
   attachmentLink?: string
   remarks?: string
@@ -211,7 +209,8 @@ export function apply(
   if (c.kind === 'create') {
     const category = required('category') as Category
     requireValid(categories.includes(category), 'Invalid category')
-    const rawDeliverables = value('deliverables') || value('packSize') || 'Master artwork'
+    const rawDeliverables =
+      value('deliverables') || value('packSize') || 'Master artwork'
     const items = rawDeliverables
       .split(',')
       .map((s) => s.trim())
@@ -221,12 +220,18 @@ export function apply(
       'Enter distinct deliverables',
     )
     const meta = c.meta
+    if (meta?.attachmentLink) {
+      requireValid(
+        URL.canParse(meta.attachmentLink) &&
+          new URL(meta.attachmentLink).protocol === 'https:',
+        'Enter an HTTPS attachment link',
+      )
+    }
     const priority: PriorityLevel =
       meta?.priority === 'Urgent' || meta?.priority === 'High'
         ? meta.priority
         : 'Normal'
-    const slaHours =
-      priority === 'Urgent' ? 12 : priority === 'High' ? 24 : 48
+    const slaHours = priority === 'Urgent' ? 12 : priority === 'High' ? 24 : 48
     const received = value('received') ? time('received', 1) : now
     const deadline = value('deadline')
       ? time('deadline', now, Infinity)
@@ -239,7 +244,7 @@ export function apply(
     const depts = (
       meta?.selectedReviewDepts?.length
         ? meta.selectedReviewDepts
-        : c.owners ?? []
+        : (c.owners ?? [])
     ).filter((o) => departments.includes(o))
     if (wfType && wfType !== 'artwork') {
       requireValid(depts.length > 0, 'Select at least one review department')
@@ -251,7 +256,7 @@ export function apply(
       cylinder_proof: 'Cylinder Proof',
     }
     const isParallelProof = !!wfType && wfType !== 'artwork'
-    const sharedFileId = isParallelProof && c.file ? crypto.randomUUID() : undefined
+    const sharedFileId = wfType && c.file ? crypto.randomUUID() : undefined
     const p: Project = {
       id,
       title: required('title'),
@@ -270,7 +275,9 @@ export function apply(
           ? [
               {
                 at: now,
-                type: proofLabelMap[wfType] + (meta?.proofSubtype ? ` (${meta.proofSubtype})` : ''),
+                type:
+                  proofLabelMap[wfType] +
+                  (meta?.proofSubtype ? ` (${meta.proofSubtype})` : ''),
                 ...(sharedFileId
                   ? {
                       file: sharedFileId,
@@ -308,6 +315,7 @@ export function apply(
               referenceCode,
               selectedReviewDepts: depts,
               assignedApprovers: meta?.assignedApprovers,
+              attachmentId: sharedFileId,
               attachmentFileName: meta?.attachmentFileName,
               attachmentLink: meta?.attachmentLink,
               remarks: meta?.remarks || value('remarks') || undefined,

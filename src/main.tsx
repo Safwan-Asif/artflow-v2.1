@@ -605,6 +605,8 @@ function Dashboard({
           {((route === '/' && showCharts) || route === '/analytics') && (
             <>
               <LivingSankey
+                category={q.category}
+                activeHealth={q.health}
                 department={q.department}
                 activeProjects={active}
                 reset={clear}

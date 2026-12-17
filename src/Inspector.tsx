@@ -225,13 +225,31 @@ export function Inspector({
               <FileText size={16} />
               Open original
             </a>
-          ) : p.workflow?.attachmentLink ? (
-            <a href={p.workflow.attachmentLink} target="_blank" rel="noreferrer">
+          ) : null}
+          {p.workflow?.attachmentId &&
+            p.workflow.attachmentId !== proof?.file && (
+              <a
+                href={'/api/files/' + p.workflow.attachmentId}
+                target="_blank"
+                rel="noreferrer"
+              >
+                <FileText size={16} />
+                {p.workflow.attachmentFileName || 'Open workflow attachment'}
+              </a>
+            )}
+          {p.workflow?.attachmentLink?.startsWith('https://') ? (
+            <a
+              href={p.workflow.attachmentLink}
+              target="_blank"
+              rel="noreferrer"
+            >
               <FileText size={16} />
-              {p.workflow.attachmentFileName || 'Open linked attachment'}
+              Open linked attachment
             </a>
           ) : (
-            full && <small>No attachment available</small>
+            full &&
+            !proof?.file &&
+            !p.workflow?.attachmentId && <small>No attachment available</small>
           )}
           {!full && blocker ? (
             <div
@@ -264,7 +282,8 @@ export function Inspector({
               <div
                 className={g.status}
                 title={[
-                  g.reviewer || p.workflow?.assignedApprovers?.[g.owner]?.userName,
+                  g.reviewer ||
+                    p.workflow?.assignedApprovers?.[g.owner]?.userName,
                   g.end ? date(g.end) : 'Due ' + date(g.due),
                   g.operator,
                 ]
@@ -273,7 +292,8 @@ export function Inspector({
               >
                 {g.status}
                 <small>{g.end ? date(g.end) : 'Due ' + date(g.due)}</small>
-                {(g.reviewer || p.workflow?.assignedApprovers?.[g.owner]?.userName) && (
+                {(g.reviewer ||
+                  p.workflow?.assignedApprovers?.[g.owner]?.userName) && (
                   <small>
                     {g.reviewer
                       ? `${g.reviewer} · recorded by ${g.operator}`

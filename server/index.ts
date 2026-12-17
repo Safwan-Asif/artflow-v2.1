@@ -120,11 +120,10 @@ app.post('/api/projects', express.json({ limit: '12mb' }), (req, res) => {
       const id =
         c.kind === 'upload'
           ? current(p.items[c.item!])?.file
-          : p.items.map((i) => current(i)).find((v) => v?.file)?.file
-      if (id) {
-        storeFile(id, c.file)
-        if (c.thumb) storeFile(id + '-thumb', c.thumb, true)
-      }
+          : p.workflow?.attachmentId
+      if (!id) throw new Error('Attachment requires a workflow or proof')
+      storeFile(id, c.file)
+      if (c.thumb) storeFile(id + '-thumb', c.thumb, true)
     }
     save.run(p.id, JSON.stringify(p))
     db.exec('COMMIT')

@@ -59,10 +59,31 @@ try {
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light')
   console.log('Empty data, default layout and Marketing appearance passed')
   await button('Create project').click()
-  await field('title').fill('UI test project')
-  await field('deliverables').fill('Front')
-  await field('sku').fill('SKU100')
-  await submit()
+  const next = page.locator('.ios-sheet .ios-cta')
+  await page
+    .locator('.ios-choice strong')
+    .getByText('Artwork', { exact: true })
+    .click()
+  await next.click()
+  await page
+    .getByPlaceholder('e.g. AL RAI CANOLA OIL 6 X 1.8 L')
+    .fill('UI test project')
+  await page.getByPlaceholder('e.g. FGOFR118').fill('SKU100')
+  await next.click()
+  await next.click()
+  await next.click()
+  const brief = await page.screenshot({
+    clip: { x: 0, y: 0, width: 4, height: 4 },
+  })
+  await page.locator('.ios-sheet input[type=file]').setInputFiles({
+    name: 'brief.png',
+    mimeType: 'image/png',
+    buffer: brief,
+  })
+  const creation = page.waitForResponse((r) => r.request().method() === 'POST')
+  await next.click()
+  const result = await creation
+  assert.ok(result.ok(), await result.text())
   const upload = async () => {
     await field('proof').fill('Digital proof')
     await field('file').setInputFiles({
@@ -128,6 +149,14 @@ try {
   const card = admin.locator('.card').first()
   await card.click()
   await admin.locator('dialog.drawer').waitFor()
+  const briefLink = admin.getByRole('link', { name: 'brief.png' })
+  await briefLink.waitFor()
+  const saved = await admin.request.get(
+    new URL(await briefLink.getAttribute('href'), base).href,
+  )
+  assert.equal(saved.status(), 200)
+  assert.deepEqual(await saved.body(), brief)
+  console.log('Original workflow attachment survived revisions and restart')
   assert.equal(await admin.locator('form').count(), 0)
   await admin.keyboard.press('Escape')
   await card.dblclick()

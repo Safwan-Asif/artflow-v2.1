@@ -200,3 +200,43 @@ test('the last 24 hours before deadline belong to due soon', () => {
   assert.equal(count('Due soon', 6), 2)
   assert.equal(count('Overdue', 7), 2)
 })
+
+test('parallel proofs share one generated attachment across deliverables', () => {
+  const p = apply(
+    undefined,
+    {
+      ...create,
+      fields: { ...create.fields, deliverables: 'Front,Back' },
+      meta: {
+        workflowType: 'digital_proof',
+        selectedReviewDepts: ['Quality', 'Arabic'],
+        attachmentId: 'client-value',
+      },
+      file: 'data:image/png;base64,AA==',
+    },
+    'Operator',
+    now,
+  )
+  const id = p.workflow?.attachmentId
+  assert.ok(id)
+  assert.notEqual(id, 'client-value')
+  assert.equal(p.items.length, 2)
+  for (const item of p.items) assert.equal(item.versions[0].file, id)
+  assert.equal(actions(p).length, 4)
+})
+
+test('workflow links require HTTPS', () => {
+  assert.throws(
+    () =>
+      apply(
+        undefined,
+        {
+          ...create,
+          meta: { workflowType: 'artwork', attachmentLink: 'javascript:void(0)' },
+        },
+        'Operator',
+        now,
+      ),
+    /HTTPS attachment link/,
+  )
+})
