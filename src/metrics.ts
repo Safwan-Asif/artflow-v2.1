@@ -137,9 +137,11 @@ export function boardResults(
   return { matching, board }
 }
 const searchIndex = new WeakMap<Project, string>()
+const searchWords = new WeakMap<Project, string[]>()
 export function searchable(p: Project, term: string) {
   let text = searchIndex.get(p)
-  if (text === undefined) {
+  let words = searchWords.get(p)
+  if (!text || !words) {
     text = [
       p.id,
       p.title,
@@ -156,11 +158,16 @@ export function searchable(p: Project, term: string) {
     ]
       .join(' ')
       .toLowerCase()
+    words = text.split(/[^a-z0-9]+/i).filter(Boolean)
     searchIndex.set(p, text)
+    searchWords.set(p, words)
   }
   const clean = term.toLowerCase().trim()
   if (!clean) return true
-  return clean.split(/\s+/).every((w) => text.includes(w))
+  const queryWords = clean.split(/\s+/).filter(Boolean)
+  return queryWords.every(
+    (qw) => words.some((w) => w.startsWith(qw)) || text.includes(qw),
+  )
 }
 export function turnaround(p: Project, now: number) {
   return p.closed &&

@@ -3156,6 +3156,35 @@ dialog.ios-sheet > section {
   }
 }
 
+.actions button.analytics-pill {
+  height: 34px;
+  min-width: auto;
+  width: auto;
+  padding: 0 11px;
+  border-radius: 9px;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 540;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.actions button.analytics-pill:hover,
+.actions button.analytics-pill.selected {
+  background: var(--surface-selected);
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  color: var(--text-primary);
+}
+.actions button.analytics-pill svg.lucide {
+  width: 16px;
+  height: 16px;
+}
+.actions button.analytics-pill > span {
+  display: inline;
+}
+
 /* 2-Slide Snap-Scroll Home Deck */
 .home-cue-wrap {
   display: flex;
@@ -3502,3 +3531,214 @@ dialog.ios-sheet > section {
     transition: none;
   }
 }
+
+/* macOS Spotlight Green Glass Search */
+dialog.spotlight {
+  position: fixed !important;
+  top: 18vh !important;
+  left: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  transform: translateX(-50%) !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  width: min(620px, calc(100vw - 32px)) !important;
+  height: auto !important;
+  max-height: 70dvh !important;
+  outline: none !important;
+  background: rgba(8, 28, 20, 0.88) !important;
+  backdrop-filter: blur(24px) saturate(1.4) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(1.4) !important;
+  border: 1px solid rgba(138, 255, 172, 0.28) !important;
+  border-radius: 12px !important;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55), 0 0 30px rgba(22, 101, 52, 0.25) !important;
+  color: var(--text-primary) !important;
+  overflow: hidden !important;
+  animation: spotlight-in 0.16s cubic-bezier(0.16, 1, 0.3, 1) !important;
+  z-index: 9999;
+}
+dialog.spotlight::backdrop {
+  background: rgba(2, 12, 8, 0.32) !important;
+  backdrop-filter: blur(4px) !important;
+  -webkit-backdrop-filter: blur(4px) !important;
+  animation: fade-in 0.16s ease;
+}
+.spotlight-bar {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+.spotlight-field {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  height: 48px;
+  padding: 0 12px 0 16px;
+  background: transparent;
+  border: none;
+  width: 100%;
+  box-sizing: border-box;
+  position: relative;
+}
+.spotlight-field .spotlight-icon {
+  color: #8fa69c;
+  flex-shrink: 0;
+}
+.spotlight-field input {
+  flex: 1 1 auto;
+  min-width: 0;
+  background: transparent !important;
+  border: none !important;
+  outline: none !important;
+  box-shadow: none !important;
+  font-size: 15.5px;
+  font-weight: 450;
+  color: var(--text-primary);
+  height: 100%;
+  padding: 0 !important;
+  margin: 0 !important;
+  letter-spacing: -0.2px;
+}
+.spotlight-field input::placeholder {
+  color: #728c80;
+  font-weight: 400;
+}
+.spotlight-action-box {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  min-width: 26px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #8fa69c;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  font-family: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-left: auto;
+  transition: all 0.15s ease;
+  user-select: none;
+}
+.spotlight-action-box:hover {
+  background: rgba(138, 255, 172, 0.18);
+  border-color: rgba(138, 255, 172, 0.35);
+  color: #c4ffd8;
+}
+.spotlight-action-box span {
+  text-transform: lowercase;
+  letter-spacing: 0.2px;
+}
+.spotlight-list {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  max-height: 50vh;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  scrollbar-width: thin;
+}
+.spotlight-list button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: var(--text-primary);
+  transition: background 0.12s ease;
+  width: 100%;
+  box-sizing: border-box;
+}
+.spotlight-list button:hover,
+.spotlight-list button.selected {
+  background: rgba(138, 255, 172, 0.15);
+}
+.spotlight-list button strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.spotlight-list button small {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.spotlight-none {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 18px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+[data-theme='light'] dialog.spotlight {
+  background: rgba(246, 250, 246, 0.94) !important;
+  border-color: rgba(23, 109, 60, 0.28) !important;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.16) !important;
+  color: #122118 !important;
+}
+[data-theme='light'] dialog.spotlight::backdrop {
+  background: rgba(10, 30, 20, 0.2) !important;
+  backdrop-filter: blur(4px) !important;
+  -webkit-backdrop-filter: blur(4px) !important;
+}
+[data-theme='light'] .spotlight-field input {
+  color: #122118 !important;
+}
+[data-theme='light'] .spotlight-field input::placeholder {
+  color: #62776c !important;
+}
+[data-theme='light'] .spotlight-field .spotlight-icon {
+  color: #52675d !important;
+}
+[data-theme='light'] .spotlight-action-box {
+  background: rgba(0, 0, 0, 0.05);
+  border-color: rgba(0, 0, 0, 0.12);
+  color: #52675d;
+}
+[data-theme='light'] .spotlight-action-box:hover {
+  background: rgba(23, 109, 60, 0.12);
+  border-color: rgba(23, 109, 60, 0.3);
+  color: #176d3c;
+}
+[data-theme='light'] .spotlight-list {
+  border-top-color: rgba(0, 0, 0, 0.08);
+}
+[data-theme='light'] .spotlight-list button:hover,
+[data-theme='light'] .spotlight-list button.selected {
+  background: rgba(23, 109, 60, 0.1);
+}
+[data-theme='light'] .spotlight-list button strong {
+  color: #122118;
+}
+[data-theme='light'] .spotlight-list button small {
+  color: #62776c;
+}
+[data-theme='light'] .spotlight-none {
+  border-top-color: rgba(0, 0, 0, 0.08);
+  color: #62776c;
+}
+@keyframes spotlight-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(-10px) scale(0.98);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+

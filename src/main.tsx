@@ -27,6 +27,7 @@ import {
   Plus,
   ChevronDown,
   ChevronUp,
+  X,
 } from 'lucide-react'
 import '@fontsource-variable/inter/index.css'
 import './style.css'
@@ -85,6 +86,18 @@ function Brand({ logo }: { logo: boolean }) {
     </div>
   )
 }
+function spotlightRank(p: Project, query: string): number {
+  const q = query.toLowerCase()
+  const title = p.title.toLowerCase()
+  if (title.startsWith(q)) return 100
+  const titleWords = title.split(/[^a-z0-9]+/i)
+  if (titleWords.some((w) => w.startsWith(q))) return 85
+  if (p.sku && p.sku.toLowerCase().startsWith(q)) return 75
+  if (p.brand && p.brand.toLowerCase().startsWith(q)) return 65
+  if (p.category && p.category.toLowerCase().startsWith(q)) return 55
+  if (title.includes(q)) return 45
+  return 10
+}
 function Palette({
   projects,
   open,
@@ -96,19 +109,31 @@ function Palette({
 }) {
   const [term, set] = useState(''),
     [index, focus] = useState(0)
-  const rows = projects
-    .filter((p) => searchable(p, term))
-    .sort((a, b) => Number(!!a.closed) - Number(!!b.closed))
-    .slice(0, 60)
+  const trimmed = term.trim()
+  const rows = trimmed
+    ? projects
+        .filter((p) => searchable(p, trimmed))
+        .sort((a, b) => {
+          const rank = spotlightRank(b, trimmed) - spotlightRank(a, trimmed)
+          if (rank !== 0) return rank
+          return Number(!!a.closed) - Number(!!b.closed)
+        })
+        .slice(0, 50)
+    : []
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     ref.current?.children[index]?.scrollIntoView({ block: 'nearest' })
   }, [index])
   return (
-    <Modal title="Command search" close={close}>
+    <Modal title="Spotlight" close={close} variant="spotlight">
       <div
-        className="palette"
+        className="spotlight-bar"
         onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault()
+            close()
+            return
+          }
           if (!rows.length) return
           if (e.key === 'Enter' && rows[index]) {
             e.preventDefault()
@@ -123,39 +148,63 @@ function Palette({
           }
         }}
       >
-        <input
-          data-focus
-          placeholder="Projects, SKUs, proofs, suppliers or activity"
-          value={term}
-          onChange={(e) => {
-            set(e.target.value)
-            focus(0)
-          }}
-        />
-        <div ref={ref}>
-          {rows.map((p, i) => (
-            <button
-              key={p.id}
-              className={i === index ? 'selected' : ''}
-              onFocus={() => focus(i)}
-              onClick={() => open(p, true)}
-            >
-              {p.title}
-              <small>
-                {[
-                  p.sku,
-                  p.brand,
-                  p.category,
-                  stage(p),
-                  date(p.closed ?? p.registered, true),
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </small>
-            </button>
-          ))}
+        <div className="spotlight-field">
+          <Search size={17} className="spotlight-icon" />
+          <input
+            data-focus
+            placeholder="Spotlight Search"
+            value={term}
+            onChange={(e) => {
+              set(e.target.value)
+              focus(0)
+            }}
+          />
+          <button
+            type="button"
+            className="spotlight-action-box"
+            title={term ? 'Clear search' : 'Close (Esc)'}
+            aria-label={term ? 'Clear search' : 'Close'}
+            onClick={() => {
+              if (term) {
+                set('')
+                focus(0)
+              } else {
+                close()
+              }
+            }}
+          >
+            {term ? <X size={12} strokeWidth={2.4} /> : <span>esc</span>}
+          </button>
         </div>
-        {!rows.length && <Empty>No matching records</Empty>}
+        {trimmed && rows.length > 0 && (
+          <div ref={ref} className="spotlight-list">
+            {rows.map((p, i) => (
+              <button
+                key={p.id}
+                type="button"
+                className={i === index ? 'selected' : ''}
+                onFocus={() => focus(i)}
+                onClick={() => open(p, true)}
+              >
+                <strong>{p.title}</strong>
+                <small>
+                  {[
+                    p.sku,
+                    p.brand,
+                    p.category,
+                    stage(p),
+                    date(p.closed ?? p.registered, true),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </small>
+              </button>
+            ))}
+          </div>
+        )}
+        {trimmed && rows.length === 0 && (
+          <div className="spotlight-none">No matching projects</div>
+        )}
       </div>
     </Modal>
   )
@@ -634,15 +683,15 @@ function Dashboard({
                 <Bell />
                 {changes.length > 0 && <i />}
               </button>
-              {route === '/' && (
-                <button
-                  title={showCharts ? 'Hide charts' : 'Show charts'}
-                  aria-expanded={showCharts}
-                  onClick={() => setShowCharts(!showCharts)}
-                >
-                  <ChartNoAxesColumn />
-                </button>
-              )}
+              <button
+                type="button"
+                className={'analytics-pill ' + (route === '/analytics' ? 'selected' : '')}
+                title="Analytics view"
+                onClick={() => navigate('/analytics')}
+              >
+                <ChartNoAxesColumn size={16} />
+                <span>Analytics</span>
+              </button>
               {marketing && (
                 <button
                   type="button"

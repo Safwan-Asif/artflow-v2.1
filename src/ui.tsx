@@ -181,26 +181,30 @@ export function Modal({
         if (e.target === e.currentTarget) close()
       }}
     >
-      <section>
-        {variant !== 'ios-sheet' && (
-          <header className="row between">
-            <h2>{title}</h2>
-            {expand && (
-              <button
-                title="Open full project"
-                aria-label="Expand inspector"
-                onClick={expand}
-              >
-                <Maximize2 />
+      {variant === 'spotlight' ? (
+        children
+      ) : (
+        <section>
+          {variant !== 'ios-sheet' && (
+            <header className="row between">
+              <h2>{title}</h2>
+              {expand && (
+                <button
+                  title="Open full project"
+                  aria-label="Expand inspector"
+                  onClick={expand}
+                >
+                  <Maximize2 />
+                </button>
+              )}
+              <button aria-label="Close" onClick={close}>
+                <X />
               </button>
-            )}
-            <button aria-label="Close" onClick={close}>
-              <X />
-            </button>
-          </header>
-        )}
-        {children}
-      </section>
+            </header>
+          )}
+          {children}
+        </section>
+      )}
     </dialog>
   )
 }
