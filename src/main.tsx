@@ -349,8 +349,9 @@ function Dashboard({
       }
       const y = window.scrollY
       const boardTop = bd.offsetTop
+      const atOverviewEnd = y + window.innerHeight >= boardTop - 32
       const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
-      if (y < boardTop * 0.4 && e.deltaY > 18) {
+      if (atOverviewEnd && y < boardTop - 16 && e.deltaY > 18) {
         e.preventDefault()
         lockUntil = Date.now() + 620
         bd.scrollIntoView({
