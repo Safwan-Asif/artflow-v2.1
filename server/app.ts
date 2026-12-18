@@ -11,12 +11,26 @@ import {
   type Project,
 } from '../src/domain.ts'
 import { examples } from './examples.ts'
+import {
+  APP_VERSION,
+  defaultPreferencesFor,
+  hasPrivilegedKey,
+  validateAndMergePreferences,
+  type AccountIdentity,
+  type AccountPreferences,
+  type IntegrationEntry,
+} from '../src/account.ts'
 
 export type AppOptions = {
   dev?: boolean
   demo?: boolean
   empty?: boolean
   dbPath?: string
+}
+
+type StoredPrefs = {
+  preferences: AccountPreferences
+  updatedAt: number
 }
 
 type Store = {
@@ -26,6 +40,8 @@ type Store = {
   saveProject: (p: Project) => void
   getFile: (id: string) => { mime: string; content: Buffer } | undefined
   saveFile: (id: string, mime: string, content: Buffer) => void
+  getAccountPrefs: (accountId: string) => StoredPrefs | undefined
+  saveAccountPrefs: (accountId: string, prefs: AccountPreferences) => StoredPrefs
   transaction: <T>(fn: () => T) => T
 }
 
@@ -37,13 +53,19 @@ async function openStore(dbPath: string): Promise<Store> {
     }
     const db = new DatabaseSync(dbPath)
     db.exec(
-      'CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, body TEXT NOT NULL); CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, mime TEXT, content BLOB)',
+      'CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, body TEXT NOT NULL); CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, mime TEXT, content BLOB); CREATE TABLE IF NOT EXISTS account_prefs(id TEXT PRIMARY KEY, body TEXT NOT NULL, updated_at INTEGER NOT NULL)',
     )
     const saveStmt = db.prepare('INSERT OR REPLACE INTO projects VALUES (?,?)')
     const listStmt = db.prepare('SELECT body FROM projects ORDER BY rowid DESC')
     const getStmt = db.prepare('SELECT body FROM projects WHERE id=?')
     const fileGetStmt = db.prepare('SELECT mime, content FROM files WHERE id=?')
     const fileSaveStmt = db.prepare('INSERT OR REPLACE INTO files VALUES (?,?,?)')
+    const prefGetStmt = db.prepare(
+      'SELECT body, updated_at FROM account_prefs WHERE id=?',
+    )
+    const prefSaveStmt = db.prepare(
+      'INSERT OR REPLACE INTO account_prefs VALUES (?,?,?)',
+    )
     return {
       kind: 'sqlite',
       listProjects: () =>
@@ -66,6 +88,19 @@ async function openStore(dbPath: string): Promise<Store> {
       saveFile: (id, mime, content) => {
         fileSaveStmt.run(id, mime, content)
       },
+      getAccountPrefs: (accountId) => {
+        const row = prefGetStmt.get(accountId)
+        if (!row) return undefined
+        return {
+          preferences: JSON.parse(String(row.body)) as AccountPreferences,
+          updatedAt: Number(row.updated_at),
+        }
+      },
+      saveAccountPrefs: (accountId, prefs) => {
+        const updatedAt = Date.now()
+        prefSaveStmt.run(accountId, JSON.stringify(prefs), updatedAt)
+        return { preferences: prefs, updatedAt }
+      },
       transaction: (fn) => {
         db.exec('BEGIN IMMEDIATE')
         try {
@@ -81,6 +116,7 @@ async function openStore(dbPath: string): Promise<Store> {
   } catch {
     const projects = new Map<string, Project>()
     const files = new Map<string, { mime: string; content: Buffer }>()
+    const prefsMap = new Map<string, StoredPrefs>()
     return {
       kind: 'memory',
       listProjects: () => [...projects.values()].reverse(),
@@ -92,6 +128,12 @@ async function openStore(dbPath: string): Promise<Store> {
       getFile: (id) => files.get(id),
       saveFile: (id, mime, content) => {
         files.set(id, { mime, content })
+      },
+      getAccountPrefs: (accountId) => prefsMap.get(accountId),
+      saveAccountPrefs: (accountId, prefs) => {
+        const entry = { preferences: prefs, updatedAt: Date.now() }
+        prefsMap.set(accountId, entry)
+        return entry
       },
       transaction: (fn) => fn(),
     }
@@ -159,15 +201,126 @@ export async function createApp(options: AppOptions = {}) {
         !timingSafeEqual(expected, Buffer.from(auth)))
     )
       return res.set('WWW-Authenticate', 'Basic realm="ARTFLOW"').sendStatus(401)
-    if (req.method !== 'GET' && role !== 'Marketing') return res.sendStatus(403)
+    const isPersonalMutation =
+      (req.method === 'PUT' && req.path === '/account/preferences') ||
+      (req.method === 'POST' && req.path === '/auth/signout')
+    if (req.method !== 'GET' && !isPersonalMutation && role !== 'Marketing')
+      return res.sendStatus(403)
+    const baseName = demo
+      ? role === 'Admin'
+        ? 'Demo Admin'
+        : 'Demo Marketing'
+      : process.env[role.toUpperCase() + '_NAME'] || role
+    const identity: AccountIdentity = {
+      id: demo ? `demo:${role}` : `basic:${role.toLowerCase()}`,
+      role,
+      name: baseName,
+      email:
+        role === 'Admin'
+          ? 'admin@qfi.qa'
+          : 'marketing@qfi.qa',
+      designation:
+        role === 'Admin'
+          ? 'Operations & Quality Oversight'
+          : 'Brand & Packaging Coordinator',
+      company: 'Qatar Foods Industries',
+      demo,
+      authProvider: demo ? 'demo' : 'basic',
+    }
+    res.locals.identity = identity
     res.locals.user = {
       role,
-      name: demo
-        ? 'Demo ' + role
-        : process.env[role.toUpperCase() + '_NAME'] || role,
+      name: baseName,
       demo,
     } satisfies User
     next()
+  })
+
+  function buildIntegrations(): IntegrationEntry[] {
+    return [
+      {
+        id: 'googleSheets',
+        name: 'Google Sheets',
+        status: 'not_connected',
+        label: 'Not connected',
+        detail: 'Preferences are saved in local app storage until sheet sync is configured.',
+      },
+      {
+        id: 'fileStorage',
+        name: 'File storage',
+        status: 'connected',
+        label: store.kind === 'sqlite' ? 'SQLite active' : 'In-memory active',
+        detail:
+          store.kind === 'sqlite'
+            ? 'Attachments and preferences are stored in the server database.'
+            : 'Demo mode uses temporary in-memory storage that resets on restart.',
+      },
+      {
+        id: 'email',
+        name: 'Email alerts',
+        status: 'not_connected',
+        label: 'Not configured',
+        detail: 'Alert preferences are saved per account. Outbound email delivery requires a mail provider.',
+      },
+    ]
+  }
+
+  const prefsBody = express.json({ limit: '512kb' })
+  app.get('/api/account/preferences', (_req, res) => {
+    const identity = res.locals.identity as AccountIdentity
+    const stored = store.getAccountPrefs(identity.id)
+    const preferences =
+      stored?.preferences ?? defaultPreferencesFor(identity)
+    res.json({
+      identity,
+      preferences,
+      integrations: buildIntegrations(),
+      version: APP_VERSION,
+      updatedAt: stored?.updatedAt ?? null,
+    })
+  })
+
+  app.put(
+    '/api/account/preferences',
+    (req, res, next) => {
+      if (
+        req.body &&
+        typeof req.body === 'object' &&
+        !Buffer.isBuffer(req.body)
+      ) {
+        return next()
+      }
+      return prefsBody(req, res, next)
+    },
+    (req, res) => {
+      const identity = res.locals.identity as AccountIdentity
+      const badKey = hasPrivilegedKey(req.body)
+      if (badKey) {
+        return res.status(403).json({
+          error: `Cannot modify protected account field: ${badKey}`,
+        })
+      }
+      const existing =
+        store.getAccountPrefs(identity.id)?.preferences ??
+        defaultPreferencesFor(identity)
+      const merged = validateAndMergePreferences(req.body, existing)
+      if (!merged.ok) {
+        return res.status(400).json({ error: merged.error })
+      }
+      const saved = store.saveAccountPrefs(identity.id, merged.value)
+      res.json({
+        identity,
+        preferences: saved.preferences,
+        integrations: buildIntegrations(),
+        version: APP_VERSION,
+        updatedAt: saved.updatedAt,
+      })
+    },
+  )
+
+  app.post('/api/auth/signout', (_req, res) => {
+    const identity = res.locals.identity as AccountIdentity
+    res.json({ ok: true, authProvider: identity.authProvider })
   })
 
   app.get('/api/projects', (_req, res) => {

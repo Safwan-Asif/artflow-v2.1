@@ -31,8 +31,9 @@ if (dev) {
   app.use(server.middlewares)
 } else {
   app.use(express.static('dist'))
-  app.get(['/', '/activity', '/analytics', '/master'], (_req, res) =>
-    res.sendFile('index.html', { root: 'dist' }),
+  app.get(
+    ['/', '/activity', '/analytics', '/library', '/master', '/new'],
+    (_req, res) => res.sendFile('index.html', { root: 'dist' }),
   )
 }
 

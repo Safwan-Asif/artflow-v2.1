@@ -408,7 +408,7 @@ export function LivingSankey({
                     d={ribbonPath(silk)}
                     stroke="transparent"
                     fill="transparent"
-                    strokeWidth={Math.max(0, 12 - silk.width)}
+                    strokeWidth={Math.max(0, 18 - silk.width)}
                     role="button"
                     aria-label={label}
                     tabIndex={0}

@@ -11,20 +11,9 @@ import {
 import { createRoot } from 'react-dom/client'
 import { motion, MotionConfig } from 'motion/react'
 import {
-  House,
-  Activity,
-  ChartNoAxesColumn,
   FlaskConical,
-  CircleUserRound,
-  Layers,
-  Settings,
-  Sun,
-  Moon,
-  PanelLeft,
   Search,
   Bell,
-  RefreshCw,
-  Plus,
   ChevronDown,
   ChevronUp,
   X,
@@ -35,7 +24,7 @@ import './emerald.css'
 import './signature.css'
 import { lazy, Suspense } from 'react'
 import { Brief } from './Brief'
-import { Botanical } from './Botanical'
+import { SidebarRail } from './SidebarRail'
 import {
   categories,
   stage,
@@ -48,26 +37,35 @@ import {
   boardResults,
   date,
   searchable,
+  setDateFormat,
   type Filter,
   type Query,
 } from './metrics'
-import { icons, Empty, Modal, Tabs } from './ui'
+import { icons, Empty, Modal } from './ui'
 import { LivingSankey, Trend, Workload } from './Charts'
 import { Inspector } from './Inspector'
 import { Board, type Open } from './Board'
-import { NewProjectWizard } from './NewProjectWizard'
-const ActivityPage = lazy(() => import('./ActivityPage'))
+import { NewWorkflowPage } from './NewWorkflowPage'
+import {
+  AvatarMenu,
+  SettingsDialog,
+  SignedOutScreen,
+} from './AccountControls'
+import {
+  defaultPreferencesFor,
+  type AccountIdentity,
+  type AccountPayload,
+  type AccountPreferences,
+  type IntegrationEntry,
+  type SettingsSection,
+  type SyncStatus,
+  type ThemePref,
+} from './account'
 const Analytics = lazy(() => import('./Analytics'))
+const ActivityPage = lazy(() => import('./ActivityPage'))
 type Data = { projects: Project[]; user: User; now: number; logo: boolean }
-const role = sessionStorage.getItem('demoRole') || 'Admin'
-const headers = { 'X-Demo-Role': role, 'X-Artflow': '1' }
-
-const paths = [
-  ['/', 'Home', House],
-  ['/activity', 'Activity', Activity],
-  ['/analytics', 'Analytics', ChartNoAxesColumn],
-  ['/master', 'Master', Layers],
-] as const
+const getDemoRole = () => sessionStorage.getItem('demoRole') || 'Admin'
+const buildHeaders = () => ({ 'X-Demo-Role': getDemoRole(), 'X-Artflow': '1' })
 const read = () => Object.fromEntries(new URLSearchParams(location.search))
 function Brand({ logo }: { logo: boolean }) {
   return (
@@ -212,19 +210,72 @@ function Palette({
 }
 function Dashboard({
   data,
+  account,
+  sync,
   refresh,
   save,
+  saveAccountPrefs,
+  onSignOut,
   warning,
 }: {
   data: Data
+  account: AccountPayload
+  sync: SyncStatus
   refresh: () => void
   save: (c: Command) => Promise<Project>
+  saveAccountPrefs: (next: AccountPreferences) => Promise<AccountPayload>
+  onSignOut: () => void
   warning: string
 }) {
   const { projects, user, now, logo } = data
+  const identity: AccountIdentity = account.identity
   const [route, setRoute] = useState(location.pathname)
   const [showCharts, setShowCharts] = useState(true)
   const [q, setQ] = useState<Query>(read)
+  const sidebarAvatarRef = useRef<HTMLButtonElement>(null)
+  const headerAvatarRef = useRef<HTMLButtonElement>(null)
+  const lastTriggerRef = useRef<'sidebar' | 'header'>('sidebar')
+  const [settingsSection, setSettingsSection] =
+    useState<SettingsSection>('profile')
+  const [prefs, setPrefs] = useState<AccountPreferences>(() => {
+    const cacheKey = `artflow-acct:${identity.id}`
+    try {
+      const cached = localStorage.getItem(cacheKey)
+      if (cached) {
+        return {
+          ...account.preferences,
+          ...(JSON.parse(cached) as Partial<AccountPreferences>),
+        }
+      }
+    } catch {
+      // ignore invalid cache
+    }
+    return account.preferences
+  })
+  const [integrations, setIntegrations] = useState<IntegrationEntry[]>(
+    account.integrations,
+  )
+  // Sync server-loaded account preferences on identity change
+  useEffect(() => {
+    setPrefs(account.preferences)
+    setIntegrations(account.integrations)
+  }, [account.identity.id])
+  // Respect personal landing page ONLY on initial fresh load of "/" with no query params
+  const appliedLandingRef = useRef(false)
+  useEffect(() => {
+    if (appliedLandingRef.current) return
+    appliedLandingRef.current = true
+    const landing = account.preferences.workspace.landingPage
+    if (
+      landing &&
+      landing !== '/' &&
+      location.pathname === '/' &&
+      !location.search
+    ) {
+      history.replaceState({}, '', landing)
+      setRoute(landing)
+    }
+  }, [account.preferences.workspace.landingPage])
   // Only the wide demo opens with a review selected. Never infer a selection in live records.
   const [initial] = useState(() => {
     if (
@@ -241,21 +292,22 @@ function Dashboard({
   })
   const [modal, show] = useState(initial ? 'inspector' : '')
   const [selection, select] = useState(initial || '')
+  const [initialProof, setInitialProof] = useState<{
+    item?: number
+    version?: number
+  }>()
   const [results, setResults] = useState({
     title: '',
     rows: [] as Project[],
     previous: [] as Project[],
   })
-  const [expanded, expand] = useState(() =>
-    localStorage.nav
-      ? localStorage.nav === 'open'
-      : matchMedia(user.demo ? '(min-width:1260px)' : '(min-width:1320px)')
-          .matches,
+  const [pinned, setPinned] = useState(
+    () => localStorage.nav === 'open' || localStorage.nav === 'pinned',
   )
+  const [sidebarExpanded, setSidebarExpanded] = useState(pinned)
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const profile = (user.demo ? 'sandbox-' : '') + user.role + '-' + user.name
-  const [pref, theme] = useState<string>(
-    localStorage[profile] || (user.role === 'Admin' ? 'Dark' : 'Light'),
-  )
+  const pref = prefs.theme
   const [visit] = useState(Number(localStorage['visit-' + profile]) || now)
   const [intro] = useState(!sessionStorage.intro)
   const marketing = user.role === 'Marketing'
@@ -274,20 +326,29 @@ function Dashboard({
     [scope, q, search, now],
   )
   const selected = projects.find((p) => p.id === selection)
-  const [activityProof, setActivityProof] = useState<{
-    item?: number
-    version?: number
-  }>({})
   const open = useCallback<Open>((p, full) => {
-    setActivityProof({})
+    setInitialProof(undefined)
     select(p.id)
     show(full ? 'full' : 'inspector')
   }, [])
+  const inspect = useCallback(
+    (p: Project, full?: boolean, item?: number, version?: number) => {
+      setInitialProof(
+        item !== undefined || version !== undefined ? { item, version } : undefined,
+      )
+      select(p.id)
+      show(full ? 'full' : 'inspector')
+    },
+    [],
+  )
   const close = () => {
     show('')
     select('')
+    setInitialProof(undefined)
   }
+  const prevRouteRef = useRef('/')
   function navigate(to: string) {
+    if (to === '/new' && route !== '/new') prevRouteRef.current = route
     history.pushState({}, '', to)
     setRoute(location.pathname)
     setQ(read())
@@ -323,11 +384,40 @@ function Dashboard({
       window.removeEventListener('keydown', key)
     }
   }, [profile, now])
+  useEffect(() => {
+    if (!marketing) return
+    const onShortcut = (e: KeyboardEvent) => {
+      if (
+        e.ctrlKey ||
+        e.metaKey ||
+        e.altKey ||
+        e.shiftKey ||
+        e.key.toLowerCase() !== 'n'
+      )
+        return
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      )
+        return
+      if (document.querySelector('dialog[open]')) return
+      if (location.pathname === '/new') return
+      e.preventDefault()
+      navigate('/new')
+    }
+    window.addEventListener('keydown', onShortcut)
+    return () => window.removeEventListener('keydown', onShortcut)
+  }, [marketing, route])
+  // Apply theme, reduced motion, density, and date format immediately & cache per account
   useLayoutEffect(() => {
     const system = matchMedia('(prefers-color-scheme: dark)')
+    const root = document.documentElement
     const apply = () => {
-      localStorage[profile] = pref
-      document.documentElement.dataset.theme = localStorage.lastTheme =
+      root.dataset.theme = localStorage.lastTheme =
         pref === 'System'
           ? system.matches
             ? 'dark'
@@ -335,9 +425,61 @@ function Dashboard({
           : pref.toLowerCase()
     }
     apply()
+    root.dataset.reducedMotion = String(!!prefs.reducedMotion)
+    root.dataset.density = prefs.workspace.density
+    setDateFormat(prefs.workspace.dateFormat)
+    try {
+      localStorage.setItem(`artflow-acct:${identity.id}`, JSON.stringify(prefs))
+    } catch {
+      // ignore storage errors
+    }
     system.addEventListener('change', apply)
     return () => system.removeEventListener('change', apply)
-  }, [pref, profile])
+  }, [pref, prefs, identity.id])
+
+  async function applyImmediatePrefs(partial: Partial<AccountPreferences>) {
+    const next: AccountPreferences = {
+      ...prefs,
+      ...partial,
+    }
+    setPrefs(next)
+    try {
+      const saved = await saveAccountPrefs(next)
+      setPrefs(saved.preferences)
+      setIntegrations(saved.integrations)
+    } catch {
+      // Keep local preference applied optimistically for current tab
+    }
+  }
+
+  async function persistPreferences(next: AccountPreferences) {
+    const saved = await saveAccountPrefs(next)
+    setPrefs(saved.preferences)
+    setIntegrations(saved.integrations)
+  }
+
+  function openSettingsSection(
+    section: SettingsSection,
+    source: 'sidebar' | 'header' = 'sidebar',
+  ) {
+    lastTriggerRef.current = source
+    setSettingsSection(section)
+    show('settings')
+  }
+
+  function closeOverlayAndReturnFocus() {
+    const wasAccountModal = modal === 'settings' || modal === 'appearance'
+    close()
+    if (wasAccountModal) {
+      requestAnimationFrame(() => {
+        const ref =
+          lastTriggerRef.current === 'header'
+            ? headerAvatarRef.current
+            : sidebarAvatarRef.current
+        ;(ref ?? headerAvatarRef.current ?? sidebarAvatarRef.current)?.focus()
+      })
+    }
+  }
   function update(fields: Query, replace = false) {
     if (
       modal === 'inspector' &&
@@ -445,111 +587,82 @@ function Dashboard({
   }
   const filter: Filter = (fields) => {
     filterInPlace(fields)
-    requestAnimationFrame(() => {
-      const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+    const goBoard = () => {
+      const reduced =
+        matchMedia('(prefers-reduced-motion: reduce)').matches ||
+        prefs.reducedMotion
       ;(
+        boardSlideRef.current ??
         document.querySelector('#board-slide') ??
         document.querySelector('#board')
       )?.scrollIntoView({
         block: 'start',
         behavior: reduced ? 'auto' : 'smooth',
       })
-    })
+    }
+    if (document.fullscreenElement) {
+      void document.exitFullscreen?.()
+        .catch(() => {})
+        .finally(() =>
+          requestAnimationFrame(() => requestAnimationFrame(goBoard)),
+        )
+      return
+    }
+    requestAnimationFrame(goBoard)
   }
   const changes = filtered.filter((p) =>
     p.log.some((e) => e.recorded > visit && e.recorded <= now),
   )
   const counts = projects.filter((p) => !p.closed && !p.state)
   const inspector = modal === 'inspector' && !!selected
-  const title =
-    route === '/' || route === '/analytics' || route === '/activity'
-      ? 'ARTFLOW'
-      : paths.find((p) => p[0] === route)?.[1]
-  const appearance = (
-    <button
-      title="Appearance"
-      aria-label="Appearance"
-      onClick={() => show('appearance')}
-    >
-      {pref === 'Light' ? <Sun /> : <Moon />}
-      <span>Appearance</span>
-    </button>
+  const isLibrary = route === '/library' || route === '/master'
+  const title = 'ARTFLOW'
+  const renderSidebarAccount = (isCollapsed: boolean) => (
+    <AvatarMenu
+      identity={identity}
+      prefs={prefs}
+      placement="sidebar"
+      collapsed={isCollapsed}
+      triggerRef={sidebarAvatarRef}
+      onOpenChange={setAccountMenuOpen}
+      onThemeChange={(next: ThemePref) => applyImmediatePrefs({ theme: next })}
+      onOpenSettings={(s) => openSettingsSection(s, 'sidebar')}
+      onSignOut={onSignOut}
+    />
   )
-  const settings = (
-    <button
-      title="Settings"
-      aria-label="Settings"
-      onClick={() => show('settings')}
-    >
-      <Settings />
-      <span>Settings</span>
-    </button>
-  )
-  const avatar = (
-    <button
-      title={user.name}
-      aria-label="User profile"
-      className="avatar"
-      onClick={() => show('settings')}
-    >
-      <CircleUserRound />
-    </button>
+  const headerAvatar = (
+    <AvatarMenu
+      identity={identity}
+      prefs={prefs}
+      placement="header"
+      triggerRef={headerAvatarRef}
+      onThemeChange={(next: ThemePref) => applyImmediatePrefs({ theme: next })}
+      onOpenSettings={(s) => openSettingsSection(s, 'header')}
+      onSignOut={onSignOut}
+    />
   )
   let overlay: ReactNode = null
   if (modal === 'appearance' || modal === 'settings')
     overlay = (
-      <Modal
-        title={modal === 'appearance' ? 'Appearance' : 'Settings'}
-        close={close}
-      >
-        <div className="settings">
-          <strong>
-            {user.name} · {user.role}
-          </strong>
-          <small>
-            {user.demo
-              ? 'Demo mode · Sample records reset on server restart'
-              : 'Operational records'}{' '}
-            · Asia/Qatar
-          </small>
-          <button className="outline" onClick={refresh}>
-            <RefreshCw size={14} />
-            Refresh · Updated {date(now).slice(-5)} AST
-          </button>
-          <Tabs
-            options={['Light', 'Dark', 'System']}
-            id="theme"
-            value={pref}
-            set={theme}
-          />
-          {user.demo && (
-            <button
-              className="outline"
-              onClick={() => {
-                sessionStorage.demoRole = marketing ? 'Admin' : 'Marketing'
+      <SettingsDialog
+        initialSection={modal === 'appearance' ? 'appearance' : settingsSection}
+        identity={identity}
+        prefs={prefs}
+        integrations={integrations}
+        sync={sync}
+        onRetrySync={refresh}
+        onApplyImmediate={applyImmediatePrefs}
+        onSavePreferences={persistPreferences}
+        onClose={closeOverlayAndReturnFocus}
+        onSwitchDemoRole={
+          identity.demo
+            ? (nextRole) => {
+                sessionStorage.demoRole = nextRole
                 location.reload()
-              }}
-            >
-              Switch to {marketing ? 'Admin' : 'Marketing'} demo
-            </button>
-          )}
-        </div>
-      </Modal>
-    )
-  if (modal === 'create' && marketing)
-    overlay = (
-      <Modal title="New request" variant="ios-sheet" close={close}>
-        <NewProjectWizard
-          userName={user.name}
-          projects={projects}
-          close={close}
-          save={async (c) => {
-            const p = await save(c)
-            clear()
-            open(p)
-          }}
-        />
-      </Modal>
+              }
+            : undefined
+        }
+      />
     )
   if (modal === 'search')
     overlay = <Palette projects={projects} open={open} close={close} />
@@ -584,14 +697,10 @@ function Dashboard({
   if (selected && (inspector || modal === 'full'))
     overlay = (
       <Inspector
-        key={
-          route === '/activity'
-            ? JSON.stringify([selected.id, activityProof])
-            : selected.id
-        }
-        initialProof={route === '/activity' ? activityProof : undefined}
+        key={`${selected.id}:${initialProof?.item ?? ''}:${initialProof?.version ?? ''}`}
         p={selected}
         full={!inspector}
+        initialProof={initialProof}
         user={user}
         now={now}
         close={close}
@@ -605,7 +714,8 @@ function Dashboard({
     <div
       className={
         'shell ' +
-        (expanded ? 'expanded ' : '') +
+        (pinned ? 'is-pinned ' : '') +
+        (sidebarExpanded ? 'is-expanded ' : '') +
         (inspector ? 'inspecting' : '')
       }
     >
@@ -614,58 +724,30 @@ function Dashboard({
           <Brand logo={logo} />
         </div>
       )}
-      <aside>
-        <button
-          title="Toggle navigation"
-          aria-label="Toggle navigation"
-          aria-expanded={expanded}
-          onClick={() => {
-            localStorage.nav = expanded ? 'closed' : 'open'
-            expand(!expanded)
-          }}
-        >
-          <PanelLeft />
-        </button>
-        {expanded && (
-          <>
-            <Botanical />
-            <Brand logo={logo} />
-          </>
-        )}
-        <nav>
-          {paths.map(([path, label, Icon]) => (
-            <a
-              key={path}
-              href={path}
-              onClick={(e) => {
-                if (
-                  !e.ctrlKey &&
-                  !e.metaKey &&
-                  !e.altKey &&
-                  !e.shiftKey &&
-                  e.button === 0
-                ) {
-                  e.preventDefault()
-                  navigate(path)
-                }
-              }}
-              aria-label={label}
-              title={label}
-              className={route === path ? 'selected' : ''}
-            >
-              <Icon />
-              <span>{label}</span>
-            </a>
-          ))}
-        </nav>
-        <footer>
-          {settings}
-          {appearance}
-        </footer>
-      </aside>
+      <SidebarRail
+        route={route}
+        isLibrary={isLibrary}
+        marketing={marketing}
+        logo={logo}
+        projects={projects}
+        now={now}
+        pinned={pinned}
+        onTogglePin={() => {
+          setPinned((prev) => {
+            const next = !prev
+            localStorage.nav = next ? 'pinned' : 'closed'
+            return next
+          })
+        }}
+        onNavigate={navigate}
+        onInspect={inspect}
+        accountMenuOpen={accountMenuOpen}
+        renderAccount={renderSidebarAccount}
+        onExpandedChange={setSidebarExpanded}
+      />
       {(() => {
         const topHeader = (
-          <header className="top row between" data-page={route}>
+          <header className="top row between">
             <div className="headline">
               <div className="row">
                 <h1>{title}</h1>
@@ -694,31 +776,11 @@ function Dashboard({
                 <Bell />
                 {changes.length > 0 && <i />}
               </button>
-              <button
-                type="button"
-                className={'analytics-pill ' + (route === '/analytics' ? 'selected' : '')}
-                title="Analytics view"
-                onClick={() => navigate('/analytics')}
-              >
-                <ChartNoAxesColumn size={16} />
-                <span>Analytics</span>
-              </button>
-              {marketing && (
-                <button
-                  type="button"
-                  className="primary new-project-pill"
-                  aria-label="New Project"
-                  onClick={() => show('create')}
-                >
-                  <Plus size={16} />
-                  <span>New Project</span>
-                </button>
-              )}
-              {avatar}
+              <span className="acct-header-mobile-only">{headerAvatar}</span>
             </div>
           </header>
         )
-        const categoryStrip = route !== '/master' && (
+        const categoryStrip = !isLibrary && (
           <div className="row between strip">
             <div className="categories">
               {['All projects', ...categories].map((c) => {
@@ -767,7 +829,7 @@ function Dashboard({
               reset={clear}
               all={all}
               now={now}
-              filter={filterInPlace}
+              filter={filter}
             />
             <div className="charts">
               <Trend
@@ -890,17 +952,6 @@ function Dashboard({
                     >
                       <Search size={15} />
                     </button>
-                    {marketing && (
-                      <button
-                        type="button"
-                        className="primary new-project-pill"
-                        aria-label="New Project"
-                        onClick={() => show('create')}
-                      >
-                        <Plus size={15} />
-                        <span>New Project</span>
-                      </button>
-                    )}
                   </div>
                 </div>
                 {boardBlock}
@@ -928,11 +979,32 @@ function Dashboard({
           )
         }
 
+        if (route === '/new') {
+          return (
+            <div className="workspace workspace-new">
+              {topHeader}
+              <main>
+                <NewWorkflowPage
+                  user={user}
+                  projects={projects}
+                  now={now}
+                  back={() => navigate(prevRouteRef.current || '/')}
+                  save={async (c) => {
+                    const p = await save(c)
+                    navigate('/')
+                    open(p)
+                  }}
+                />
+              </main>
+            </div>
+          )
+        }
+
         return (
           <div className="workspace">
             {topHeader}
             <main>
-              {warning && (
+              {warning && route !== '/activity' && (
                 <p role="alert" className="bad">
                   {warning} · Showing last successful snapshot{' '}
                   <button onClick={refresh}>Retry</button>
@@ -946,6 +1018,20 @@ function Dashboard({
                   )}
                 </>
               )}
+              {route === '/activity' && (
+                <Suspense fallback={<div role="status">Loading activity…</div>}>
+                  <ActivityPage
+                    projects={projects}
+                    now={now}
+                    profile={profile}
+                    warning={warning}
+                    refresh={refresh}
+                    inspect={inspect}
+                    q={q}
+                    change={update}
+                  />
+                </Suspense>
+              )}
               {route === '/analytics' && (
                 <Suspense fallback={<div role="status">Loading analytics…</div>}>
                   <Analytics
@@ -956,39 +1042,26 @@ function Dashboard({
                   />
                 </Suspense>
               )}
-              {route === '/activity' && (
-                <Suspense fallback={<div role="status">Loading activity…</div>}>
-                  <ActivityPage
-                    projects={projects}
-                    now={now}
-                    profile={profile}
-                    warning={warning}
-                    refresh={refresh}
-                    q={q}
-                    change={update}
-                    create={marketing ? () => show('create') : undefined}
-                    inspect={(p, full, item, version) => {
-                      open(p, full)
-                      setActivityProof({ item, version })
-                    }}
-                  />
-                </Suspense>
-              )}
               {route !== '/analytics' && route !== '/activity' && categoryStrip}
               {chartsBlock}
               {boardBlock}
-              {route === '/master' && (
-                <section className="panel results">
-                  <h2>Project SKUs</h2>
-                  <small>From recorded projects only</small>
-                  {projects
-                    .filter((p) => p.sku)
-                    .map((p) => (
-                      <button key={p.id} onClick={() => open(p, true)}>
-                        {p.sku} · {p.title}
-                      </button>
-                    ))}
-                </section>
+              {isLibrary && (
+                <>
+                  <div className="lib-title">
+                    <h2>Library</h2>
+                  </div>
+                  <section className="panel results">
+                    <h2>Project SKUs</h2>
+                    <small>From recorded projects only</small>
+                    {projects
+                      .filter((p) => p.sku)
+                      .map((p) => (
+                        <button key={p.id} onClick={() => open(p, true)}>
+                          {p.sku} · {p.title}
+                        </button>
+                      ))}
+                  </section>
+                </>
               )}
             </main>
           </div>
@@ -1000,34 +1073,87 @@ function Dashboard({
 }
 function App() {
   const [data, set] = useState<Data>(),
-    [warning, warn] = useState('')
+    [account, setAccount] = useState<AccountPayload>(),
+    [warning, warn] = useState(''),
+    [signedOut, setSignedOut] = useState(
+      () => sessionStorage.getItem('artflowSignedOut') === '1',
+    ),
+    [sync, setSync] = useState<SyncStatus>({ state: 'unknown' })
   const request = useRef(0)
+
   async function refresh() {
     const id = ++request.current
+    setSync((prev) => ({ ...prev, state: 'syncing', error: undefined }))
     try {
-      const res = await fetch('/api/projects', { headers })
-      if (!res.ok) throw Error('Cannot load records')
-      const snapshot = await res.json()
+      const reqHeaders = buildHeaders()
+      const [projRes, acctRes] = await Promise.all([
+        fetch('/api/projects', { headers: reqHeaders }),
+        fetch('/api/account/preferences', { headers: reqHeaders }),
+      ])
+      if (!projRes.ok) throw Error('Cannot load records')
+      const snapshot: Data = await projRes.json()
+      const acctPayload: AccountPayload | null = acctRes.ok
+        ? await acctRes.json()
+        : null
       if (request.current === id) {
         set(snapshot)
+        if (acctPayload) {
+          setAccount(acctPayload)
+        } else {
+          setAccount((prev) =>
+            prev || {
+              identity: {
+                id: `${snapshot.user.demo ? 'demo' : 'basic'}:${snapshot.user.role}`,
+                role: snapshot.user.role,
+                name: snapshot.user.name,
+                email:
+                  snapshot.user.role === 'Admin'
+                    ? 'admin@qfi.qa'
+                    : 'marketing@qfi.qa',
+                designation:
+                  snapshot.user.role === 'Admin'
+                    ? 'Operations & Quality Oversight'
+                    : 'Brand & Packaging Coordinator',
+                company: 'Qatar Foods Industries',
+                demo: snapshot.user.demo,
+                authProvider: snapshot.user.demo ? 'demo' : 'basic',
+              },
+              preferences: defaultPreferencesFor(snapshot.user),
+              integrations: [],
+              version: '2.4.0',
+              updatedAt: null,
+            },
+          )
+        }
         warn('')
+        setSync({ state: 'synced', lastSuccessAt: Date.now() })
       }
     } catch {
-      if (id === request.current)
-        warn(
-          navigator.onLine ? 'Could not load projects' : 'Network unavailable',
-        )
+      if (id === request.current) {
+        const msg = navigator.onLine
+          ? 'Could not load projects'
+          : 'Network unavailable'
+        warn(msg)
+        setSync((prev) => ({
+          state: 'error',
+          lastSuccessAt: prev.lastSuccessAt,
+          error: msg,
+        }))
+      }
     }
   }
+
   useEffect(() => {
+    if (signedOut) return
     refresh()
     const t = setInterval(refresh, 60000)
     return () => clearInterval(t)
-  }, [])
+  }, [signedOut])
+
   async function save(c: Command) {
     const res = await fetch('/api/projects', {
       method: 'POST',
-      headers: { ...headers, 'Content-Type': 'application/json' },
+      headers: { ...buildHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(c),
     })
     if (!res.ok) throw Error((await res.json()).error || 'Save failed')
@@ -1043,8 +1169,69 @@ function App() {
     await refresh()
     return p
   }
-  return data ? (
-    <Dashboard data={data} refresh={refresh} save={save} warning={warning} />
+
+  async function saveAccountPrefs(
+    next: AccountPreferences,
+  ): Promise<AccountPayload> {
+    const res = await fetch('/api/account/preferences', {
+      method: 'PUT',
+      headers: { ...buildHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify(next),
+    })
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}))
+      throw Error(body.error || 'Could not save preferences')
+    }
+    const payload: AccountPayload = await res.json()
+    setAccount(payload)
+    return payload
+  }
+
+  async function handleSignOut() {
+    try {
+      await fetch('/api/auth/signout', {
+        method: 'POST',
+        headers: buildHeaders(),
+      })
+    } catch {
+      // proceed with client sign-out cleanly
+    }
+    sessionStorage.setItem('artflowSignedOut', '1')
+    sessionStorage.removeItem('demoRole')
+    sessionStorage.removeItem('intro')
+    setSignedOut(true)
+  }
+
+  if (signedOut) {
+    return (
+      <SignedOutScreen
+        demo={account?.identity.demo ?? data?.user.demo ?? true}
+        onEnterRole={(nextRole) => {
+          sessionStorage.setItem('demoRole', nextRole)
+          sessionStorage.removeItem('artflowSignedOut')
+          setSignedOut(false)
+          location.reload()
+        }}
+        onReconnectBasic={() => {
+          sessionStorage.removeItem('artflowSignedOut')
+          setSignedOut(false)
+          location.reload()
+        }}
+      />
+    )
+  }
+
+  return data && account ? (
+    <Dashboard
+      data={data}
+      account={account}
+      sync={sync}
+      refresh={refresh}
+      save={save}
+      saveAccountPrefs={saveAccountPrefs}
+      onSignOut={handleSignOut}
+      warning={warning}
+    />
   ) : warning ? (
     <Empty>
       {warning}

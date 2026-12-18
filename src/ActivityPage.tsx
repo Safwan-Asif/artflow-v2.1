@@ -553,6 +553,7 @@ export default function ActivityPage({
   }, [projects, q.project, inspect])
   useLayoutEffect(() => {
     const node = container.current!
+    let raf = 0
     const measure = () => {
       const h =
         window.innerHeight -
@@ -560,24 +561,30 @@ export default function ActivityPage({
         window.scrollY -
         28
       const wide = node.clientWidth >= 960
-      node.style.setProperty(
-        '--ac-height',
-        wide ? Math.max(564, h) + 'px' : 'auto',
-      )
+      const nextHeight = wide ? Math.max(564, h) + 'px' : 'auto'
+      if (node.style.getPropertyValue('--ac-height') !== nextHeight) {
+        node.style.setProperty('--ac-height', nextHeight)
+      }
       // Fit whole rows after filter chips or toolbar controls wrap.
-      const available = taskList.current!.clientHeight
-      resize(
-        wide ? Math.min(16, Math.max(1, Math.floor((available + 7) / 63))) : 8,
-      )
+      const available = taskList.current?.clientHeight ?? 0
+      const nextSize = wide
+        ? Math.min(16, Math.max(1, Math.floor((available + 7) / 63)))
+        : 8
+      resize((prev) => (prev === nextSize ? prev : nextSize))
+    }
+    const schedule = () => {
+      window.cancelAnimationFrame(raf)
+      raf = window.requestAnimationFrame(measure)
     }
     measure()
-    const observer = new ResizeObserver(measure)
+    const observer = new ResizeObserver(schedule)
     observer.observe(node)
-    observer.observe(taskList.current!)
-    window.addEventListener('resize', measure)
+    if (taskList.current) observer.observe(taskList.current)
+    window.addEventListener('resize', schedule)
     return () => {
+      window.cancelAnimationFrame(raf)
       observer.disconnect()
-      window.removeEventListener('resize', measure)
+      window.removeEventListener('resize', schedule)
     }
   }, [])
   const dept = q.department || ''

@@ -241,22 +241,21 @@ function tiles(
         ...tiles(b, x, y + h * ratio, w, h * (1 - ratio)),
       ]
 }
-const brandPalettes = [
-  ['#c5f450', '#9d81ff', '#4bdbef', '#ff819c', '#ffbd45', '#51eca7'],
-  ['#ff885e', '#48e2be', '#ffcb52', '#719cff', '#ff82c6', '#bd99ff'],
-  ['#2551b6', '#ffca42', '#b11762', '#0c7669', '#a87afa', '#ff8e51'],
+const pastelPalette = [
+  '#c5f450',
+  '#9d81ff',
+  '#4bdbef',
+  '#ff819c',
+  '#ffbd45',
+  '#51eca7',
 ]
 export function Brands({
   names,
-  palette,
-  setPalette,
   rows,
   pick,
   chosen,
 }: {
   names: string[]
-  palette: number
-  setPalette: (n: number) => void
   rows: Row[]
   pick: Pick
   chosen?: string
@@ -281,15 +280,6 @@ export function Brands({
       tools={
         <div className="an-map-controls">
           <select
-            aria-label="Brand colors"
-            value={palette}
-            onChange={(e) => setPalette(Number(e.target.value))}
-          >
-            <option value="0">Pastels</option>
-            <option value="1">Candy</option>
-            <option value="2">Jewel</option>
-          </select>
-          <select
             aria-label="Treemap measure"
             value={mode}
             onChange={(e) => set(e.target.value)}
@@ -308,7 +298,7 @@ export function Brands({
           <Blank />
         ) : (
           tiles(data).map(({ x, y, w, h, name, n, rows }) => {
-            const slot = names.indexOf(name) % brandPalettes[palette].length
+            const slot = names.indexOf(name) % pastelPalette.length
             const val = mode === 'Turnaround' ? n.toFixed(1) + 'd' : n
             return (
               <button
@@ -322,11 +312,8 @@ export function Brands({
                   top: y + '%',
                   width: w + '%',
                   height: h + '%',
-                  backgroundColor: brandPalettes[palette][slot],
-                  color:
-                    palette === 2 && [0, 2, 3].includes(slot)
-                      ? 'white'
-                      : '#081e1c',
+                  backgroundColor: pastelPalette[slot],
+                  color: '#081e1c',
                 }}
               >
                 {w > 7 && h > 12 && (

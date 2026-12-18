@@ -181,7 +181,6 @@ function Table({
 }
 
 export default function Analytics({ projects, now, open, display }: Props) {
-  const [palette, setPalette] = useState(0)
   const [tab, setTab] = useState<Tab>('Overview')
   const [filters, set] = useState<Filters>({})
   const [period, range] = useState('30')
@@ -445,8 +444,6 @@ export default function Analytics({ projects, now, open, display }: Props) {
   const brands = (
     <Brands
       names={brandNames}
-      palette={palette}
-      setPalette={setPalette}
       rows={rows}
       pick={pick('brand')}
       chosen={filters.brand}

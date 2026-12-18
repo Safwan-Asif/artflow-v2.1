@@ -8,6 +8,11 @@ import {
 } from './domain.ts'
 export const dateInput = (ms: number) =>
   new Date(ms + 3 * hour).toISOString().slice(0, 19)
+export type DateFormatSetting = 'DD MMM YYYY' | 'MM/DD/YYYY' | 'YYYY-MM-DD'
+let activeDateFormat: DateFormatSetting = 'DD MMM YYYY'
+export function setDateFormat(fmt: DateFormatSetting) {
+  activeDateFormat = fmt
+}
 const shortDate = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Qatar',
   month: 'short',
@@ -21,8 +26,42 @@ const fullDate = new Intl.DateTimeFormat('en-GB', {
   hour: '2-digit',
   minute: '2-digit',
 })
+const fullDateUS = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Qatar',
+  month: '2-digit',
+  day: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+})
+const shortDateUS = new Intl.DateTimeFormat('en-US', {
+  timeZone: 'Asia/Qatar',
+  month: '2-digit',
+  day: '2-digit',
+})
+const qatarParts = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Qatar',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+})
 export function date(ms?: number, short = false) {
   if (!ms || !Number.isFinite(ms)) return 'Unavailable'
+  if (activeDateFormat === 'MM/DD/YYYY') {
+    return (short ? shortDateUS : fullDateUS).format(ms)
+  }
+  if (activeDateFormat === 'YYYY-MM-DD') {
+    const parts = Object.fromEntries(
+      qatarParts.formatToParts(ms).map((p) => [p.type, p.value]),
+    )
+    return short
+      ? `${parts.month}-${parts.day}`
+      : `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`
+  }
   return (short ? shortDate : fullDate).format(ms)
 }
 export function duration(ms: number) {

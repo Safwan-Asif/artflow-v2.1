@@ -467,18 +467,18 @@ button:active:not(:disabled, .node, .tick, .card) {
   }
 }
 @media (max-width: 460px) {
-  .home-deck .top {
+  .top {
     gap: 4px;
   }
-  .home-deck .top .actions,
-  .home-deck .top .headline > .row {
+  .top .actions,
+  .top .headline > .row {
     gap: 4px;
   }
-  .home-deck .top .actions button {
+  .top .actions button {
     width: 30px;
     min-width: 30px;
   }
-  .home-deck .top .headline h1 {
+  .top .headline h1 {
     font-size: 15px;
     letter-spacing: 1px;
   }
