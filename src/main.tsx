@@ -56,6 +56,7 @@ import { LivingSankey, Trend, Workload } from './Charts'
 import { Inspector } from './Inspector'
 import { Board, type Open } from './Board'
 import { NewProjectWizard } from './NewProjectWizard'
+const ActivityPage = lazy(() => import('./ActivityPage'))
 const Analytics = lazy(() => import('./Analytics'))
 type Data = { projects: Project[]; user: User; now: number; logo: boolean }
 const role = sessionStorage.getItem('demoRole') || 'Admin'
@@ -273,7 +274,12 @@ function Dashboard({
     [scope, q, search, now],
   )
   const selected = projects.find((p) => p.id === selection)
+  const [activityProof, setActivityProof] = useState<{
+    item?: number
+    version?: number
+  }>({})
   const open = useCallback<Open>((p, full) => {
+    setActivityProof({})
     select(p.id)
     show(full ? 'full' : 'inspector')
   }, [])
@@ -456,7 +462,7 @@ function Dashboard({
   const counts = projects.filter((p) => !p.closed && !p.state)
   const inspector = modal === 'inspector' && !!selected
   const title =
-    route === '/' || route === '/analytics'
+    route === '/' || route === '/analytics' || route === '/activity'
       ? 'ARTFLOW'
       : paths.find((p) => p[0] === route)?.[1]
   const appearance = (
@@ -578,7 +584,12 @@ function Dashboard({
   if (selected && (inspector || modal === 'full'))
     overlay = (
       <Inspector
-        key={selected.id}
+        key={
+          route === '/activity'
+            ? JSON.stringify([selected.id, activityProof])
+            : selected.id
+        }
+        initialProof={route === '/activity' ? activityProof : undefined}
         p={selected}
         full={!inspector}
         user={user}
@@ -776,7 +787,7 @@ function Dashboard({
             </div>
           </>
         )
-        const boardBlock = (route === '/' || route === '/activity') && (
+        const boardBlock = route === '/' && (
           <Board
             role={user.role}
             navigate={navigate}
@@ -789,7 +800,7 @@ function Dashboard({
             open={open}
             now={now}
             selected={selection}
-            activity={route === '/activity'}
+            activity={false}
           />
         )
 
@@ -945,7 +956,25 @@ function Dashboard({
                   />
                 </Suspense>
               )}
-              {route !== '/analytics' && categoryStrip}
+              {route === '/activity' && (
+                <Suspense fallback={<div role="status">Loading activity…</div>}>
+                  <ActivityPage
+                    projects={projects}
+                    now={now}
+                    profile={profile}
+                    warning={warning}
+                    refresh={refresh}
+                    q={q}
+                    change={update}
+                    create={marketing ? () => show('create') : undefined}
+                    inspect={(p, full, item, version) => {
+                      open(p, full)
+                      setActivityProof({ item, version })
+                    }}
+                  />
+                </Suspense>
+              )}
+              {route !== '/analytics' && route !== '/activity' && categoryStrip}
               {chartsBlock}
               {boardBlock}
               {route === '/master' && (

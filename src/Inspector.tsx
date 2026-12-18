@@ -105,6 +105,7 @@ function Journey({
   )
 }
 export function Inspector({
+  initialProof,
   p,
   now,
   user,
@@ -119,14 +120,16 @@ export function Inspector({
   full: boolean
   expand: () => void
   close: () => void
+  initialProof?: { item?: number; version?: number }
   save: Save
 }) {
   const pending = actions(p)
   const [idx, set] = useState(
-    Math.max(
-      0,
-      p.items.findIndex((i) => i === pending[0]?.item),
-    ),
+    initialProof?.item ??
+      Math.max(
+        0,
+        p.items.findIndex((i) => i === pending[0]?.item),
+      ),
   )
   const [notice, notify] = useState('')
   useEffect(() => {
@@ -134,7 +137,7 @@ export function Inspector({
     const id = setTimeout(() => notify(''), 2600)
     return () => clearTimeout(id)
   }, [notice])
-  const [version, choose] = useState(-1)
+  const [version, choose] = useState((initialProof?.version ?? 0) - 1)
   const item = p.items[idx],
     number = version < 0 ? item.versions.length : version + 1
   const proof = item.versions[number - 1]
