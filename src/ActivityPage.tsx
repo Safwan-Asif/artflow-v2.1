@@ -15,16 +15,15 @@ import {
   CircleCheck,
   Check,
   X,
-  History,
   List,
   SlidersHorizontal,
-  ChevronLeft,
   ChevronRight,
   Ellipsis,
   Maximize2,
   Plus,
   ArrowUp,
   RotateCcw,
+  UserCheck,
 } from 'lucide-react'
 import { line, curveMonotoneX } from 'd3-shape'
 import {
@@ -75,7 +74,7 @@ type Props = {
   change: Filter
   create?: () => void
 }
-const tabs = ['Action Required', 'Project Register', 'Timeline']
+const tabs = ['Action Required', 'Project Register'] as const
 const names = ['Active', 'In review', 'Overdue', 'On hold', 'Completed']
 const tones = ['#52e8f6', '#ffca60', '#ff8387', '#c39aff', '#62f6a8']
 const deptColors: Record<string, string> = {
@@ -99,6 +98,7 @@ const eventColors: Record<string, string> = {
 const priority = (p: Project) =>
   p.workflow?.priority || (p.urgent ? 'Urgent' : 'Normal')
 const versionName = (n: number) => 'V' + String(n).padStart(2, '0')
+
 function useClock(snapshot: number, refresh: () => void) {
   const latest = useRef(refresh)
   const [online, setOnline] = useState(navigator.onLine)
@@ -144,20 +144,39 @@ function useClock(snapshot: number, refresh: () => void) {
   }, [])
   return { now, online }
 }
+
+function sparkTimestamp(row: ActivityRow, cardIndex: number): number {
+  const { p, pending, due } = row
+  if (cardIndex === 1) {
+    const starts = pending.map((a) => a.gate.start)
+    return starts.length ? Math.max(...starts) : p.registered
+  }
+  if (cardIndex === 2) return due
+  if (cardIndex === 3) return p.log.at(-1)?.at ?? p.registered
+  if (cardIndex === 4) return p.closed ?? p.registered
+  return p.registered
+}
+
+const sparkLabels = [
+  'registration date',
+  'review start date',
+  'due date',
+  'latest update date',
+  'closure date',
+]
+
 function Spark({
   list,
   now,
-  completed,
+  cardIndex,
 }: {
   list: ActivityRow[]
   now: number
-  completed: boolean
+  cardIndex: number
 }) {
   const points = Array(10).fill(0)
-  for (const { p } of list) {
-    const days = Math.floor(
-      (now - (completed ? p.closed! : p.registered)) / day,
-    )
+  for (const row of list) {
+    const days = Math.floor((now - sparkTimestamp(row, cardIndex)) / day)
     if (days >= 0 && days < 10) points[9 - days]++
   }
   const max = Math.max(...points, 1)
@@ -169,7 +188,7 @@ function Spark({
     <svg
       viewBox="0 0 90 34"
       role="img"
-      aria-label={`Last ten days by ${completed ? 'closure' : 'registration'} date: ${points.join(', ')}`}
+      aria-label={`Last ten days by ${sparkLabels[cardIndex]}: ${points.join(', ')}`}
     >
       <path d={path + ' L90 34 H0 Z'} fill="currentColor" opacity=".10" />
       <path
@@ -182,19 +201,22 @@ function Spark({
     </svg>
   )
 }
+
 function Task({
   row,
   dept,
   now,
   inspect,
-  menu,
+  onMenu,
+  menuOpen,
   flash,
 }: {
   row: ActivityRow
   dept: string
   now: number
   inspect: Inspect
-  menu: () => void
+  onMenu: (anchor: DOMRect) => void
+  menuOpen: boolean
   flash: boolean
 }) {
   const { p, pending, status } = row
@@ -239,6 +261,7 @@ function Task({
       style={tint(gate ? deptColors[gate.owner] : tones[4])}
     >
       <button
+        type="button"
         className="ac-project"
         onClick={() => inspect(p, false, idx)}
         aria-label={'Inspect ' + p.title}
@@ -256,8 +279,9 @@ function Task({
         </span>
       </button>
       <button
+        type="button"
         className="ac-next"
-        onClick={() => inspect(p, true, idx)}
+        onClick={() => inspect(p, false, idx)}
         title={hint}
       >
         <span>
@@ -281,12 +305,13 @@ function Task({
               : g.status
           return (
             <button
+              type="button"
               key={i}
               data-status={state}
               data-tip={detail}
               aria-label={detail}
               onClick={() =>
-                inspect(p, true, idx, item.versions.length || undefined)
+                inspect(p, false, idx, item.versions.length || undefined)
               }
             >
               <i>
@@ -323,9 +348,15 @@ function Task({
         </small>
       </div>
       <button
+        type="button"
         className="ac-more"
         aria-label={'Actions for ' + p.title}
-        onClick={menu}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+        onClick={(e) => {
+          e.stopPropagation()
+          onMenu(e.currentTarget.getBoundingClientRect())
+        }}
       >
         <Ellipsis size={17} />
       </button>
@@ -350,7 +381,6 @@ function Stream({
   mark,
   view,
   expand,
-  synced,
 }: {
   events: ActivityEvent[]
   now: number
@@ -358,7 +388,6 @@ function Stream({
   mark: () => void
   view: (e: ActivityEvent) => void
   expand: () => void
-  synced: boolean
 }) {
   const list = useRef<HTMLDivElement>(null)
   const [anchor, hold] = useState('')
@@ -376,19 +405,17 @@ function Stream({
     <div className="ac-panel ac-feed">
       <div className="ac-line">
         <h3>Activity Stream</h3>
-        <small
-          className="ac-sync"
-          data-ok={synced}
-          title="Checks for updates every 5 seconds while visible"
+        <button
+          type="button"
+          aria-label="Expand activity stream"
+          title="Open full activity history"
+          onClick={expand}
         >
-          {synced ? 'Live' : 'Paused'}
-        </small>
-        <button aria-label="Expand activity stream" onClick={expand}>
           <Maximize2 size={16} />
         </button>
       </div>
       {cut > 0 && (
-        <button className="ac-new" onClick={resume}>
+        <button type="button" className="ac-new" onClick={resume}>
           <ArrowUp size={14} />
           {cut} new {cut === 1 ? 'activity' : 'activities'}
         </button>
@@ -403,6 +430,7 @@ function Stream({
       >
         {events.slice(cut, cut + 80).map((a) => (
           <button
+            type="button"
             key={a.key}
             className="ac-event"
             data-read={read(a)}
@@ -422,70 +450,17 @@ function Stream({
             <time>{relative(now - a.e.recorded)}</time>
           </button>
         ))}
-        {!events.length && <p>No matching activity</p>}
+        {!events.length && <p className="ac-feed-empty">No matching activity</p>}
       </div>
       <div className="ac-feed-foot">
-        <button onClick={mark}>
+        <button type="button" onClick={mark}>
           <Check size={14} />
           Mark all as read
         </button>
-        <button onClick={expand}>
+        <button type="button" onClick={expand}>
           View all <ChevronRight size={14} />
         </button>
       </div>
-    </div>
-  )
-}
-function Pages({
-  page,
-  count,
-  size,
-  go,
-}: {
-  page: number
-  count: number
-  size: number
-  go: (n: number) => void
-}) {
-  const pages = Math.max(1, Math.ceil(count / size))
-  const first = Math.max(0, Math.min(page - 1, pages - 3))
-  return (
-    <div className="ac-pages">
-      <small>
-        {count
-          ? 'Showing ' +
-            (page * size + 1) +
-            '–' +
-            Math.min((page + 1) * size, count) +
-            ' of ' +
-            count
-          : '0 results'}
-      </small>
-      <button
-        disabled={!page}
-        onClick={() => go(page - 1)}
-        aria-label="Previous page"
-      >
-        <ChevronLeft size={16} />
-      </button>
-      {Array.from({ length: Math.min(3, pages) }, (_, i) => first + i).map(
-        (i) => (
-          <button
-            key={i}
-            aria-current={page === i ? 'page' : undefined}
-            onClick={() => go(i)}
-          >
-            {i + 1}
-          </button>
-        ),
-      )}
-      <button
-        disabled={page + 1 >= pages}
-        onClick={() => go(page + 1)}
-        aria-label="Next page"
-      >
-        <ChevronRight size={16} />
-      </button>
     </div>
   )
 }
@@ -505,8 +480,6 @@ export default function ActivityPage({
   const synced = online && !warning && now - snapshot < 16000
   const rows = useMemo(() => projects.map(activityRow), [projects])
   const events = useMemo(() => streamEvents(projects), [projects])
-  const [page, go] = useState(0),
-    [size, resize] = useState(8)
   const [more, toggle] = useState(false)
   const [tip, setTip] = useState<{ left: number; top: number; text: string }>()
   function showTip(target: EventTarget) {
@@ -528,8 +501,14 @@ export default function ActivityPage({
       text: el.dataset.tip,
     })
   }
-  const [menu, options] = useState<Project>()
+  const [menuState, setMenuState] = useState<{
+    project: Project
+    top: number
+    right: number
+  }>()
+  const menuRef = useRef<HTMLDivElement>(null)
   const [copyMessage, feedback] = useState('')
+  const [historyOpen, setHistoryOpen] = useState(false)
   const [kind, filterKind] = useState('All')
   const [term, find] = useState('')
   const [historyId, historyFor] = useState('')
@@ -542,8 +521,8 @@ export default function ActivityPage({
   )
   const [entry] = useState(snapshot)
   const container = useRef<HTMLDivElement>(null)
-  const taskList = useRef<HTMLDivElement>(null)
   const opened = useRef('')
+
   useEffect(() => {
     const p = projects.find((p) => p.id === q.project)
     if (p && opened.current !== p.id) {
@@ -551,6 +530,32 @@ export default function ActivityPage({
       inspect(p, true)
     }
   }, [projects, q.project, inspect])
+
+  useEffect(() => {
+    if (!menuState) return
+    const onPointer = (e: PointerEvent) => {
+      if (
+        e.target instanceof Node &&
+        menuRef.current &&
+        !menuRef.current.contains(e.target)
+      ) {
+        setMenuState(undefined)
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuState(undefined)
+    }
+    const onScroll = () => setMenuState(undefined)
+    document.addEventListener('pointerdown', onPointer)
+    document.addEventListener('keydown', onKey)
+    window.addEventListener('scroll', onScroll, true)
+    return () => {
+      document.removeEventListener('pointerdown', onPointer)
+      document.removeEventListener('keydown', onKey)
+      window.removeEventListener('scroll', onScroll, true)
+    }
+  }, [menuState])
+
   useLayoutEffect(() => {
     const node = container.current!
     let raf = 0
@@ -561,16 +566,10 @@ export default function ActivityPage({
         window.scrollY -
         28
       const wide = node.clientWidth >= 960
-      const nextHeight = wide ? Math.max(564, h) + 'px' : 'auto'
+      const nextHeight = wide ? Math.max(540, h) + 'px' : 'auto'
       if (node.style.getPropertyValue('--ac-height') !== nextHeight) {
         node.style.setProperty('--ac-height', nextHeight)
       }
-      // Fit whole rows after filter chips or toolbar controls wrap.
-      const available = taskList.current?.clientHeight ?? 0
-      const nextSize = wide
-        ? Math.min(16, Math.max(1, Math.floor((available + 7) / 63)))
-        : 8
-      resize((prev) => (prev === nextSize ? prev : nextSize))
     }
     const schedule = () => {
       window.cancelAnimationFrame(raf)
@@ -579,7 +578,6 @@ export default function ActivityPage({
     measure()
     const observer = new ResizeObserver(schedule)
     observer.observe(node)
-    if (taskList.current) observer.observe(taskList.current)
     window.addEventListener('resize', schedule)
     return () => {
       window.cancelAnimationFrame(raf)
@@ -587,34 +585,24 @@ export default function ActivityPage({
       window.removeEventListener('resize', schedule)
     }
   }, [])
+
   const dept = q.department || ''
   const tab =
-    q.tab ||
-    (['Closed', 'On hold', 'Cancelled'].includes(q.stage) ? tabs[1] : tabs[0])
-  const timeline = tab === tabs[2]
+    q.tab === tabs[1] || ['Closed', 'On hold', 'Cancelled'].includes(q.stage)
+      ? tabs[1]
+      : tabs[0]
   const update = (fields: Query) => {
-    go(0)
     change(fields)
   }
   const switchTab = (next: string) => {
-    find('')
-    filterKind('All')
-    historyFor('')
     update({ tab: next, stage: '', health: '', kpi: '', project: '' })
   }
   const pickDept = (name: string) => {
-    historyFor('')
     update({ department: dept === name ? '' : name })
   }
   const clear = () => {
-    switchTabState()
-    update(Object.fromEntries(Object.keys(q).map((k) => [k, ''])))
-  }
-  function switchTabState() {
-    find('')
-    filterKind('All')
-    historyFor('')
     order('Priority')
+    update(Object.fromEntries(Object.keys(q).map((k) => [k, ''])))
   }
   const base = useMemo(
     () =>
@@ -692,7 +680,7 @@ export default function ActivityPage({
     )
   }, [events, base, dept])
   const notifications = useMemo(() => compactStream(feed), [feed])
-  const history = !timeline
+  const history = !historyOpen
     ? []
     : (historyId ? events : feed).filter(
         (a) =>
@@ -704,14 +692,12 @@ export default function ActivityPage({
               .toLowerCase()
               .includes(term.toLowerCase())),
       )
-  const total = timeline ? history.length : sorted.length
-  const index = Math.max(0, Math.min(page, Math.ceil(total / size) - 1))
-  const begin = index * size
-  function view(a: ActivityEvent) {
+  function view(a: ActivityEvent, openFull = false) {
     const next = new Set([...seen, a.key].slice(-500))
     mark(next)
     localStorage['activity-read-' + profile] = JSON.stringify([...next])
-    inspect(a.p, true, a.e.item, a.e.version)
+    setHistoryOpen(false)
+    inspect(a.p, openFull, a.e.item, a.e.version)
   }
   function read(a: ActivityEvent) {
     return a.e.recorded <= limit || seen.has(a.key)
@@ -722,6 +708,12 @@ export default function ActivityPage({
     mark(new Set())
     localStorage['activity-seen-' + profile] = String(at)
     localStorage.removeItem('activity-read-' + profile)
+  }
+  function openHistory(projectId = '') {
+    historyFor(projectId)
+    filterKind('All')
+    find('')
+    setHistoryOpen(true)
   }
   const recent = new Set(
     events
@@ -738,6 +730,9 @@ export default function ActivityPage({
     'health',
     'yourTurn',
   ].filter((key) => q[key])
+  const extraFilterCount = ['company', 'brand', 'category', 'priority', 'stage'].filter(
+    (k) => Boolean(q[k]),
+  ).length
   const historyProject = projects.find((p) => p.id === historyId)
   const values = (key: 'company' | 'brand') =>
     Array.from(new Set(projects.map((p) => p[key]).filter(Boolean))).sort()
@@ -755,6 +750,7 @@ export default function ActivityPage({
       </select>
     )
   }
+
   return (
     <div className="ac-page">
       <div className="ac-title">
@@ -763,7 +759,8 @@ export default function ActivityPage({
           <small>Your artwork operations, in motion.</small>
         </div>
         <button
-          title={'Last successful sync · ' + date(snapshot)}
+          type="button"
+          title={'Last successful sync · ' + date(snapshot) + ' · Polls every 5s'}
           onClick={refresh}
           data-ok={synced}
         >
@@ -775,12 +772,13 @@ export default function ActivityPage({
           <RefreshCw size={14} />
         </button>
         {create && (
-          <button className="primary" onClick={create}>
+          <button type="button" className="primary" onClick={create}>
             <Plus size={16} />
             New project
           </button>
         )}
       </div>
+
       <div className="ac-kpis">
         {names.map((name, i) => {
           const Icon = [
@@ -792,11 +790,12 @@ export default function ActivityPage({
           ][i]
           return (
             <button
+              type="button"
               key={name}
               style={tint(tones[i])}
               aria-pressed={q.kpi === name}
               onClick={() => {
-                switchTabState()
+                order('Priority')
                 update({
                   kpi: q.kpi === name ? '' : name,
                   tab: q.kpi === name || i < 3 ? tabs[0] : tabs[1],
@@ -813,18 +812,20 @@ export default function ActivityPage({
                 <b>{cards[i].length}</b>
                 {name}
               </span>
-              <Spark list={cards[i]} now={now} completed={i === 4} />
+              <Spark list={cards[i]} now={now} cardIndex={i} />
             </button>
           )
         })}
       </div>
+
       <div className="ac-layout" ref={container}>
         <div className="ac-panel ac-main">
           <div className="ac-tabs">
             {tabs.map((t, i) => {
-              const Icon = [CircleCheck, List, History][i]
+              const Icon = [CircleCheck, List][i]
               return (
                 <button
+                  type="button"
                   key={t}
                   aria-pressed={tab === t}
                   onClick={() => switchTab(t)}
@@ -837,72 +838,49 @@ export default function ActivityPage({
           </div>
           <div className="ac-line ac-tools">
             <h3>
-              {timeline
-                ? 'Activity history'
-                : tab === tabs[1]
-                  ? 'Project Register'
-                  : 'Current Tasks'}{' '}
-              <small>{total}</small>
+              {tab === tabs[1] ? 'Project Register' : 'Current Tasks'}{' '}
+              <small>{sorted.length}</small>
             </h3>
-            {timeline ? (
-              <>
-                <input
-                  type="search"
-                  aria-label="Search activity"
-                  placeholder="Search activity"
-                  value={term}
-                  onChange={(e) => {
-                    find(e.target.value)
-                    go(0)
-                  }}
-                />
-                <select
-                  aria-label="Event type"
-                  value={kind}
-                  onChange={(e) => {
-                    filterKind(e.target.value)
-                    go(0)
-                  }}
-                >
-                  {kinds.map((k) => (
-                    <option key={k}>{k}</option>
-                  ))}
-                </select>
-              </>
-            ) : (
-              <>
-                {selectFilter('department', 'Department', departments)}
-                <select
-                  aria-label="Sort projects"
-                  value={sort}
-                  onChange={(e) => {
-                    order(e.target.value)
-                    go(0)
-                  }}
-                >
-                  {['Priority', 'Newest', 'Oldest', 'Deadline'].map((v) => (
-                    <option key={v}>{v}</option>
-                  ))}
-                </select>
-              </>
-            )}
+            <input
+              type="search"
+              className="ac-search"
+              value={q.search || ''}
+              placeholder="Find project or SKU"
+              aria-label="Find project or SKU"
+              onChange={(e) => update({ search: e.target.value })}
+            />
             <button
+              type="button"
+              className="ac-turn"
+              aria-pressed={Boolean(q.yourTurn)}
+              onClick={() => update({ yourTurn: q.yourTurn ? '' : '1' })}
+              title="Show projects waiting on Marketing sign-off"
+            >
+              <UserCheck size={14} />
+              Your turn
+            </button>
+            <select
+              aria-label="Sort projects"
+              value={sort}
+              onChange={(e) => order(e.target.value)}
+            >
+              {['Priority', 'Newest', 'Oldest', 'Deadline'].map((v) => (
+                <option key={v}>{v}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="ac-more-btn"
               title="More filters"
               aria-expanded={more}
               onClick={() => toggle(!more)}
             >
-              <SlidersHorizontal size={16} />
+              <SlidersHorizontal size={15} />
+              {extraFilterCount > 0 && <small>{extraFilterCount}</small>}
             </button>
           </div>
           {more && (
             <div className="ac-filters">
-              <input
-                type="search"
-                value={q.search || ''}
-                placeholder="Find project or SKU"
-                aria-label="Find project or SKU"
-                onChange={(e) => update({ search: e.target.value })}
-              />
               {selectFilter('company', 'Company', values('company'))}
               {selectFilter('brand', 'Brand', values('brand'))}
               {selectFilter('category', 'Category', categories)}
@@ -920,21 +898,22 @@ export default function ActivityPage({
                 ])}
             </div>
           )}
-          {(customFilters.length > 0 || historyId || dept || q.kpi) && (
+          {(customFilters.length > 0 || dept || q.kpi) && (
             <div className="ac-chips">
-              {historyProject && (
-                <button onClick={() => historyFor('')}>
-                  {historyProject.title} ×
-                </button>
-              )}
               {[...customFilters, 'department', 'kpi']
                 .filter((k) => q[k])
                 .map((k) => (
-                  <button key={k} onClick={() => update({ [k]: '' })}>
+                  <button
+                    type="button"
+                    key={k}
+                    onClick={() => update({ [k]: '' })}
+                  >
                     {k === 'yourTurn' ? 'Your turn' : q[k]} ×
                   </button>
                 ))}
-              <button onClick={clear}>Clear all</button>
+              <button type="button" onClick={clear}>
+                Clear all
+              </button>
             </div>
           )}
           {tip && (
@@ -947,7 +926,6 @@ export default function ActivityPage({
             </div>
           )}
           <div
-            ref={taskList}
             className="ac-list"
             onMouseOver={(e) => showTip(e.target)}
             onFocus={(e) => showTip(e.target)}
@@ -955,65 +933,63 @@ export default function ActivityPage({
             onMouseOut={() => setTip(undefined)}
             onScroll={() => setTip(undefined)}
             onClick={() => setTip(undefined)}
-            style={{ '--rows': size } as CSSProperties}
           >
-            {!total && (
+            {!sorted.length && (
               <div className="ac-empty">
-                No matching {timeline ? 'activity' : 'projects'}
-                <button onClick={clear}>Reset filters</button>
+                No matching projects
+                <button type="button" onClick={clear}>
+                  Reset filters
+                </button>
               </div>
             )}
-            {timeline
-              ? history.slice(begin, begin + size).map((a) => (
-                  <button
-                    key={a.key}
-                    className="ac-history"
-                    style={tint(eventColors[a.type])}
-                    title={a.e.label}
-                    onClick={() => view(a)}
-                  >
-                    <i />
-                    <span>
-                      <b>{a.e.label}</b>
-                      <small>
-                        {a.p.title}{' '}
-                        {a.e.version && ' · ' + versionName(a.e.version)} ·{' '}
-                        {a.e.operator}
-                      </small>
-                    </span>
-                    <time title={'Recorded ' + date(a.e.recorded)}>
-                      {date(a.e.at)}
-                    </time>
-                  </button>
-                ))
-              : sorted.slice(begin, begin + size).map((row) => (
-                  <Task
-                    key={row.p.id}
-                    row={row}
-                    dept={dept}
-                    inspect={inspect}
-                    now={now}
-                    flash={recent.has(row.p.id)}
-                    menu={() => {
-                      feedback('')
-                      options(row.p)
-                    }}
-                  />
-                ))}
+            {sorted.map((row) => (
+              <Task
+                key={row.p.id}
+                row={row}
+                dept={dept}
+                inspect={inspect}
+                now={now}
+                flash={recent.has(row.p.id)}
+                menuOpen={menuState?.project.id === row.p.id}
+                onMenu={(rect) => {
+                  feedback('')
+                  setMenuState((prev) =>
+                    prev?.project.id === row.p.id
+                      ? undefined
+                      : {
+                          project: row.p,
+                          top: Math.min(
+                            window.innerHeight - 260,
+                            rect.bottom + 6,
+                          ),
+                          right: Math.max(
+                            12,
+                            window.innerWidth - rect.right,
+                          ),
+                        },
+                  )
+                }}
+              />
+            ))}
           </div>
-          <Pages page={index} count={total} size={size} go={go} />
         </div>
+
         <div className="ac-side">
           <div className="ac-panel ac-queue">
             <div className="ac-line">
               <h3>Department Queue</h3>
-              {dept && <button onClick={() => pickDept(dept)}>Reset</button>}
+              {dept && (
+                <button type="button" onClick={() => pickDept(dept)}>
+                  Reset
+                </button>
+              )}
             </div>
             <div>
               {queue.map(({ name, total, late }) => {
                 const Icon = icons[name]
                 return (
                   <button
+                    type="button"
                     key={name}
                     style={tint(deptColors[name])}
                     aria-pressed={dept === name}
@@ -1052,77 +1028,184 @@ export default function ActivityPage({
             ])}
             events={notifications}
             now={now}
-            synced={synced}
             read={read}
             mark={markRead}
-            view={view}
-            expand={() => switchTab(tabs[2])}
+            view={(a) => view(a, false)}
+            expand={() => openHistory('')}
           />
         </div>
       </div>
-      {menu && (
-        <Modal title={menu.title} close={() => options(undefined)}>
-          <div className="ac-options">
-            <button
-              onClick={() => {
-                options(undefined)
-                inspect(menu)
-              }}
-            >
-              View artwork
-            </button>
-            <button
-              onClick={() => {
-                options(undefined)
-                inspect(menu, true)
-              }}
-            >
-              Open Project X-Ray
-            </button>
-            {menu.items.map(
-              (item, i) =>
-                item.versions.length > 0 && (
-                  <div key={i}>
-                    <strong>{item.name} · Version history</strong>
-                    {item.versions.map((v, j) => (
-                      <button
-                        key={j}
-                        onClick={() => {
-                          options(undefined)
-                          inspect(menu, true, i, j + 1)
-                        }}
-                      >
-                        {versionName(j + 1)} · {v.type} · {date(v.at)}
-                      </button>
-                    ))}
-                  </div>
-                ),
+
+      {menuState && (
+        <div
+          ref={menuRef}
+          role="menu"
+          className="ac-popover"
+          aria-label={'Actions for ' + menuState.project.title}
+          style={{ top: menuState.top, right: menuState.right }}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = menuState.project
+              setMenuState(undefined)
+              inspect(target, false)
+            }}
+          >
+            Inspect artwork
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const target = menuState.project
+              setMenuState(undefined)
+              inspect(target, true)
+            }}
+          >
+            Open Project X-Ray
+          </button>
+          {menuState.project.items.map(
+            (item, i) =>
+              item.versions.length > 0 && (
+                <div key={i} className="ac-popover-group">
+                  <strong>{item.name} · Versions</strong>
+                  {item.versions.map((v, j) => (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      key={j}
+                      onClick={() => {
+                        const target = menuState.project
+                        setMenuState(undefined)
+                        inspect(target, true, i, j + 1)
+                      }}
+                    >
+                      {versionName(j + 1)} · {v.type} · {date(v.at)}
+                    </button>
+                  ))}
+                </div>
+              ),
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              const id = menuState.project.id
+              setMenuState(undefined)
+              openHistory(id)
+            }}
+          >
+            View activity history
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={async () => {
+              const link = new URL(location.href)
+              link.search = ''
+              link.searchParams.set('project', menuState.project.id)
+              try {
+                await navigator.clipboard.writeText(link.href)
+                feedback('Link copied')
+              } catch {
+                feedback(link.href)
+              }
+            }}
+          >
+            {copyMessage || 'Copy project link'}
+          </button>
+        </div>
+      )}
+
+      {historyOpen && (
+        <Modal
+          title={
+            historyProject
+              ? historyProject.title + ' · Activity History'
+              : 'Activity History'
+          }
+          close={() => setHistoryOpen(false)}
+        >
+          <div className="ac-history-modal">
+            <div className="ac-history-tools">
+              <input
+                type="search"
+                aria-label="Search activity"
+                placeholder="Search activity, SKU, or person"
+                value={term}
+                onChange={(e) => find(e.target.value)}
+              />
+              <select
+                aria-label="Event type"
+                value={kind}
+                onChange={(e) => filterKind(e.target.value)}
+              >
+                {kinds.map((k) => (
+                  <option key={k}>{k}</option>
+                ))}
+              </select>
+            </div>
+            {(historyProject || kind !== 'All' || term) && (
+              <div className="ac-chips">
+                {historyProject && (
+                  <button type="button" onClick={() => historyFor('')}>
+                    {historyProject.title} ×
+                  </button>
+                )}
+                {kind !== 'All' && (
+                  <button type="button" onClick={() => filterKind('All')}>
+                    {kind} ×
+                  </button>
+                )}
+                {term && (
+                  <button type="button" onClick={() => find('')}>
+                    “{term}” ×
+                  </button>
+                )}
+              </div>
             )}
-            <button
-              onClick={() => {
-                switchTab(tabs[2])
-                historyFor(menu.id)
-                options(undefined)
-              }}
-            >
-              View activity history
-            </button>
-            <button
-              onClick={async () => {
-                const link = new URL(location.href)
-                link.search = ''
-                link.searchParams.set('project', menu.id)
-                try {
-                  await navigator.clipboard.writeText(link.href)
-                  feedback('Link copied')
-                } catch {
-                  feedback(link.href)
-                }
-              }}
-            >
-              Copy project link
-            </button>
-            <small role="status">{copyMessage}</small>
+            <div className="ac-history-list">
+              {!history.length && (
+                <div className="ac-empty">
+                  No matching activity
+                  <button
+                    type="button"
+                    onClick={() => {
+                      historyFor('')
+                      filterKind('All')
+                      find('')
+                    }}
+                  >
+                    Reset filters
+                  </button>
+                </div>
+              )}
+              {history.slice(0, 120).map((a) => (
+                <button
+                  type="button"
+                  key={a.key}
+                  className="ac-history"
+                  style={tint(eventColors[a.type])}
+                  title={a.e.label}
+                  onClick={() => view(a, true)}
+                >
+                  <i />
+                  <span>
+                    <b>{a.e.label}</b>
+                    <small>
+                      {a.p.title}
+                      {a.e.version ? ' · ' + versionName(a.e.version) : ''} ·{' '}
+                      {a.e.operator}
+                    </small>
+                  </span>
+                  <time title={'Recorded ' + date(a.e.recorded)}>
+                    {date(a.e.at)}
+                  </time>
+                </button>
+              ))}
+            </div>
           </div>
         </Modal>
       )}
