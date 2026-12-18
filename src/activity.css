@@ -857,3 +857,10 @@
   text-transform: uppercase;
   letter-spacing: 0.01em;
 }
+
+/* Activity already offers Analytics in mobile navigation and creation by its title. */
+@media (max-width: 600px) {
+  .top[data-page='/activity'] .actions button:is(.analytics-pill, .new-project-pill) {
+    display: none;
+  }
+}

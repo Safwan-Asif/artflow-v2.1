@@ -665,7 +665,7 @@ function Dashboard({
       </aside>
       {(() => {
         const topHeader = (
-          <header className="top row between">
+          <header className="top row between" data-page={route}>
             <div className="headline">
               <div className="row">
                 <h1>{title}</h1>
