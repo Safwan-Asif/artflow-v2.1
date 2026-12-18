@@ -3364,16 +3364,22 @@ dialog.ios-sheet > section {
   pointer-events: none;
 }
 
-@media (min-width: 960px) and (min-height: 680px) {
+@media (min-width: 900px) and (min-height: 560px) {
   html.home-snap {
-    scroll-snap-type: y proximity;
+    scroll-snap-type: y mandatory;
     scroll-behavior: smooth;
+  }
+  html.home-snap:has(.board-expanded) {
+    scroll-snap-type: y proximity;
   }
   .home-slide {
     scroll-snap-align: start;
+    scroll-snap-stop: always;
   }
   .home-slide-overview {
-    min-height: 100dvh;
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     justify-content: flex-start;
@@ -3389,60 +3395,108 @@ dialog.ios-sheet > section {
     flex: none;
   }
   .home-slide-overview .home-overview-inner {
-    flex: 1;
+    flex: 1 1 0;
     min-height: 0;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
-    gap: clamp(10px, 1.35dvh, 16px);
-    padding: 0 calc(var(--pad) + 28px) 4px var(--pad);
+    gap: clamp(6px, 1dvh, 14px);
+    padding: 0 calc(var(--pad) + 28px) 2px var(--pad);
   }
   .home-slide-overview .daily {
-    padding: clamp(12px, 1.5dvh, 16px) 20px;
     flex: none;
+    padding: clamp(7px, 1.1dvh, 15px) clamp(14px, 1.6vw, 20px);
+    gap: clamp(12px, 1.6vw, 22px);
+  }
+  .home-slide-overview .daily p {
+    margin-top: clamp(2px, 0.45dvh, 6px);
+    font-size: clamp(12.5px, 1.25cqw, 14px);
+    line-height: 1.4;
+  }
+  .home-slide-overview .score {
+    padding-left: clamp(14px, 1.8vw, 26px);
+    gap: clamp(8px, 1vw, 14px);
+  }
+  .home-slide-overview .score strong {
+    width: clamp(46px, 6.2dvh, 72px);
+    font-size: clamp(14px, 1.9dvh, 20px);
   }
   .home-slide-overview .strip {
     flex: none;
   }
   .home-slide-overview .panel.flow {
-    flex: 1;
+    flex: 1.15 1 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
-    justify-content: center;
+    justify-content: space-between;
+    padding: clamp(8px, 1.1dvh, 14px) clamp(12px, 1.4vw, 18px);
+    gap: clamp(4px, 0.7dvh, 10px);
   }
-  .home-slide-overview .diagram {
-    flex: 1 1 auto;
-    height: clamp(235px, 28dvh, 340px);
-    min-height: calc(var(--owners) * 36px);
-  }
-  .home-slide-overview .diagram .node {
-    height: clamp(32px, 4.1dvh, 46px);
-  }
-  .home-slide-overview .charts {
+  .home-slide-overview .flow-header {
     flex: none;
   }
+  .home-slide-overview .diagram {
+    flex: 1 1 0;
+    height: auto;
+    min-height: 120px;
+    max-height: clamp(180px, 32dvh, 340px);
+  }
+  .home-slide-overview .diagram .node {
+    height: clamp(22px, 3.6dvh, 44px);
+    font-size: clamp(11.5px, 1.35cqw, 16px);
+  }
+  .home-slide-overview .charts {
+    flex: 0.9 1 0;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1.34fr) minmax(0, 1fr);
+    align-items: stretch;
+  }
   .home-slide-overview .charts .panel {
-    min-height: clamp(205px, 24dvh, 270px);
+    min-height: 0;
+    height: 100%;
+    padding: clamp(8px, 1.1dvh, 14px) clamp(12px, 1.4vw, 18px);
+    gap: clamp(4px, 0.7dvh, 10px);
+    overflow: hidden;
+  }
+  .home-slide-overview .plot {
+    min-height: 50px;
+    flex: 1 1 0;
+  }
+  .home-slide-overview .numbers strong {
+    font-size: clamp(20px, 2.7cqw, 34px);
+  }
+  .home-slide-overview .bars {
+    gap: clamp(3px, 0.6dvh, 7px);
+  }
+  .home-slide-overview .bar {
+    font-size: clamp(11.5px, 1.3cqw, 15px);
   }
   .home-slide-overview .home-cue-wrap {
     flex: none;
-    padding: 6px 0 14px;
+    padding: clamp(2px, 0.5dvh, 6px) 0 clamp(6px, 1dvh, 12px);
   }
   .home-slide-board {
     min-height: 100dvh;
-    padding: 12px calc(var(--pad) + 28px) 20px var(--pad);
+    padding: 10px calc(var(--pad) + 28px) 14px var(--pad);
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+  .home-slide-board:not(:has(.board-expanded)) {
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
   }
   .home-slide-board .home-slide-bar {
     flex: none;
   }
   .home-slide-board .board.board-fixed {
-    flex: 1;
+    flex: 1 1 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
   }
   .home-slide-board .board-fixed .board-head,
   .home-slide-board .board-fixed .board-bar,
@@ -3450,58 +3504,48 @@ dialog.ios-sheet > section {
   .home-slide-board .board-fixed .chips {
     flex: none;
   }
-  .home-slide-board .board-fixed .lane-body {
-    max-height: clamp(460px, calc(100dvh - 260px), 748px);
-  }
-  .home-slide-board .board-fixed .list-body {
-    max-height: clamp(340px, calc(100dvh - 270px), 560px);
-  }
-}
-
-@media (min-width: 1120px) and (min-height: 860px) {
-  .home-slide-board:not(:has(.board-expanded)) {
-    height: 100dvh;
-    max-height: 100dvh;
-    overflow: hidden;
-  }
   .home-slide-board .board-fixed .columns {
-    flex: 1;
+    flex: 1 1 0;
     min-height: 0;
     grid-auto-rows: minmax(0, 1fr);
-    align-items: start;
+    align-items: stretch;
   }
   .home-slide-board .board-fixed .columns > section {
     max-height: 100%;
     min-height: 0;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
   }
   .home-slide-board .board-fixed .columns h3 {
     flex: none;
     margin-bottom: 0;
   }
   .home-slide-board .board-fixed .lane-body {
-    flex: 1;
+    flex: 1 1 0;
     min-height: 0;
     max-height: none;
+    overflow-y: auto;
   }
   .home-slide-board .board-fixed .list {
-    flex: 1;
+    flex: 1 1 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
   }
   .home-slide-board .board-fixed .list-head {
     flex: none;
   }
   .home-slide-board .board-fixed .list-body {
-    flex: 1;
+    flex: 1 1 0;
     min-height: 0;
     max-height: none;
+    overflow-y: auto;
   }
 }
 
-@media (max-width: 959px), (max-height: 679px) {
+@media (max-width: 899px), (max-height: 559px) {
   .home-dock,
   .home-cue-wrap,
   .home-slide-bar {

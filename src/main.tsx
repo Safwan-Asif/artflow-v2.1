@@ -276,22 +276,8 @@ function Dashboard({
       setRoute(landing)
     }
   }, [account.preferences.workspace.landingPage])
-  // Only the wide demo opens with a review selected. Never infer a selection in live records.
-  const [initial] = useState(() => {
-    if (
-      !user.demo ||
-      user.role !== 'Admin' ||
-      route !== '/' ||
-      location.search ||
-      !matchMedia('(min-width:1260px)').matches
-    )
-      return
-    return projects
-      .filter((p) => stage(p) === 'In review')
-      .sort((a, b) => b.registered - a.registered)[0]?.id
-  })
-  const [modal, show] = useState(initial ? 'inspector' : '')
-  const [selection, select] = useState(initial || '')
+  const [modal, show] = useState('')
+  const [selection, select] = useState('')
   const [initialProof, setInitialProof] = useState<{
     item?: number
     version?: number
@@ -530,7 +516,7 @@ function Dashboard({
     const onWheel = (e: WheelEvent) => {
       if (
         e.ctrlKey ||
-        !matchMedia('(min-width: 960px) and (min-height: 680px)').matches ||
+        !matchMedia('(min-width: 900px) and (min-height: 560px)').matches ||
         document.querySelector('dialog[open]')
       )
         return
