@@ -7,7 +7,14 @@ import {
   CircleCheck,
   CircleDot,
 } from 'lucide-react'
-import { actions, stage, type Project, type User, type Proof } from './domain'
+import {
+  displayVersion,
+  actions,
+  stage,
+  type Project,
+  type User,
+  type Proof,
+} from './domain'
 import { date, duration } from './metrics'
 import { Workflow, type Save } from './Forms'
 import { Status } from './Board'
@@ -163,7 +170,7 @@ export function Inspector({
           {!full && (
             <small className="proof-caption">
               {item.name}
-              {proof && ' · ' + proof.type + ' v' + number}
+              {proof && ' · ' + proof.type + ' v' + displayVersion(p, number)}
             </small>
           )}
           {full && (
@@ -212,7 +219,7 @@ export function Inspector({
                 >
                   {item.versions.map((v, j) => (
                     <option key={j} value={j}>
-                      {v.type} v{j + 1}
+                      {v.type} v{displayVersion(p, j + 1)}
                     </option>
                   ))}
                 </select>

@@ -1,0 +1,427 @@
+import {
+  day,
+  displayVersion,
+  hour,
+  requireValid,
+  type Project,
+  type Proof,
+  type WorkflowType,
+} from './domain.ts'
+
+export const stages = ['Artwork', 'Digital Proof', 'Cromalin', 'Cylinder Proof']
+export const types: WorkflowType[] = [
+  'artwork',
+  'digital_proof',
+  'cromalin',
+  'cylinder_proof',
+]
+export const key = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
+export const productId = (company: string, sku: string) =>
+  JSON.stringify([key(company), key(sku)])
+export type Product = {
+  kind: 'product'
+  company: string
+  sku: string
+  brand: string
+  title: string
+  category: string
+  subcategory: string
+  pack: string
+  packaging: string
+  supplier: string
+}
+export type Supplier = {
+  kind: 'supplier'
+  name: string
+  contact: string
+  email: string
+  phone: string
+}
+export type RecordData = Product | Supplier
+export const recordId = (r: RecordData) =>
+  r.kind === 'product' ? productId(r.company, r.sku) : 'supplier:' + key(r.name)
+export type Submission = {
+  p: Project
+  item: number
+  stage: number
+  at: number
+  status: string
+  approved?: number
+  number: number
+}
+export type Journey = {
+  supplier: string
+  component: string
+  history: Submission[]
+}
+export type ProductRow = Product & {
+  id: string
+  journeys: Journey[]
+  last: number
+}
+export type SupplierRow = Supplier & {
+  id: string
+  products: ProductRow[]
+  projects: Project[]
+  last: number
+}
+
+export function catalog(records: RecordData[], projects: Project[]) {
+  const products = new Map<string, ProductRow>(),
+    suppliers = new Map<string, SupplierRow>()
+  function supplier(name: string) {
+    const id = key(name)
+    if (!suppliers.has(id))
+      suppliers.set(id, {
+        id,
+        kind: 'supplier',
+        name,
+        contact: '',
+        email: '',
+        phone: '',
+        products: [],
+        projects: [],
+        last: 0,
+      })
+    return suppliers.get(id)!
+  }
+  function product(data: Product) {
+    const id = recordId(data)
+    if (!products.has(id))
+      products.set(id, { ...data, id, journeys: [], last: 0 })
+    return products.get(id)!
+  }
+  function journey(row: ProductRow, name: string, component: string) {
+    if (name) {
+      const s = supplier(name)
+      if (!s.products.includes(row)) s.products.push(row)
+    }
+    let j = row.journeys.find(
+      (j) =>
+        key(j.supplier) === key(name) && key(j.component) === key(component),
+    )
+    if (!j) {
+      j = { supplier: name, component, history: [] }
+      row.journeys.push(j)
+    }
+    return j
+  }
+  for (const r of records) {
+    if (r.kind === 'supplier') Object.assign(supplier(r.name), r)
+    else product(r)
+  }
+  for (const p of [...projects].sort((a, b) => b.registered - a.registered)) {
+    const name = p.supplier.trim()
+    const s = name ? supplier(name) : undefined
+    if (s) {
+      s.projects.push(p)
+      s.last = Math.max(
+        s.last,
+        p.registered,
+        ...p.items.map((i) => i.versions.at(-1)?.at || 0),
+      )
+    }
+    if (!p.sku.trim()) continue
+    const w = p.workflow
+    const row = product({
+      kind: 'product',
+      sku: p.sku,
+      company: p.company,
+      brand: p.brand,
+      title: p.title,
+      category: w?.productCategory || p.category,
+      subcategory: w?.subcategory || '',
+      pack: w?.packSize || '',
+      packaging: w?.packaging || '',
+      supplier: name,
+    })
+    p.items.forEach((item, index) => {
+      const v = item.versions.at(-1)
+      const type = v?.type.toLowerCase() || ''
+      const stage = type.includes('cylinder')
+        ? 3
+        : type.includes('cromalin')
+          ? 2
+          : type.includes('digital')
+            ? 1
+            : type.includes('artwork')
+              ? 0
+              : w
+                ? types.indexOf(w.workflowType)
+                : 0
+      const rejected = v?.gates.some((g) => g.status === 'Rejected')
+      const approved = p.signed || p.closed
+      const status =
+        p.state ||
+        (approved
+          ? 'Approved'
+          : rejected
+            ? 'Declined'
+            : !v
+              ? 'Awaiting upload'
+              : v.gates.some((g) => g.status === 'Pending')
+                ? 'In review'
+                : 'Sign-off')
+      const number = displayVersion(p, item.versions.length)
+      journey(row, name, item.name).history.push({
+        p,
+        item: index,
+        stage,
+        number,
+        approved,
+        status,
+        at: v?.at || p.registered,
+      })
+      row.last = Math.max(row.last, approved || 0)
+    })
+  }
+  for (const row of products.values()) {
+    if (
+      row.supplier &&
+      !row.journeys.some((j) => key(j.supplier) === key(row.supplier))
+    )
+      journey(row, row.supplier, '')
+    for (const j of row.journeys) j.history.sort((a, b) => b.at - a.at)
+    row.journeys.sort(
+      (a, b) => (b.history[0]?.at || 0) - (a.history[0]?.at || 0),
+    )
+  }
+  return {
+    products: [...products.values()],
+    suppliers: [...suppliers.values()],
+  }
+}
+export function validateRecord(
+  input: Record<string, unknown>,
+  directory: ReturnType<typeof catalog>,
+): RecordData {
+  const field = (k: string, required = true) => {
+    const value =
+      typeof input[k] === 'string' ? input[k].trim().replace(/\s+/g, ' ') : ''
+    requireValid(!required || value, 'Please enter ' + k)
+    requireValid(value.length <= 180, 'Please shorten ' + k)
+    return value
+  }
+  if (input.kind === 'supplier') {
+    const name = field('name'),
+      email = field('email', false)
+    requireValid(
+      !directory.suppliers.some((s) => s.id === key(name)),
+      'This supplier already exists.',
+    )
+    requireValid(
+      !email || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email),
+      'Enter a valid email address.',
+    )
+    return {
+      kind: 'supplier',
+      name,
+      email,
+      phone: field('phone', false),
+      contact: field('contact', false),
+    }
+  }
+  requireValid(input.kind === 'product', 'Unknown registration type')
+  const company = field('company'),
+    sku = field('sku'),
+    supplier = field('supplier', false)
+  requireValid(
+    !directory.products.some((p) => p.id === productId(company, sku)),
+    'This company already has that SKU.',
+  )
+  requireValid(
+    !supplier || directory.suppliers.some((s) => s.id === key(supplier)),
+    'Choose a registered supplier.',
+  )
+  return {
+    kind: 'product',
+    company,
+    sku,
+    supplier,
+    title: field('title'),
+    brand: field('brand'),
+    category: field('category'),
+    subcategory: field('subcategory'),
+    pack: field('pack'),
+    packaging: field('packaging'),
+  }
+}
+
+// Supplemental sandbox fixtures are used for Library and workflow matching in demo mode.
+export function sampleLibrary(now: number) {
+  const records: RecordData[] = [],
+    projects: Project[] = []
+  const names = [
+    'Panda Printing',
+    'EYG Printing',
+    'Pearl Packaging',
+    'Horizon Labels',
+    'Atlas Press',
+    'Orchid Flexo',
+    'Crescent Print',
+    'Falcon Packs',
+    'Vista Graphics',
+    'Palm Press',
+    'Al Noor Packaging',
+  ]
+  names.forEach((name, i) =>
+    records.push({
+      kind: 'supplier',
+      name,
+      contact: [
+        'Farooq Ali',
+        'Maya Noor',
+        'Nadia Khan',
+        'Rami Said',
+        'Salma Yusuf',
+        'Amir Nasser',
+        'Layla Khan',
+        'Hana Aziz',
+        'Jamal Faris',
+        'Sana Said',
+        'Omar Sami',
+      ][i],
+      email: 'proofs@' + key(name).replaceAll(' ', '') + '.example',
+      phone: '+974 0000 ' + String(1100 + i),
+    }),
+  )
+  const end = Math.floor(now / day) * day
+  const groups = [
+    ['QFI', 'Zain', 'Edible Oil', 'Corn Oil', '5L', 'Jerry Can'],
+    ['QFI', 'Zain', 'Edible Oil', 'Sunflower Oil', '3L', 'Bottle'],
+    ['QFI', 'Al Rai', 'Edible Oil', 'Palm Oil', '18L', 'Tin'],
+    ['QFM', 'QFM', 'Flour', 'Pizza Flour', '50kg', 'Bag'],
+    ['QBake', 'QBake', 'Bakery', 'Milk Bread', '400g', 'Wrapper'],
+    ['Dandy', 'Dandy', 'Dairy', 'Fresh Milk', '1L', 'Carton'],
+    ['QFI', 'Yara', 'Edible Oil', 'Palm Olein', '5L', 'Jerry Can'],
+    ['QFM', 'Harvest', 'Grains', 'Oat Flakes', '500g', 'Pouch'],
+    ['QBake', 'Daily', 'Bakery', 'Burger Buns', '6 pcs', 'Wrapper'],
+    ['Dandy', 'Oasis', 'Juice', 'Orange Juice', '1L', 'Bottle'],
+    ['QFI', 'Lulu', 'Edible Oil', 'Canola Oil', '2L', 'Bottle'],
+    ['QFM', 'Baker', 'Flour', 'Cake Flour', '1kg', 'Bag'],
+    ['Dandy', 'Meadow', 'Dairy', 'Yoghurt', '500g', 'Tub'],
+    ['QBake', 'Rise', 'Bakery', 'Flatbread', '5 pcs', 'Wrapper'],
+  ]
+  for (let i = 0; i < 253; i++) {
+    const [company, brand, category, subcategory, pack, packaging] =
+      groups[i % groups.length]
+    const sku = 'FGFCR' + String(i + 13).padStart(3, '0'),
+      title =
+        brand +
+        ' ' +
+        subcategory +
+        ' ' +
+        pack +
+        ' × ' +
+        (4 + Math.floor(i / groups.length)) +
+        ' · ' +
+        packaging
+    records.push({
+      kind: 'product',
+      company,
+      brand,
+      category,
+      subcategory,
+      pack,
+      packaging,
+      sku,
+      title,
+      supplier: '',
+    })
+    for (let j = 0; j < (i % 3 === 0 ? 2 : 1); j++) {
+      const supplier = names[(i + j) % names.length]
+      const active = (j === 1 && i % 2 === 0) || i % 7 === 2
+      const count = active ? 2 + (i % 3) : 4
+      for (let k = 0; k < count; k++) {
+        const open = active && k === count - 1
+        const declined = open && i % 7 === 2
+        const at = end - ((i % 90) + (count - 1 - k) * 5 + (j ? 1 : 2)) * day
+        const n =
+          i === 0
+            ? [3, 2, 1, 1][k]
+            : 1 + Number((i * 7 + k * 11 + j) % 41 < 2 + ((i + j) % 11))
+        const versions: Proof[] = Array.from({ length: n }, (_, v) => {
+          const start = at - (n - v - 1) * day
+          const status =
+            v < n - 1 || declined ? 'Rejected' : open ? 'Pending' : 'Approved'
+          return {
+            sample: 'current',
+            type: stages[k],
+            at: start,
+            gates: [
+              {
+                owner: 'Quality',
+                start,
+                due: start + 2 * day,
+                status,
+                ...(status === 'Pending'
+                  ? {}
+                  : { reviewer: 'Maya Noor', end: start + hour }),
+              },
+            ],
+          }
+        })
+        const registered = versions[0].at
+        projects.push({
+          id: 'DEMO-' + (10000 + i * 10 + j * 4 + k),
+          category: 'Labels',
+          company,
+          brand,
+          title,
+          sku,
+          supplier,
+          registered,
+          deadline: at + 2 * day,
+          urgent: false,
+          closed: open ? undefined : at + 3 * hour,
+          signed: open ? undefined : at + 2 * hour,
+          items: [{ name: packaging, versions }],
+          log: versions.flatMap((v, index) => {
+            const gate = v.gates[0]
+            const entry = {
+              at: v.at,
+              recorded: v.at,
+              item: 0,
+              version: index + 1,
+              operator: 'Demo Marketing',
+              label: 'Review requested · Quality',
+            }
+            return gate.end
+              ? [
+                  entry,
+                  {
+                    ...entry,
+                    at: gate.end,
+                    recorded: gate.end,
+                    label:
+                      'Quality ' +
+                      gate.status.toLowerCase() +
+                      ' · Maya Noor' +
+                      (gate.status === 'Rejected'
+                        ? ' — Check print alignment'
+                        : ''),
+                  },
+                ]
+              : [entry]
+          }),
+        })
+      }
+    }
+  }
+  return { records, projects }
+}
+
+export type Start = { product: ProductRow; supplier: string; component: string }
+export type Directory = ReturnType<typeof catalog>
+export function directoryFor(
+  records: RecordData[],
+  projects: Project[],
+  demo: boolean,
+  now: number,
+) {
+  const samples = demo ? sampleLibrary(now) : { records: [], projects: [] }
+  return catalog(
+    [...samples.records, ...records],
+    [...projects, ...samples.projects],
+  )
+}
