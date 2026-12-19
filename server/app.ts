@@ -185,19 +185,28 @@ export async function createApp(options: AppOptions = {}) {
   const dev = options.dev ?? false
   const demo = options.demo ?? dev
   const empty = options.empty ?? false
+  const cleanEnv = (name: string): string => {
+    const raw = process.env[name]
+    if (!raw) return ''
+    return raw.trim().replace(/^(['"])(.*)\1$/, '$2').trim()
+  }
+
   const defaultDbPath = process.env.VERCEL
     ? '/tmp/artflow.sqlite'
     : 'data/artflow.sqlite'
+  const envDbPath = cleanEnv('ARTFLOW_DB')
   const dbPath =
     options.dbPath ??
     (demo && !process.env.VERCEL
       ? ':memory:'
-      : process.env.ARTFLOW_DB || defaultDbPath)
+      : process.env.VERCEL && (!envDbPath || !envDbPath.startsWith('/tmp/'))
+        ? defaultDbPath
+        : envDbPath || defaultDbPath)
 
   if (
     !demo &&
-    !process.env.ADMIN_PASSWORD &&
-    !process.env.MARKETING_PASSWORD
+    !cleanEnv('ADMIN_PASSWORD') &&
+    !cleanEnv('MARKETING_PASSWORD')
   ) {
     throw Error(
       'Configure ADMIN_PASSWORD or MARKETING_PASSWORD before starting the operational server.',
@@ -233,8 +242,9 @@ export async function createApp(options: AppOptions = {}) {
         '5fc95a6fb31288a68df9f3106c2e409fdda48f64ddb920a03165fa5bb4a0b415',
     },
   }
-  const sessionSecret = process.env.SESSION_SECRET?.trim()
-    ? Buffer.from(process.env.SESSION_SECRET.trim(), 'utf8')
+  const cleanSecret = cleanEnv('SESSION_SECRET')
+  const sessionSecret = cleanSecret
+    ? Buffer.from(cleanSecret, 'utf8')
     : randomBytes(32)
   const revokedTokens = new Map<string, number>()
   const pinAttempts = new Map<string, { count: number; resetAt: number }>()
@@ -242,14 +252,14 @@ export async function createApp(options: AppOptions = {}) {
   function isPinEnabledForAnyRole(): boolean {
     if (demo) return true
     return Boolean(
-      process.env.ADMIN_PIN?.trim() ||
-        process.env.MARKETING_PIN?.trim() ||
-        process.env.GUEST_PIN?.trim(),
+      cleanEnv('ADMIN_PIN') ||
+        cleanEnv('MARKETING_PIN') ||
+        cleanEnv('GUEST_PIN'),
     )
   }
 
   function verifyRolePin(role: Role, pin: string): boolean {
-    const envPin = process.env[role.toUpperCase() + '_PIN']?.trim()
+    const envPin = cleanEnv(role.toUpperCase() + '_PIN')
     if (envPin) {
       const salt = `artflow-env-${role}`
       const a = scryptSync(pin, salt, 32)
@@ -320,21 +330,34 @@ export async function createApp(options: AppOptions = {}) {
     }
   }
 
-  const prefsBody = express.json({ limit: '512kb' })
-  const parseSmallJson = (
-    req: express.Request,
-    res: express.Response,
-    next: express.NextFunction,
-  ) => {
-    if (
-      req.body &&
-      typeof req.body === 'object' &&
-      !Buffer.isBuffer(req.body)
-    ) {
-      return next()
+  const makeJsonMiddleware =
+    (middleware: express.RequestHandler): express.RequestHandler =>
+    (req, res, next) => {
+      if (typeof req.body === 'string') {
+        try {
+          req.body = req.body.trim() ? JSON.parse(req.body) : {}
+          return next()
+        } catch {
+          return res.status(400).json({ error: 'Invalid JSON body.' })
+        }
+      }
+      if (Buffer.isBuffer(req.body)) {
+        try {
+          const text = req.body.toString('utf8').trim()
+          req.body = text ? JSON.parse(text) : {}
+          return next()
+        } catch {
+          return res.status(400).json({ error: 'Invalid JSON body.' })
+        }
+      }
+      if (req.body && typeof req.body === 'object') {
+        return next()
+      }
+      return middleware(req, res, next)
     }
-    return prefsBody(req, res, next)
-  }
+
+  const prefsBody = express.json({ limit: '512kb' })
+  const parseSmallJson = makeJsonMiddleware(prefsBody)
 
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store')
@@ -623,18 +646,10 @@ export async function createApp(options: AppOptions = {}) {
   }
 
   const jsonBody = express.json({ limit: '12mb' })
+  const parseLargeJson = makeJsonMiddleware(jsonBody)
   app.post(
     '/api/projects',
-    (req, res, next) => {
-      if (
-        req.body &&
-        typeof req.body === 'object' &&
-        !Buffer.isBuffer(req.body)
-      ) {
-        return next()
-      }
-      return jsonBody(req, res, next)
-    },
+    parseLargeJson,
     (req, res) => {
     try {
       const saved = store.transaction(() => {
@@ -682,16 +697,7 @@ export async function createApp(options: AppOptions = {}) {
 
   app.post(
     '/api/workflow/extract',
-    (req, res, next) => {
-      if (
-        req.body &&
-        typeof req.body === 'object' &&
-        !Buffer.isBuffer(req.body)
-      ) {
-        return next()
-      }
-      return prefsBody(req, res, next)
-    },
+    parseSmallJson,
     async (req, res) => {
       const requestText =
         typeof req.body?.request === 'string' ? req.body.request.trim() : ''

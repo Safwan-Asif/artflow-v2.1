@@ -486,5 +486,66 @@ describe('department PIN authentication, Guest role isolation, and session token
       await close()
     }
   })
+
+  it('strips accidental quotes/whitespace from Vercel env PINs and falls back cleanly from read-only ARTFLOW_DB paths', async () => {
+    const prevEnv = {
+      VERCEL: process.env.VERCEL,
+      ARTFLOW_DB: process.env.ARTFLOW_DB,
+      ADMIN_PASSWORD: process.env.ADMIN_PASSWORD,
+      ADMIN_PIN: process.env.ADMIN_PIN,
+      MARKETING_PIN: process.env.MARKETING_PIN,
+      SESSION_SECRET: process.env.SESSION_SECRET,
+    }
+    process.env.VERCEL = '1'
+    process.env.ARTFLOW_DB = 'data/artflow.sqlite'
+    process.env.ADMIN_PASSWORD = 'op-secret-password'
+    process.env.ADMIN_PIN = ' "4321" '
+    process.env.MARKETING_PIN = " '9988' "
+    process.env.SESSION_SECRET = ' "vercel-test-secret" '
+
+    let server: ReturnType<Awaited<ReturnType<typeof createApp>>['app']['listen']> | undefined
+    try {
+      const { app } = await createApp({ dev: false, demo: false })
+      const boundServer = await new Promise<
+        ReturnType<Awaited<ReturnType<typeof createApp>>['app']['listen']>
+      >((resolve) => {
+        const s = app.listen(0, () => resolve(s))
+      })
+      server = boundServer
+      const port = (boundServer.address() as AddressInfo).port
+      const base = `http://127.0.0.1:${port}`
+
+      const modeRes = await fetch(`${base}/api/auth/mode`)
+      assert.equal(modeRes.status, 200)
+      assert.deepEqual(await modeRes.json(), {
+        demo: false,
+        pinEnabled: true,
+        roles: ['Admin', 'Marketing', 'Guest'],
+      })
+
+      const loginRes = await fetch(`${base}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'X-Artflow': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'Marketing', pin: '9988' }),
+      })
+      assert.equal(loginRes.status, 200)
+      const { token } = await loginRes.json()
+      assert.ok(token)
+
+      const projRes = await fetch(`${base}/api/projects`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      assert.equal(projRes.status, 200)
+    } finally {
+      if (server) {
+        await new Promise<void>((resolve) => server!.close(() => resolve()))
+      }
+      for (const [k, v] of Object.entries(prevEnv)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
+  })
 })
+
 

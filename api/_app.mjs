@@ -1,0 +1,2030 @@
+// src/domain.ts
+var mediaTypes = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "application/pdf",
+  "video/mp4",
+  "video/webm",
+  "audio/mpeg",
+  "audio/wav",
+  "audio/webm"
+];
+var categories = ["Labels", "Branding", "POSM", "Misc"];
+var departments = [
+  "Design",
+  "Quality",
+  "Arabic",
+  "Production",
+  "Marketing",
+  "Supplier",
+  "Procurement"
+];
+var hour = 36e5;
+var day = 24 * hour;
+function current(item) {
+  return item.versions.at(-1);
+}
+function complete(item) {
+  return !!current(item)?.gates.length && current(item).gates.every((g) => g.status === "Approved");
+}
+function stage(p) {
+  if (p.state) return p.state;
+  if (p.closed) return "Closed";
+  if (p.items.some((i) => current(i)?.gates.some((g) => g.status === "Rejected")))
+    return "Rework";
+  if (p.items.some((i) => current(i)?.gates.some((g) => g.status === "Pending")))
+    return "In review";
+  return p.items.every(complete) ? "Sign-off" : "New requests";
+}
+function actions(p) {
+  if (p.closed || p.state) return [];
+  const pending = [];
+  const marketing = (start, item) => pending.push({
+    project: p,
+    item,
+    gate: { owner: "Marketing", status: "Pending", start, due: p.deadline }
+  });
+  for (const item of p.items) {
+    const v = current(item);
+    if (!v) {
+      if (p.workflow?.workflowType === "artwork") {
+        pending.push({
+          project: p,
+          item,
+          gate: {
+            owner: "Design",
+            status: "Pending",
+            start: p.registered,
+            due: p.deadline,
+            reviewer: p.workflow.assignedApprovers?.Design?.userName || "Nazir Abbas"
+          }
+        });
+      } else {
+        marketing(p.registered, item);
+      }
+      continue;
+    }
+    for (const gate of [...v.gates, v.correction])
+      if (gate?.status === "Pending") pending.push({ project: p, item, gate });
+  }
+  if (stage(p) === "Sign-off")
+    marketing(
+      p.signed ?? Math.max(
+        ...p.items.flatMap(
+          (i) => current(i).gates.map((g) => g.end ?? p.registered)
+        )
+      )
+    );
+  return pending.sort(
+    (a, b) => a.gate.due - b.gate.due || a.gate.start - b.gate.start
+  );
+}
+function requireValid(ok, message) {
+  if (!ok) throw new Error(message);
+}
+function apply(previous, c, operator, now = Date.now()) {
+  const f = c.fields;
+  const value = (key2) => typeof f[key2] === "string" ? f[key2].trim().slice(0, 200) : "";
+  const required = (key2) => {
+    const v2 = value(key2);
+    requireValid(v2, "Missing " + key2);
+    return v2;
+  };
+  const time = (key2, min, max = now) => {
+    const n = Date.parse(required(key2) + "+03:00");
+    requireValid(
+      Number.isFinite(n) && n >= min && n <= max,
+      "Check " + key2 + " time in Qatar"
+    );
+    return n;
+  };
+  const log = (p2, label, at = now, item2, version) => p2.log.push({ label, at, recorded: now, operator, item: item2, version });
+  if (c.kind === "create") {
+    const category = required("category");
+    requireValid(categories.includes(category), "Invalid category");
+    const rawDeliverables = value("deliverables") || value("packSize") || "Master artwork";
+    const items = rawDeliverables.split(",").map((s) => s.trim()).filter(Boolean);
+    requireValid(
+      items.length && new Set(items).size === items.length,
+      "Enter distinct deliverables"
+    );
+    const meta = c.meta;
+    if (meta?.attachmentLink) {
+      requireValid(
+        URL.canParse(meta.attachmentLink) && new URL(meta.attachmentLink).protocol === "https:",
+        "Enter an HTTPS attachment link"
+      );
+    }
+    const priority = meta?.priority === "Urgent" || meta?.priority === "High" ? meta.priority : "Normal";
+    const slaHours = priority === "Urgent" ? 12 : priority === "High" ? 24 : 48;
+    const received = value("received") ? time("received", 1) : now;
+    const deadline = value("deadline") ? time("deadline", now, Infinity) : now + slaHours * hour;
+    const id = crypto.randomUUID();
+    const year = new Date(now + 3 * hour).getUTCFullYear();
+    const refSeq = String(parseInt(id.slice(0, 4), 16) % 900 + 100);
+    const referenceCode = meta?.referenceCode || `WF-${year}-${refSeq}`;
+    const wfType = meta?.workflowType;
+    const depts = (meta?.selectedReviewDepts?.length ? meta.selectedReviewDepts : c.owners ?? []).filter((o) => departments.includes(o));
+    if (wfType && wfType !== "artwork") {
+      requireValid(depts.length > 0, "Select at least one review department");
+    }
+    const proofLabelMap = {
+      artwork: "Artwork",
+      digital_proof: "Digital Proof",
+      cromalin: "Cromalin Proof",
+      cylinder_proof: "Cylinder Proof"
+    };
+    const isParallelProof = !!wfType && wfType !== "artwork";
+    if (c.additionalFiles !== void 0) {
+      requireValid(
+        Array.isArray(c.additionalFiles) && c.additionalFiles.length <= 9 && (!c.additionalFiles.length || wfType && c.file) && c.additionalFiles.every(
+          (f2) => typeof f2.name === "string" && f2.name.trim() && typeof f2.data === "string"
+        ),
+        "Invalid workflow attachments"
+      );
+    }
+    const sharedFileId = wfType && c.file ? crypto.randomUUID() : void 0;
+    const p2 = {
+      id,
+      title: required("title"),
+      company: value("company"),
+      brand: value("brand"),
+      sku: value("sku"),
+      supplier: value("supplier"),
+      urgent: f.urgent === "on" || priority === "Urgent" || priority === "High",
+      category,
+      registered: Math.floor(now / 1e3) * 1e3,
+      received,
+      deadline,
+      items: items.map((name) => ({
+        name,
+        versions: isParallelProof ? [
+          {
+            at: now,
+            type: proofLabelMap[wfType] + (meta?.proofSubtype ? ` (${meta.proofSubtype})` : ""),
+            ...sharedFileId ? {
+              file: sharedFileId,
+              image: c.file?.startsWith("data:image/"),
+              thumbnail: !!c.thumb
+            } : {},
+            gates: depts.map((owner) => ({
+              owner,
+              start: now,
+              due: now + slaHours * hour,
+              status: "Pending",
+              reviewer: meta?.assignedApprovers?.[owner]?.userName
+            }))
+          }
+        ] : []
+      })),
+      log: [],
+      ...wfType ? {
+        workflow: {
+          workflowType: wfType,
+          artworkSubtype: meta?.artworkSubtype,
+          proofSubtype: meta?.proofSubtype,
+          priority,
+          packSize: meta?.packSize || value("packSize") || void 0,
+          subcategory: value("subcategory"),
+          packaging: value("packaging"),
+          stageVersion: meta?.stageVersion || "v.1",
+          productCategory: meta?.productCategory || value("productCategory") || void 0,
+          artworkChannel: meta?.artworkChannel || category,
+          subStatus: isParallelProof ? "in_parallel_review" : "awaiting_design_upload",
+          referenceCode,
+          selectedReviewDepts: depts,
+          assignedApprovers: meta?.assignedApprovers,
+          additionalAttachments: c.additionalFiles?.map((f2) => ({
+            id: crypto.randomUUID(),
+            name: f2.name
+          })),
+          attachmentId: sharedFileId,
+          attachmentFileName: meta?.attachmentFileName,
+          attachmentLink: meta?.attachmentLink,
+          remarks: meta?.remarks || value("remarks") || void 0,
+          initiator: operator
+        }
+      } : {}
+    };
+    log(p2, "Procurement request received", p2.received);
+    log(
+      p2,
+      wfType ? `Project registered \xB7 ${referenceCode}` : "Project registered"
+    );
+    if (p2.sku) log(p2, `SKU registered \xB7 ${p2.sku}`);
+    if (wfType === "artwork") {
+      const designer = meta?.assignedApprovers?.Design?.userName || "Nazir Abbas";
+      log(p2, `Routed to Design Studio \xB7 ${designer}`);
+    } else if (isParallelProof) {
+      log(p2, `Review requested \xB7 ${depts.join(", ")}`, now, 0, 1);
+    }
+    if (p2.workflow?.remarks) {
+      log(p2, `Briefing \xB7 ${p2.workflow.remarks}`);
+    }
+    return p2;
+  }
+  requireValid(
+    previous && !previous.closed && !previous.state,
+    "Project unavailable"
+  );
+  const p = structuredClone(previous);
+  requireValid(
+    c.revision === p.log.length,
+    "Project changed. Refresh before continuing."
+  );
+  const idx = c.item ?? 0, item = p.items[idx];
+  requireValid(item, "Select a deliverable");
+  const v = current(item);
+  if (c.kind === "upload") {
+    requireValid(
+      !v || v.correction?.status === "Pending",
+      "Revision not requested"
+    );
+    const owners = c.owners;
+    requireValid(
+      owners?.length && new Set(owners).size === owners.length && owners.every((o) => departments.includes(o)),
+      "Choose review departments"
+    );
+    const at = time(
+      "artwork",
+      v?.correction?.start ?? p.received ?? p.registered
+    );
+    const start = time("review", Math.max(at, p.registered));
+    const due = time("due", start + 1, Infinity);
+    if (v?.correction) {
+      v.correction.end = at;
+      v.correction.status = "Approved";
+      log(p, "Correction received", at, idx, item.versions.length);
+    }
+    const proof = {
+      at,
+      type: required("proof"),
+      gates: owners.map((owner) => ({ owner, start, due, status: "Pending" }))
+    };
+    if (c.file) {
+      proof.file = crypto.randomUUID();
+      proof.image = c.file.startsWith("data:image/");
+      proof.thumbnail = !!c.thumb;
+    }
+    item.versions.push(proof);
+    log(
+      p,
+      (v ? "Revision" : "Proof") + (c.file ? " uploaded" : " registered"),
+      now,
+      idx,
+      item.versions.length
+    );
+    log(
+      p,
+      "Review requested \xB7 " + owners.join(", "),
+      start,
+      idx,
+      item.versions.length
+    );
+  } else if (c.kind === "decision") {
+    const gate = v?.gates.find(
+      (g) => g.owner === f.owner && g.status === "Pending"
+    );
+    requireValid(gate && v, "Review unavailable");
+    const at = time("response", gate.start);
+    requireValid(
+      f.status === "Approved" || f.status === "Rejected",
+      "Invalid decision"
+    );
+    gate.end = at;
+    gate.status = f.status;
+    gate.reviewer = required("reviewer");
+    gate.operator = operator;
+    log(
+      p,
+      gate.owner + " " + f.status.toLowerCase() + " \xB7 " + gate.reviewer + (value("comment") ? " \u2014 " + value("comment") : ""),
+      at,
+      idx,
+      item.versions.length
+    );
+    if (f.status === "Rejected") {
+      const owner = required("correction");
+      requireValid(departments.includes(owner), "Invalid correction owner");
+      const start = time("sent", at);
+      requireValid(
+        v.gates.every((g) => !g.end || g.end <= start),
+        "Correction cannot predate another recorded decision"
+      );
+      for (const g of v.gates)
+        if (g.status === "Pending") {
+          g.status = "Cancelled";
+          g.end = start;
+        }
+      v.correction = {
+        owner,
+        start,
+        due: time("due", start + 1, Infinity),
+        status: "Pending"
+      };
+      log(
+        p,
+        "Correction requested \xB7 " + owner,
+        start,
+        idx,
+        item.versions.length
+      );
+    }
+  } else if (c.kind === "sign" && stage(p) === "Sign-off" && !p.signed) {
+    p.signed = time("signed", actions(p)[0].gate.start);
+    log(p, "Final sign-off", p.signed);
+  } else if (c.kind === "close" && p.signed && stage(p) === "Sign-off") {
+    p.communicated = time("communicated", p.signed);
+    p.closed = now;
+    log(p, "Approval communicated to Procurement", p.communicated);
+    log(p, "Ticket closed");
+  } else throw new Error("Invalid workflow transition");
+  return p;
+}
+function displayVersion(p, local) {
+  const start = Number(p.workflow?.stageVersion.match(/\d+/)?.[0]) || 1;
+  return start + Math.max(0, local - 1);
+}
+
+// src/libraryData.ts
+var stages = ["Artwork", "Digital Proof", "Cromalin", "Cylinder Proof"];
+var types = [
+  "artwork",
+  "digital_proof",
+  "cromalin",
+  "cylinder_proof"
+];
+var key = (s) => s.trim().replace(/\s+/g, " ").toLowerCase();
+var productId = (company, sku) => JSON.stringify([key(company), key(sku)]);
+var recordId = (r) => r.kind === "product" ? productId(r.company, r.sku) : "supplier:" + key(r.name);
+function catalog(records, projects) {
+  const products = /* @__PURE__ */ new Map(), suppliers = /* @__PURE__ */ new Map();
+  function supplier(name) {
+    const id = key(name);
+    if (!suppliers.has(id))
+      suppliers.set(id, {
+        id,
+        kind: "supplier",
+        name,
+        contact: "",
+        email: "",
+        phone: "",
+        products: [],
+        projects: [],
+        last: 0
+      });
+    return suppliers.get(id);
+  }
+  function product(data) {
+    const id = recordId(data);
+    if (!products.has(id))
+      products.set(id, { ...data, id, journeys: [], last: 0 });
+    return products.get(id);
+  }
+  function journey(row, name, component) {
+    if (name) {
+      const s = supplier(name);
+      if (!s.products.includes(row)) s.products.push(row);
+    }
+    let j = row.journeys.find(
+      (j2) => key(j2.supplier) === key(name) && key(j2.component) === key(component)
+    );
+    if (!j) {
+      j = { supplier: name, component, history: [] };
+      row.journeys.push(j);
+    }
+    return j;
+  }
+  for (const r of records) {
+    if (r.kind === "supplier") Object.assign(supplier(r.name), r);
+    else product(r);
+  }
+  for (const p of [...projects].sort((a, b) => b.registered - a.registered)) {
+    const name = p.supplier.trim();
+    const s = name ? supplier(name) : void 0;
+    if (s) {
+      s.projects.push(p);
+      s.last = Math.max(
+        s.last,
+        p.registered,
+        ...p.items.map((i) => i.versions.at(-1)?.at || 0)
+      );
+    }
+    if (!p.sku.trim()) continue;
+    const w = p.workflow;
+    const row = product({
+      kind: "product",
+      sku: p.sku,
+      company: p.company,
+      brand: p.brand,
+      title: p.title,
+      category: w?.productCategory || p.category,
+      subcategory: w?.subcategory || "",
+      pack: w?.packSize || "",
+      packaging: w?.packaging || "",
+      supplier: name
+    });
+    p.items.forEach((item, index) => {
+      const v = item.versions.at(-1);
+      const type = v?.type.toLowerCase() || "";
+      const stage2 = type.includes("cylinder") ? 3 : type.includes("cromalin") ? 2 : type.includes("digital") ? 1 : type.includes("artwork") ? 0 : w ? types.indexOf(w.workflowType) : 0;
+      const rejected = v?.gates.some((g) => g.status === "Rejected");
+      const approved = p.signed || p.closed;
+      const status = p.state || (approved ? "Approved" : rejected ? "Declined" : !v ? "Awaiting upload" : v.gates.some((g) => g.status === "Pending") ? "In review" : "Sign-off");
+      const number = displayVersion(p, item.versions.length);
+      journey(row, name, item.name).history.push({
+        p,
+        item: index,
+        stage: stage2,
+        number,
+        approved,
+        status,
+        at: v?.at || p.registered
+      });
+      row.last = Math.max(row.last, approved || 0);
+    });
+  }
+  for (const row of products.values()) {
+    if (row.supplier && !row.journeys.some((j) => key(j.supplier) === key(row.supplier)))
+      journey(row, row.supplier, "");
+    for (const j of row.journeys) j.history.sort((a, b) => b.at - a.at);
+    row.journeys.sort(
+      (a, b) => (b.history[0]?.at || 0) - (a.history[0]?.at || 0)
+    );
+  }
+  return {
+    products: [...products.values()],
+    suppliers: [...suppliers.values()]
+  };
+}
+function validateRecord(input, directory) {
+  const field = (k, required = true) => {
+    const value = typeof input[k] === "string" ? input[k].trim().replace(/\s+/g, " ") : "";
+    requireValid(!required || value, "Please enter " + k);
+    requireValid(value.length <= 180, "Please shorten " + k);
+    return value;
+  };
+  if (input.kind === "supplier") {
+    const name = field("name"), email = field("email", false);
+    requireValid(
+      !directory.suppliers.some((s) => s.id === key(name)),
+      "This supplier already exists."
+    );
+    requireValid(
+      !email || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email),
+      "Enter a valid email address."
+    );
+    return {
+      kind: "supplier",
+      name,
+      email,
+      phone: field("phone", false),
+      contact: field("contact", false)
+    };
+  }
+  requireValid(input.kind === "product", "Unknown registration type");
+  const company = field("company"), sku = field("sku"), supplier = field("supplier", false);
+  requireValid(
+    !directory.products.some((p) => p.id === productId(company, sku)),
+    "This company already has that SKU."
+  );
+  requireValid(
+    !supplier || directory.suppliers.some((s) => s.id === key(supplier)),
+    "Choose a registered supplier."
+  );
+  return {
+    kind: "product",
+    company,
+    sku,
+    supplier,
+    title: field("title"),
+    brand: field("brand"),
+    category: field("category"),
+    subcategory: field("subcategory"),
+    pack: field("pack"),
+    packaging: field("packaging")
+  };
+}
+function sampleLibrary(now) {
+  const records = [], projects = [];
+  const names = [
+    "Panda Printing",
+    "EYG Printing",
+    "Pearl Packaging",
+    "Horizon Labels",
+    "Atlas Press",
+    "Orchid Flexo",
+    "Crescent Print",
+    "Falcon Packs",
+    "Vista Graphics",
+    "Palm Press",
+    "Al Noor Packaging"
+  ];
+  names.forEach(
+    (name, i) => records.push({
+      kind: "supplier",
+      name,
+      contact: [
+        "Farooq Ali",
+        "Maya Noor",
+        "Nadia Khan",
+        "Rami Said",
+        "Salma Yusuf",
+        "Amir Nasser",
+        "Layla Khan",
+        "Hana Aziz",
+        "Jamal Faris",
+        "Sana Said",
+        "Omar Sami"
+      ][i],
+      email: "proofs@" + key(name).replaceAll(" ", "") + ".example",
+      phone: "+974 0000 " + String(1100 + i)
+    })
+  );
+  const end = Math.floor(now / day) * day;
+  const groups = [
+    ["QFI", "Zain", "Edible Oil", "Corn Oil", "5L", "Jerry Can"],
+    ["QFI", "Zain", "Edible Oil", "Sunflower Oil", "3L", "Bottle"],
+    ["QFI", "Al Rai", "Edible Oil", "Palm Oil", "18L", "Tin"],
+    ["QFM", "QFM", "Flour", "Pizza Flour", "50kg", "Bag"],
+    ["QBake", "QBake", "Bakery", "Milk Bread", "400g", "Wrapper"],
+    ["Dandy", "Dandy", "Dairy", "Fresh Milk", "1L", "Carton"],
+    ["QFI", "Yara", "Edible Oil", "Palm Olein", "5L", "Jerry Can"],
+    ["QFM", "Harvest", "Grains", "Oat Flakes", "500g", "Pouch"],
+    ["QBake", "Daily", "Bakery", "Burger Buns", "6 pcs", "Wrapper"],
+    ["Dandy", "Oasis", "Juice", "Orange Juice", "1L", "Bottle"],
+    ["QFI", "Lulu", "Edible Oil", "Canola Oil", "2L", "Bottle"],
+    ["QFM", "Baker", "Flour", "Cake Flour", "1kg", "Bag"],
+    ["Dandy", "Meadow", "Dairy", "Yoghurt", "500g", "Tub"],
+    ["QBake", "Rise", "Bakery", "Flatbread", "5 pcs", "Wrapper"]
+  ];
+  for (let i = 0; i < 253; i++) {
+    const [company, brand, category, subcategory, pack, packaging] = groups[i % groups.length];
+    const sku = "FGFCR" + String(i + 13).padStart(3, "0"), title = brand + " " + subcategory + " " + pack + " \xD7 " + (4 + Math.floor(i / groups.length)) + " \xB7 " + packaging;
+    records.push({
+      kind: "product",
+      company,
+      brand,
+      category,
+      subcategory,
+      pack,
+      packaging,
+      sku,
+      title,
+      supplier: ""
+    });
+    for (let j = 0; j < (i % 3 === 0 ? 2 : 1); j++) {
+      const supplier = names[(i + j) % names.length];
+      const active = j === 1 && i % 2 === 0 || i % 7 === 2;
+      const count = active ? 2 + i % 3 : 4;
+      for (let k = 0; k < count; k++) {
+        const open = active && k === count - 1;
+        const declined = open && i % 7 === 2;
+        const at = end - (i % 90 + (count - 1 - k) * 5 + (j ? 1 : 2)) * day;
+        const n = i === 0 ? [3, 2, 1, 1][k] : 1 + Number((i * 7 + k * 11 + j) % 41 < 2 + (i + j) % 11);
+        const versions = Array.from({ length: n }, (_, v) => {
+          const start = at - (n - v - 1) * day;
+          const status = v < n - 1 || declined ? "Rejected" : open ? "Pending" : "Approved";
+          return {
+            sample: "current",
+            type: stages[k],
+            at: start,
+            gates: [
+              {
+                owner: "Quality",
+                start,
+                due: start + 2 * day,
+                status,
+                ...status === "Pending" ? {} : { reviewer: "Maya Noor", end: start + hour }
+              }
+            ]
+          };
+        });
+        const registered = versions[0].at;
+        projects.push({
+          id: "DEMO-" + (1e4 + i * 10 + j * 4 + k),
+          category: "Labels",
+          company,
+          brand,
+          title,
+          sku,
+          supplier,
+          registered,
+          deadline: at + 2 * day,
+          urgent: false,
+          closed: open ? void 0 : at + 3 * hour,
+          signed: open ? void 0 : at + 2 * hour,
+          items: [{ name: packaging, versions }],
+          log: versions.flatMap((v, index) => {
+            const gate = v.gates[0];
+            const entry = {
+              at: v.at,
+              recorded: v.at,
+              item: 0,
+              version: index + 1,
+              operator: "Demo Marketing",
+              label: "Review requested \xB7 Quality"
+            };
+            return gate.end ? [
+              entry,
+              {
+                ...entry,
+                at: gate.end,
+                recorded: gate.end,
+                label: "Quality " + gate.status.toLowerCase() + " \xB7 Maya Noor" + (gate.status === "Rejected" ? " \u2014 Check print alignment" : "")
+              }
+            ] : [entry];
+          })
+        });
+      }
+    }
+  }
+  return { records, projects };
+}
+
+// server/app.ts
+import express from "express";
+import { mkdirSync, existsSync } from "node:fs";
+import { dirname } from "node:path";
+import {
+  createHmac,
+  randomBytes,
+  randomUUID,
+  scryptSync,
+  timingSafeEqual
+} from "node:crypto";
+
+// server/examples.ts
+function examples(now) {
+  const names = [
+    ["Labels", "Sunflower Oil 1.8 L", "Front label", []],
+    ["Branding", "Delivery fleet refresh", "Vehicle wrap", ["Design"]],
+    [
+      "Labels",
+      "Corn Oil 750 ml",
+      "Bottle sleeve",
+      ["Quality", "Arabic", "Production"]
+    ],
+    ["POSM", "Retail display stand", "Header panel", ["Supplier"]],
+    ["Labels", "Canola Oil 5 L", "Carton", ["Marketing"]],
+    ["Branding", "Corporate stationery", "Letterhead", []],
+    ["Labels", "Blended Oil 3 L", "Back label", ["Supplier"]],
+    ["POSM", "Aisle end display", "Shelf strip", ["Design", "Production"]],
+    ["Misc", "Product specification sheet", "Insert", ["Arabic", "Quality"]],
+    [
+      "Branding",
+      "Warehouse signage",
+      "Exterior graphics",
+      ["Design", "Production"]
+    ],
+    ["Labels", "Olive Oil 500 ml", "Label", ["Quality", "Arabic"]],
+    ["POSM", "Seasonal campaign", "Wobbler", ["Marketing"]],
+    [
+      "Labels",
+      "Vegetable Oil 2 L",
+      "Sleeve",
+      ["Arabic", "Production", "Quality"]
+    ],
+    ["Misc", "Trade show invitation", "Invitation", ["Design"]],
+    ["Branding", "Brand manual", "Guidelines", ["Marketing"]],
+    ["Labels", "Frying Oil 10 L", "Tin", ["Quality", "Design"]],
+    ["POSM", "In-store banners", "Banner", ["Supplier"]],
+    ["Labels", "Sunflower Oil 900 ml", "Bottle", ["Quality", "Production"]],
+    ["Labels", "Corn Oil 1.8 L", "Carton", ["Quality", "Arabic"]],
+    ["Branding", "Building wayfinding", "Signage", ["Design", "Arabic"]],
+    ["Labels", "Oil assortment", "Case", ["Marketing"]],
+    ["POSM", "Checkout display", "Counter unit", ["Production", "Design"]],
+    ["Labels", "Olive Oil 1 L", "Label", ["Quality", "Arabic"]],
+    ["Misc", "Dealer invitation", "Card", ["Marketing"]]
+  ];
+  return Array.from({ length: names.length + 124 }, (_, i) => {
+    const [category, title, name, owners] = names[i % names.length];
+    const closed = i < names.length ? void 0 : now - ((i - names.length) * 0.5 + 0.05) * day;
+    const registered = closed ? closed - (2.6 + Math.sin(i / 2) * 1.2 + Math.cos(i / 4) * 0.9 + (i > 84 ? 1 : 0)) * day : now - (i % 9 + 2) * day;
+    const start = closed ? registered + hour : now - (i % 7 + 1) * 5 * hour;
+    const due = start + 24 * hour;
+    const operator = "Demo Marketing";
+    const slot = i % names.length;
+    const group = [
+      0,
+      1,
+      0,
+      2,
+      0,
+      3,
+      1,
+      4,
+      5,
+      1,
+      0,
+      3,
+      1,
+      2,
+      0,
+      0,
+      1,
+      1,
+      0,
+      4,
+      0,
+      2,
+      1,
+      5
+    ][slot];
+    const workflowType = [
+      "artwork",
+      "digital_proof",
+      "digital_proof",
+      "artwork",
+      "cromalin",
+      "cylinder_proof",
+      "artwork"
+    ][i % 7];
+    const p = {
+      id: "DEMO-" + (100 + i),
+      category,
+      title,
+      company: ["QFI", "QFI", "QFM", "QBake", "Dandy", "QFM"][group],
+      brand: ["Al Rai", "Zain", "QFM", "QBake", "Dandy", "Daily"][group],
+      sku: "EX-" + slot,
+      supplier: [
+        "Gulf Print",
+        "PackArt",
+        "Doha Packaging",
+        "Qatar Labels",
+        "Flexo Tech"
+      ][i % 5],
+      workflow: {
+        workflowType,
+        artworkSubtype: workflowType === "artwork" ? i % 2 ? "Modify" : "New" : void 0,
+        priority: i % 6 === 2 ? "Urgent" : "Normal",
+        stageVersion: "v.1",
+        artworkChannel: category,
+        packSize: title.match(/[\d.]+ (?:L|ml)/)?.[0],
+        productCategory: category === "Labels" ? "Edible oils" : category,
+        subStatus: owners.length || closed ? "in_parallel_review" : "awaiting_design_upload",
+        selectedReviewDepts: owners,
+        referenceCode: "EXAMPLE-" + i
+      },
+      urgent: i % 6 === 2,
+      registered,
+      received: registered - 6 * hour,
+      deadline: registered + 10 * day,
+      closed,
+      items: [{ name, versions: [] }],
+      log: [
+        {
+          at: registered,
+          recorded: registered,
+          label: "Project registered",
+          operator
+        }
+      ]
+    };
+    if (owners.length || closed) {
+      const rejected = !closed && owners.includes("Supplier");
+      const gates = departments.slice(0, 4).map((owner) => {
+        const pending = !closed && owners.includes(owner);
+        return {
+          owner,
+          status: pending ? "Pending" : rejected && owner === "Quality" ? "Rejected" : "Approved",
+          start,
+          due,
+          end: pending ? void 0 : start + hour,
+          reviewer: pending ? void 0 : "Demo reviewer",
+          operator: pending ? void 0 : operator
+        };
+      });
+      p.items[0].versions.push({
+        sample: "current",
+        type: {
+          digital_proof: "Digital proof",
+          artwork: "Artwork",
+          cromalin: "Cromalin",
+          cylinder_proof: "Cylinder proof"
+        }[workflowType],
+        at: start,
+        gates,
+        correction: rejected ? {
+          owner: "Supplier",
+          status: "Pending",
+          start: start + 2 * hour,
+          due
+        } : void 0
+      });
+      p.log.push({
+        at: start,
+        recorded: start,
+        label: "Review requested",
+        operator
+      });
+      for (const g of gates)
+        if (g.end)
+          p.log.push({
+            label: g.owner + " " + g.status.toLowerCase(),
+            at: g.end,
+            recorded: g.end,
+            operator
+          });
+      if (rejected)
+        p.log.push({
+          label: "Correction requested \xB7 Supplier",
+          at: start + 2 * hour,
+          recorded: start + 2 * hour,
+          operator
+        });
+    }
+    if (closed) {
+      if (i % 5 === 2 || i % 11 === 0) {
+        const owner = departments[i % 4];
+        const sent = registered + 0.5 * hour;
+        const revised = registered + Math.min((closed - registered) / 2, (4 + i % 18) * hour);
+        const proof = p.items[0].versions[0];
+        for (const g of proof.gates) {
+          g.start = revised;
+          g.end = revised + hour;
+          g.due = revised + day;
+        }
+        proof.at = revised;
+        p.log = p.log.slice(0, 1);
+        p.items[0].versions.unshift({
+          type: proof.type,
+          at: registered,
+          gates: [
+            {
+              owner,
+              start: registered,
+              due: registered + day,
+              end: sent,
+              status: "Rejected"
+            }
+          ],
+          correction: {
+            owner: "Supplier",
+            start: sent,
+            due: sent + 12 * hour,
+            end: revised,
+            status: "Approved"
+          }
+        });
+        p.log.push(
+          {
+            at: sent,
+            recorded: sent,
+            operator,
+            label: owner + " rejected \xB7 Demo reviewer \u2014 Check layout"
+          },
+          {
+            at: revised,
+            recorded: revised,
+            operator,
+            label: "Revision uploaded"
+          }
+        );
+        for (const gate of proof.gates)
+          p.log.push({
+            at: gate.end,
+            recorded: gate.end,
+            operator,
+            label: gate.owner + " approved"
+          });
+      }
+      p.signed = closed - hour;
+      p.communicated = closed - hour / 2;
+      p.log.push({
+        at: closed,
+        recorded: closed,
+        label: "Ticket closed",
+        operator
+      });
+    }
+    return p;
+  });
+}
+
+// src/account.ts
+var APP_VERSION = "2.4.0";
+var THEME_OPTIONS = ["Light", "Dark", "System"];
+var DATE_FORMATS = ["DD MMM YYYY", "MM/DD/YYYY", "YYYY-MM-DD"];
+var DENSITY_OPTIONS = ["comfortable", "compact"];
+var LANDING_PAGES = [
+  { path: "/", label: "Home" },
+  { path: "/activity", label: "Activity" },
+  { path: "/analytics", label: "Analytics" },
+  { path: "/library", label: "Library" }
+];
+var PRIVILEGED_KEYS = [
+  "id",
+  "role",
+  "permissions",
+  "isAdmin",
+  "email",
+  "designation",
+  "company",
+  "demo",
+  "authProvider"
+];
+var MAX_AVATAR_BYTES = 25e4;
+function defaultPreferencesFor(identity) {
+  return {
+    displayName: identity.name,
+    avatar: null,
+    theme: "Dark",
+    reducedMotion: false,
+    notifications: {
+      approvals: true,
+      overdueTasks: true,
+      rejections: true,
+      emailAlerts: false
+    },
+    workspace: {
+      landingPage: "/",
+      dateFormat: "DD MMM YYYY",
+      density: "comfortable"
+    }
+  };
+}
+function isValidAvatarDataUrl(value) {
+  if (typeof value !== "string") return false;
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([\w+/=]+)$/.exec(value);
+  if (!m) return false;
+  const approxBytes = Math.floor(m[2].length * 3 / 4);
+  return approxBytes > 0 && approxBytes <= MAX_AVATAR_BYTES;
+}
+function hasPrivilegedKey(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  for (const key2 of PRIVILEGED_KEYS) {
+    if (key2 in raw) return key2;
+  }
+  return null;
+}
+function validateAndMergePreferences(raw, current2) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { ok: false, error: "Invalid preferences payload" };
+  }
+  const obj = raw;
+  const next = {
+    displayName: current2.displayName,
+    avatar: current2.avatar,
+    theme: current2.theme,
+    reducedMotion: current2.reducedMotion,
+    notifications: { ...current2.notifications },
+    workspace: { ...current2.workspace }
+  };
+  if ("displayName" in obj) {
+    if (typeof obj.displayName !== "string") {
+      return { ok: false, error: "Display name must be text" };
+    }
+    const clean = obj.displayName.trim().replace(/\s+/g, " ");
+    if (!clean || clean.length > 60) {
+      return { ok: false, error: "Display name must be 1\u201360 characters" };
+    }
+    next.displayName = clean;
+  }
+  if ("avatar" in obj) {
+    if (obj.avatar === null || obj.avatar === "") {
+      next.avatar = null;
+    } else if (isValidAvatarDataUrl(obj.avatar)) {
+      next.avatar = obj.avatar;
+    } else {
+      return {
+        ok: false,
+        error: "Avatar must be a PNG, JPG, or WebP image under 250 KB"
+      };
+    }
+  }
+  if ("theme" in obj) {
+    if (THEME_OPTIONS.includes(obj.theme)) {
+      next.theme = obj.theme;
+    } else {
+      return { ok: false, error: "Invalid theme preference" };
+    }
+  }
+  if ("reducedMotion" in obj) {
+    if (typeof obj.reducedMotion !== "boolean") {
+      return { ok: false, error: "Reduced motion must be true or false" };
+    }
+    next.reducedMotion = obj.reducedMotion;
+  }
+  if ("notifications" in obj) {
+    if (!obj.notifications || typeof obj.notifications !== "object" || Array.isArray(obj.notifications)) {
+      return { ok: false, error: "Invalid notification preferences" };
+    }
+    const n = obj.notifications;
+    for (const k of [
+      "approvals",
+      "overdueTasks",
+      "rejections",
+      "emailAlerts"
+    ]) {
+      if (k in n) {
+        if (typeof n[k] !== "boolean") {
+          return { ok: false, error: `Invalid value for ${k}` };
+        }
+        next.notifications[k] = n[k];
+      }
+    }
+  }
+  if ("workspace" in obj) {
+    if (!obj.workspace || typeof obj.workspace !== "object" || Array.isArray(obj.workspace)) {
+      return { ok: false, error: "Invalid workspace preferences" };
+    }
+    const w = obj.workspace;
+    if ("landingPage" in w) {
+      if (LANDING_PAGES.some((p) => p.path === w.landingPage)) {
+        next.workspace.landingPage = w.landingPage;
+      } else {
+        return { ok: false, error: "Invalid landing page" };
+      }
+    }
+    if ("dateFormat" in w) {
+      if (DATE_FORMATS.includes(w.dateFormat)) {
+        next.workspace.dateFormat = w.dateFormat;
+      } else {
+        return { ok: false, error: "Invalid date format" };
+      }
+    }
+    if ("density" in w) {
+      if (DENSITY_OPTIONS.includes(w.density)) {
+        next.workspace.density = w.density;
+      } else {
+        return { ok: false, error: "Invalid display density" };
+      }
+    }
+  }
+  return { ok: true, value: next };
+}
+
+// src/smartDefaults.ts
+var WORKFLOW_OPTIONS = [
+  {
+    id: "artwork",
+    label: "Artwork",
+    short: "Artwork",
+    hint: "Design creation or modification",
+    routeLabel: "Routes to Design Studio"
+  },
+  {
+    id: "digital_proof",
+    label: "Digital Proof",
+    short: "Digital",
+    hint: "Supplier PDF or render check",
+    routeLabel: "Parallel review"
+  },
+  {
+    id: "cromalin",
+    label: "Cromalin",
+    short: "Cromalin",
+    hint: "Hard-copy color calibration",
+    routeLabel: "Parallel review"
+  },
+  {
+    id: "cylinder_proof",
+    label: "Cylinder",
+    short: "Cylinder",
+    hint: "Gravure engraving & dieline",
+    routeLabel: "Parallel review"
+  }
+];
+var CHANNEL_OPTIONS = [
+  {
+    label: "Packaging & Labels",
+    category: "Labels",
+    desc: "Bottles, pouches, cartons, labels"
+  },
+  {
+    label: "P.O.S.M",
+    category: "POSM",
+    desc: "Displays, wobblers, shelf strips"
+  },
+  {
+    label: "Branding",
+    category: "Branding",
+    desc: "Guidelines, fleet livery, uniforms"
+  },
+  {
+    label: "Miscellaneous",
+    category: "Misc",
+    desc: "Holograms, tamper seals, tags"
+  }
+];
+var COMPANY_PRESETS = ["Zad Holding", "QFM", "QBake", "Dandy", "Al-Maha"];
+var COMPANY_BRAND_MAP = {
+  "Zad Holding": ["AL RAI", "ZAIN", "Zad"],
+  QFM: ["QFM", "Al Maha", "Zad Gold"],
+  QBake: ["QBake", "QBake Brioche", "QBake Artisanal"],
+  Dandy: ["Dandy", "Dandy Fresh", "Dandy Gold"],
+  "Al-Maha": ["Al-Maha", "Al-Maha Dairy"]
+};
+var SUPPLIER_PRESETS = [
+  "Gulf Packaging & Printing Co.",
+  "Qatar Flexible Packaging",
+  "Al Raya Print & Pack",
+  "Doha Corrugated Boxes",
+  "Oryx Labels & Sleeves"
+];
+var PRODUCT_CATEGORY_PRESETS = [
+  "Cooking Oil",
+  "Flour & Grains",
+  "Bakery & Pastries",
+  "Dairy & Juice",
+  "Rice & Pulses",
+  "Condiments & Sauces",
+  "Beverages",
+  "Retail Display & POSM"
+];
+var REVIEWABLE_DEPTS = [
+  "Quality",
+  "Arabic",
+  "Production",
+  "Marketing",
+  "Design",
+  "Procurement"
+];
+function uniqueStrings(list) {
+  const seen = /* @__PURE__ */ new Set();
+  const out = [];
+  for (const raw of list) {
+    const val = (raw || "").trim();
+    if (!val || val === "Sample range") continue;
+    const key2 = val.toLowerCase();
+    if (seen.has(key2)) continue;
+    seen.add(key2);
+    out.push(val);
+  }
+  return out;
+}
+function formatPackSize(raw) {
+  const m = raw.trim().match(/^(\d+(?:\.\d+)?)\s*(ml|l|g|kg|gm|ltr|pcs|pack)$/i);
+  if (!m) return raw.trim();
+  const num = m[1];
+  const u = m[2].toLowerCase();
+  const unit = u === "l" || u === "ltr" ? "L" : u === "kg" ? "Kg" : u === "gm" || u === "g" ? "g" : u === "ml" ? "ml" : u;
+  return `${num} ${unit}`;
+}
+function collectKnownBrands(projects) {
+  const presetBrands = Object.values(COMPANY_BRAND_MAP).flat();
+  return uniqueStrings([...projects.map((p) => p.brand), ...presetBrands]);
+}
+function collectKnownCompanies(projects) {
+  return uniqueStrings([...projects.map((p) => p.company), ...COMPANY_PRESETS]);
+}
+function collectKnownSuppliers(projects) {
+  return uniqueStrings([
+    ...projects.map((p) => p.supplier),
+    ...SUPPLIER_PRESETS
+  ]);
+}
+
+// server/extractWorkflow.ts
+var WORKFLOW_TYPES = [
+  "artwork",
+  "digital_proof",
+  "cromalin",
+  "cylinder_proof"
+];
+var PRIORITIES = ["Normal", "High", "Urgent"];
+var CHANNELS = CHANNEL_OPTIONS.map((c) => c.label);
+function cleanStr(v, maxLen = 200) {
+  if (typeof v !== "string") return void 0;
+  const trimmed = v.replace(/\s+/g, " ").trim();
+  if (!trimmed) return void 0;
+  return trimmed.slice(0, maxLen);
+}
+function normalizeWorkflowType(v) {
+  if (typeof v !== "string") return void 0;
+  const s = v.trim().toLowerCase().replace(/[-\s]+/g, "_");
+  if (WORKFLOW_TYPES.includes(s)) return s;
+  const matched = WORKFLOW_OPTIONS.find(
+    (o) => [o.label, o.short, o.id.replaceAll("_", " ")].some(
+      (k) => k.toLowerCase() === v.trim().toLowerCase()
+    )
+  );
+  return matched?.id;
+}
+function normalizeChannel(v) {
+  if (typeof v !== "string") return void 0;
+  const low = v.trim().toLowerCase();
+  const exact = CHANNELS.find((c) => c.toLowerCase() === low);
+  if (exact) return exact;
+  if (/posm|display|wobbler|shelf|stand|poster/.test(low)) return "P.O.S.M";
+  if (/brand|fleet|uniform|signage/.test(low)) return "Branding";
+  if (/misc|hologram|seal|tag|sticker/.test(low)) return "Miscellaneous";
+  if (/pack|label|pouch|bottle|carton/.test(low)) return "Packaging & Labels";
+  return void 0;
+}
+function normalizePriority(v) {
+  if (typeof v !== "string") return void 0;
+  const low = v.trim().toLowerCase();
+  if (low === "urgent" || low === "rush" || low === "asap") return "Urgent";
+  if (low === "high") return "High";
+  if (low === "normal" || low === "standard") return "Normal";
+  return PRIORITIES.find((p) => p.toLowerCase() === low);
+}
+function normalizeStageVersion(v) {
+  if (typeof v !== "string" && typeof v !== "number") return void 0;
+  const m = String(v).match(/(\d{1,2})/);
+  if (!m) return void 0;
+  const num = Number(m[1]);
+  if (!Number.isFinite(num) || num < 1 || num > 99) return void 0;
+  return `v.${num}`;
+}
+function sanitizeExtractedWorkflow(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const r = raw;
+  const workflowType = normalizeWorkflowType(r.workflowType);
+  const priority = normalizePriority(r.priority);
+  const artworkChannel = normalizeChannel(r.artworkChannel);
+  const subRaw = cleanStr(
+    r.submissionType ?? r.artworkSubtype ?? r.proofSubtype,
+    40
+  );
+  let artworkSubtype;
+  let proofSubtype;
+  if (subRaw) {
+    const isRev = /rev|mod|upd|edit|change|amend|v\.?\s*[2-9]/i.test(subRaw);
+    artworkSubtype = isRev ? "Modify" : "New";
+    proofSubtype = isRev ? "Revision" : "New";
+  }
+  const rawPack = cleanStr(r.packSize, 40);
+  const packSize = rawPack ? formatPackSize(rawPack) : void 0;
+  const selectedDepts = Array.isArray(r.selectedDepts) ? Array.from(
+    new Set(
+      r.selectedDepts.map(
+        (d) => typeof d === "string" ? REVIEWABLE_DEPTS.find(
+          (dept) => dept.toLowerCase() === d.trim().toLowerCase()
+        ) : void 0
+      ).filter((d) => Boolean(d))
+    )
+  ) : void 0;
+  let deadlineHours;
+  if (typeof r.deadlineHours === "number" && Number.isFinite(r.deadlineHours) && r.deadlineHours >= 1 && r.deadlineHours <= 24 * 60) {
+    deadlineHours = Math.round(r.deadlineHours);
+  }
+  const out = {
+    title: cleanStr(r.title ?? r.description, 160),
+    sku: cleanStr(r.sku, 40)?.toUpperCase(),
+    brand: cleanStr(r.brand, 80),
+    company: cleanStr(r.company, 80),
+    packSize,
+    supplier: cleanStr(r.supplier, 120),
+    productCategory: cleanStr(r.productCategory, 80),
+    deliverables: cleanStr(r.deliverables, 160),
+    workflowType,
+    artworkSubtype,
+    proofSubtype,
+    artworkChannel,
+    priority,
+    stageVersion: normalizeStageVersion(r.stageVersion),
+    selectedDepts: selectedDepts?.length ? selectedDepts : void 0,
+    deadlineHours,
+    remarks: cleanStr(r.remarks, 500)
+  };
+  return Object.fromEntries(
+    Object.entries(out).filter(([, v]) => v !== void 0)
+  );
+}
+function normalizeMatchText(v) {
+  return v.toLowerCase().replace(/[_.\-/,:;()&]+/g, " ").replace(/\s+/g, " ").trim();
+}
+function matchFromList(text, list) {
+  const norm = ` ${normalizeMatchText(text)} `;
+  const sorted = [...list].sort((a, b) => b.length - a.length);
+  for (const item of sorted) {
+    const token = normalizeMatchText(item);
+    if (token.length < 2) continue;
+    const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`(^|\\s)${escaped}(\\s|$)`, "i").test(norm)) return item;
+  }
+  return void 0;
+}
+function heuristicExtractWorkflow(requestText, hints) {
+  const text = requestText.trim();
+  if (!text) return {};
+  const entries = {};
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^\s*([^:]{1,40}):\s*(.+)$/);
+    if (m && m[2].trim()) {
+      entries[m[1].trim().toLowerCase()] = m[2].trim();
+    }
+  }
+  const lower = text.toLowerCase();
+  const skuEntry = entries["sku code"] || entries.sku;
+  const skuRegex = text.match(
+    /\b((?:SKU|ART|WF|QFI|QFM|QB|AR|ZN|FGF[A-Z]*)[-\s]?\d{2,8}|[A-Z]{3,6}\d{3,6})\b/i
+  );
+  const sku = (skuEntry || skuRegex?.[1])?.replace(/\s+/g, "-").toUpperCase();
+  const companyEntry = entries.company;
+  const catalogProduct = sku ? hints.products.find(
+    (p) => p.sku.toLowerCase() === sku.toLowerCase() && (!companyEntry || p.company.toLowerCase() === companyEntry.toLowerCase())
+  ) : void 0;
+  let workflowType = normalizeWorkflowType(entries["workflow type"]);
+  if (!workflowType) {
+    if (/\bcromalin\b/.test(lower)) workflowType = "cromalin";
+    else if (/\bcylinder\b|\bgravure\b/.test(lower))
+      workflowType = "cylinder_proof";
+    else if (/\bdigital\s*proof\b|\bproof\b|\bpdf\b|\bprepress\b/.test(lower))
+      workflowType = "digital_proof";
+    else if (/\bartwork\b|\bkeyline\b|\bdieline\b|\bdesign\b/.test(lower))
+      workflowType = "artwork";
+  }
+  const subText = entries["submission type"] || "";
+  const isRevision = /revision|modify|revise|update|change|amend|v\.?\s*[2-9]/i.test(
+    subText || lower
+  );
+  const artworkSubtype = subText || isRevision ? isRevision ? "Modify" : "New" : void 0;
+  const proofSubtype = subText || isRevision ? isRevision ? "Revision" : "New" : void 0;
+  const packEntry = entries["pack size"] || entries.pack;
+  const packRegex = text.match(
+    /\b(\d+(?:\.\d+)?)\s?(ml|ltr|l|kg|gm|g|pcs)\b/i
+  );
+  const packSize = packEntry ? formatPackSize(packEntry) : packRegex ? formatPackSize(`${packRegex[1]}${packRegex[2]}`) : catalogProduct?.pack;
+  const brand = entries.brand || matchFromList(text, hints.brands) || catalogProduct?.brand;
+  const company = companyEntry || matchFromList(text, hints.companies) || catalogProduct?.company;
+  const supplier = entries.supplier || matchFromList(text, hints.suppliers) || void 0;
+  const productCategory = entries["product line"] || entries["product category"] || matchFromList(text, PRODUCT_CATEGORY_PRESETS) || catalogProduct?.category;
+  const priority = normalizePriority(entries.priority) || (/\burgent\b|\basap\b|\brush\b|\btoday\b|\bemergency\b/.test(lower) ? "Urgent" : /\bhigh\s*priority\b|\bimportant\b|\bsoon\b/.test(lower) ? "High" : void 0);
+  const artworkChannel = normalizeChannel(
+    entries.channel || entries.category || text
+  );
+  const verMatch = lower.match(/\b(?:v|ver|version|rev)\.?\s?(\d{1,2})\b/);
+  const stageVersion = verMatch ? `v.${Number(verMatch[1])}` : void 0;
+  const selectedDepts = REVIEWABLE_DEPTS.filter(
+    (d) => new RegExp(`\\b${d.toLowerCase()}\\b`).test(lower)
+  );
+  let title = entries.description || entries.title || catalogProduct?.title;
+  if (!title) {
+    const firstMeaningfulLine = text.split(/\r?\n/).map((l) => l.replace(/^(subject|re|fw|fwd|hi|hello|dear)\s*[:,-]?\s*/i, "").trim()).find((l) => l.length >= 4 && !/^(thanks|regards|best|sincerely)/i.test(l));
+    if (firstMeaningfulLine) {
+      title = firstMeaningfulLine.slice(0, 96);
+    }
+  }
+  return sanitizeExtractedWorkflow({
+    title,
+    sku,
+    brand,
+    company,
+    packSize,
+    supplier,
+    productCategory,
+    deliverables: entries.deliverables || catalogProduct?.packaging,
+    workflowType,
+    submissionType: artworkSubtype || proofSubtype,
+    artworkChannel,
+    priority,
+    stageVersion,
+    selectedDepts: selectedDepts.length ? selectedDepts : void 0,
+    remarks: entries.remarks || text
+  });
+}
+async function extractWorkflowFromRequest(requestText, hints, options) {
+  const apiKey = (options?.apiKey ?? process.env.DEEPSEEK_API_KEY ?? "").trim();
+  const heuristic = heuristicExtractWorkflow(requestText, hints);
+  if (!apiKey) {
+    return {
+      source: "fallback",
+      reason: "missing_api_key",
+      extracted: heuristic
+    };
+  }
+  const fetchFn = options?.fetchImpl ?? fetch;
+  const systemPrompt = `You extract structured packaging & artwork workflow requests for Qatar Foods Industries (QFI / ARTFLOW).
+Input may be a messy procurement email, quick rough scribble, WhatsApp paste, or spoken voice transcript.
+Return ONLY a valid JSON object (no markdown fences) using these optional keys:
+- "title": string (concise product/artwork title, e.g. "Zain Corn Oil 5L Front Label")
+- "sku": string (uppercase SKU/product code if mentioned)
+- "brand": string (brand name, e.g. "AL RAI", "ZAIN", "Zad", "QFM", "QBake", "Dandy", "Al-Maha")
+- "company": string (e.g. "Zad Holding", "QFI", "QFM", "QBake", "Dandy", "Al-Maha")
+- "packSize": string (e.g. "500 ml", "5 L", "1 Kg")
+- "supplier": string (printing or packaging supplier if mentioned)
+- "productCategory": string (choose best match from: ${PRODUCT_CATEGORY_PRESETS.join(", ")} or concise category)
+- "deliverables": string (comma-separated items like "Front Label, Back Label" or pouch/carton)
+- "workflowType": "artwork" | "digital_proof" | "cromalin" | "cylinder_proof"
+- "submissionType": "New" | "Modify" | "Revision"
+- "artworkChannel": "Packaging & Labels" | "P.O.S.M" | "Branding" | "Miscellaneous"
+- "priority": "Normal" | "High" | "Urgent"
+- "stageVersion": string (e.g. "v.1", "v.2")
+- "selectedDepts": array of zero or more of ["Quality", "Arabic", "Production", "Marketing", "Design", "Procurement"] ONLY if specific review departments are mentioned
+- "deadlineHours": number (hours from now if a deadline/turnaround like "within 24 hours" or "urgent today" is clear)
+- "remarks": string (concise clean summary of instructions/changes/notes, omitting email greetings/signatures)
+
+Omit keys that are unknown or not stated. Never invent a fake SKU or supplier.`;
+  const contextPayload = {
+    knownCompanies: hints.companies.slice(0, 15),
+    knownBrands: hints.brands.slice(0, 20),
+    knownSuppliers: hints.suppliers.slice(0, 20),
+    matchingCatalogSkus: hints.products.filter(
+      (p) => requestText.toLowerCase().includes(p.sku.toLowerCase())
+    ).slice(0, 5),
+    rawRequest: requestText.slice(0, 1e4)
+  };
+  try {
+    const response = await fetchFn(
+      "https://api.deepseek.com/chat/completions",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+          model: "deepseek-chat",
+          temperature: 0.1,
+          max_tokens: 700,
+          response_format: { type: "json_object" },
+          messages: [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: JSON.stringify(contextPayload) }
+          ]
+        }),
+        signal: AbortSignal.timeout(18e3)
+      }
+    );
+    if (!response.ok) {
+      return {
+        source: "fallback",
+        reason: "upstream_error",
+        extracted: heuristic
+      };
+    }
+    const payload = await response.json();
+    const content = payload.choices?.[0]?.message?.content?.trim();
+    if (!content) {
+      return {
+        source: "fallback",
+        reason: "upstream_error",
+        extracted: heuristic
+      };
+    }
+    const parsed = JSON.parse(content);
+    const sanitized = sanitizeExtractedWorkflow(parsed);
+    const merged = {
+      ...heuristic,
+      ...sanitized
+    };
+    return {
+      source: "deepseek",
+      model: "deepseek-chat",
+      extracted: merged
+    };
+  } catch {
+    return {
+      source: "fallback",
+      reason: "upstream_error",
+      extracted: heuristic
+    };
+  }
+}
+
+// server/app.ts
+async function openStore(dbPath) {
+  try {
+    const { DatabaseSync } = await import("node:sqlite");
+    if (dbPath !== ":memory:") {
+      mkdirSync(dirname(dbPath), { recursive: true });
+    }
+    const db = new DatabaseSync(dbPath);
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, body TEXT NOT NULL); CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, mime TEXT, content BLOB); CREATE TABLE IF NOT EXISTS account_prefs(id TEXT PRIMARY KEY, body TEXT NOT NULL, updated_at INTEGER NOT NULL)"
+    );
+    db.exec(
+      "CREATE TABLE IF NOT EXISTS library(id TEXT PRIMARY KEY, body TEXT NOT NULL)"
+    );
+    const listRecords = db.prepare("SELECT body FROM library ORDER BY rowid");
+    const insertRecord = db.prepare("INSERT INTO library VALUES (?,?)");
+    const saveStmt = db.prepare("INSERT OR REPLACE INTO projects VALUES (?,?)");
+    const listStmt = db.prepare("SELECT body FROM projects ORDER BY rowid DESC");
+    const getStmt = db.prepare("SELECT body FROM projects WHERE id=?");
+    const fileGetStmt = db.prepare("SELECT mime, content FROM files WHERE id=?");
+    const fileSaveStmt = db.prepare("INSERT OR REPLACE INTO files VALUES (?,?,?)");
+    const prefGetStmt = db.prepare(
+      "SELECT body, updated_at FROM account_prefs WHERE id=?"
+    );
+    const prefSaveStmt = db.prepare(
+      "INSERT OR REPLACE INTO account_prefs VALUES (?,?,?)"
+    );
+    return {
+      kind: "sqlite",
+      registrations: () => listRecords.all().map((row) => JSON.parse(String(row.body))),
+      register: (r) => {
+        insertRecord.run(recordId(r), JSON.stringify(r));
+      },
+      listProjects: () => listStmt.all().map((r) => JSON.parse(String(r.body))),
+      getProject: (id) => {
+        const row = getStmt.get(id);
+        return row ? JSON.parse(String(row.body)) : void 0;
+      },
+      saveProject: (p) => {
+        saveStmt.run(p.id, JSON.stringify(p));
+      },
+      getFile: (id) => {
+        const row = fileGetStmt.get(id);
+        if (!row) return void 0;
+        return {
+          mime: String(row.mime),
+          content: Buffer.from(row.content)
+        };
+      },
+      saveFile: (id, mime, content) => {
+        fileSaveStmt.run(id, mime, content);
+      },
+      getAccountPrefs: (accountId) => {
+        const row = prefGetStmt.get(accountId);
+        if (!row) return void 0;
+        return {
+          preferences: JSON.parse(String(row.body)),
+          updatedAt: Number(row.updated_at)
+        };
+      },
+      saveAccountPrefs: (accountId, prefs) => {
+        const updatedAt = Date.now();
+        prefSaveStmt.run(accountId, JSON.stringify(prefs), updatedAt);
+        return { preferences: prefs, updatedAt };
+      },
+      transaction: (fn) => {
+        db.exec("BEGIN IMMEDIATE");
+        try {
+          const out = fn();
+          db.exec("COMMIT");
+          return out;
+        } catch (err) {
+          db.exec("ROLLBACK");
+          throw err;
+        }
+      }
+    };
+  } catch {
+    const library = [];
+    const projects = /* @__PURE__ */ new Map();
+    const files = /* @__PURE__ */ new Map();
+    const prefsMap = /* @__PURE__ */ new Map();
+    return {
+      kind: "memory",
+      registrations: () => library,
+      register: (r) => {
+        library.push(r);
+      },
+      listProjects: () => [...projects.values()].reverse(),
+      getProject: (id) => projects.get(id),
+      saveProject: (p) => {
+        projects.delete(p.id);
+        projects.set(p.id, p);
+      },
+      getFile: (id) => files.get(id),
+      saveFile: (id, mime, content) => {
+        files.set(id, { mime, content });
+      },
+      getAccountPrefs: (accountId) => prefsMap.get(accountId),
+      saveAccountPrefs: (accountId, prefs) => {
+        const entry = { preferences: prefs, updatedAt: Date.now() };
+        prefsMap.set(accountId, entry);
+        return entry;
+      },
+      transaction: (fn) => fn()
+    };
+  }
+}
+async function createApp(options = {}) {
+  const dev = options.dev ?? false;
+  const demo = options.demo ?? dev;
+  const empty = options.empty ?? false;
+  const cleanEnv = (name) => {
+    const raw = process.env[name];
+    if (!raw) return "";
+    return raw.trim().replace(/^(['"])(.*)\1$/, "$2").trim();
+  };
+  const defaultDbPath = process.env.VERCEL ? "/tmp/artflow.sqlite" : "data/artflow.sqlite";
+  const envDbPath = cleanEnv("ARTFLOW_DB");
+  const dbPath = options.dbPath ?? (demo && !process.env.VERCEL ? ":memory:" : process.env.VERCEL && (!envDbPath || !envDbPath.startsWith("/tmp/")) ? defaultDbPath : envDbPath || defaultDbPath);
+  if (!demo && !cleanEnv("ADMIN_PASSWORD") && !cleanEnv("MARKETING_PASSWORD")) {
+    throw Error(
+      "Configure ADMIN_PASSWORD or MARKETING_PASSWORD before starting the operational server."
+    );
+  }
+  const store = await openStore(dbPath);
+  if (demo && !empty && store.listProjects().length === 0) {
+    for (const p of examples(Date.now())) {
+      store.saveProject(p);
+    }
+  }
+  const app = express();
+  app.disable("x-powered-by");
+  const SESSION_TTL_MS = 12 * 60 * 60 * 1e3;
+  const PIN_ROLES = ["Admin", "Marketing", "Guest"];
+  const DEMO_PIN_HASHES = {
+    Admin: {
+      salt: "artflow-demo-salt-admin",
+      digestHex: "83afa95f6e19d8c5af63d48d0fa92bb9be394994e79924a55f44083ef493d5f0"
+    },
+    Marketing: {
+      salt: "artflow-demo-salt-marketing",
+      digestHex: "27ebc4a44701d2368e6a3080a6d4f4676b416c87cdfe1b13fcdcde84c775ad4c"
+    },
+    Guest: {
+      salt: "artflow-demo-salt-guest",
+      digestHex: "5fc95a6fb31288a68df9f3106c2e409fdda48f64ddb920a03165fa5bb4a0b415"
+    }
+  };
+  const cleanSecret = cleanEnv("SESSION_SECRET");
+  const sessionSecret = cleanSecret ? Buffer.from(cleanSecret, "utf8") : randomBytes(32);
+  const revokedTokens = /* @__PURE__ */ new Map();
+  const pinAttempts = /* @__PURE__ */ new Map();
+  function isPinEnabledForAnyRole() {
+    if (demo) return true;
+    return Boolean(
+      cleanEnv("ADMIN_PIN") || cleanEnv("MARKETING_PIN") || cleanEnv("GUEST_PIN")
+    );
+  }
+  function verifyRolePin(role, pin) {
+    const envPin = cleanEnv(role.toUpperCase() + "_PIN");
+    if (envPin) {
+      const salt = `artflow-env-${role}`;
+      const a = scryptSync(pin, salt, 32);
+      const b = scryptSync(envPin, salt, 32);
+      return a.length === b.length && timingSafeEqual(a, b);
+    }
+    if (!demo) return false;
+    const entry = DEMO_PIN_HASHES[role];
+    const actual = scryptSync(pin, entry.salt, 32);
+    const expected = Buffer.from(entry.digestHex, "hex");
+    return actual.length === expected.length && timingSafeEqual(actual, expected);
+  }
+  function issueSessionToken(role) {
+    const jti = randomUUID();
+    const expiresAt = Date.now() + SESSION_TTL_MS;
+    const payload = Buffer.from(
+      JSON.stringify({ role, jti, exp: expiresAt }),
+      "utf8"
+    ).toString("base64url");
+    const sig = createHmac("sha256", sessionSecret).update(payload).digest("base64url");
+    return { token: `${payload}.${sig}`, jti, expiresAt };
+  }
+  function verifySessionToken(token) {
+    const dot = token.indexOf(".");
+    if (dot <= 0) return null;
+    const payload = token.slice(0, dot);
+    const sig = token.slice(dot + 1);
+    if (!payload || !sig) return null;
+    const expectedSig = createHmac("sha256", sessionSecret).update(payload).digest("base64url");
+    const sigBuf = Buffer.from(sig, "utf8");
+    const expBuf = Buffer.from(expectedSig, "utf8");
+    if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
+      return null;
+    }
+    try {
+      const parsed = JSON.parse(
+        Buffer.from(payload, "base64url").toString("utf8")
+      );
+      if (typeof parsed.role !== "string" || !PIN_ROLES.includes(parsed.role) || typeof parsed.jti !== "string" || typeof parsed.exp !== "number") {
+        return null;
+      }
+      const now = Date.now();
+      if (parsed.exp <= now) return null;
+      for (const [oldJti, exp] of revokedTokens) {
+        if (exp <= now) revokedTokens.delete(oldJti);
+      }
+      if (revokedTokens.has(parsed.jti)) return null;
+      return { role: parsed.role, jti: parsed.jti, exp: parsed.exp };
+    } catch {
+      return null;
+    }
+  }
+  const makeJsonMiddleware = (middleware) => (req, res, next) => {
+    if (typeof req.body === "string") {
+      try {
+        req.body = req.body.trim() ? JSON.parse(req.body) : {};
+        return next();
+      } catch {
+        return res.status(400).json({ error: "Invalid JSON body." });
+      }
+    }
+    if (Buffer.isBuffer(req.body)) {
+      try {
+        const text = req.body.toString("utf8").trim();
+        req.body = text ? JSON.parse(text) : {};
+        return next();
+      } catch {
+        return res.status(400).json({ error: "Invalid JSON body." });
+      }
+    }
+    if (req.body && typeof req.body === "object") {
+      return next();
+    }
+    return middleware(req, res, next);
+  };
+  const prefsBody = express.json({ limit: "512kb" });
+  const parseSmallJson = makeJsonMiddleware(prefsBody);
+  app.use("/api", (req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    if (req.method !== "GET" && (req.get("X-Artflow") !== "1" || req.get("sec-fetch-site") === "cross-site"))
+      return res.sendStatus(403);
+    if (req.method === "GET" && req.path === "/auth/mode" || req.method === "POST" && req.path === "/auth/login") {
+      return next();
+    }
+    const rawAuthHeader = req.get("Authorization") ?? "";
+    let role = "Admin";
+    let authProvider = demo ? "demo" : "basic";
+    let verifiedJti;
+    let verifiedExp;
+    if (rawAuthHeader.startsWith("Bearer ")) {
+      const session = verifySessionToken(rawAuthHeader.slice(7).trim());
+      if (!session) return res.sendStatus(401);
+      role = session.role;
+      authProvider = "pin";
+      verifiedJti = session.jti;
+      verifiedExp = session.exp;
+    } else if (demo) {
+      const hdrRole = req.get("X-Demo-Role");
+      role = hdrRole === "Marketing" ? "Marketing" : hdrRole === "Guest" ? "Guest" : "Admin";
+    } else {
+      const auth = Buffer.from(
+        rawAuthHeader.split(" ")[1] ?? "",
+        "base64"
+      ).toString();
+      role = auth.startsWith("marketing:") ? "Marketing" : "Admin";
+      const secret = process.env[role.toUpperCase() + "_PASSWORD"];
+      const expected = Buffer.from(role.toLowerCase() + ":" + secret);
+      if (!secret || expected.length !== Buffer.byteLength(auth) || !timingSafeEqual(expected, Buffer.from(auth))) {
+        return res.set("WWW-Authenticate", 'Basic realm="ARTFLOW"').sendStatus(401);
+      }
+    }
+    const isPersonalMutation = req.method === "PUT" && req.path === "/account/preferences" || req.method === "POST" && req.path === "/auth/signout";
+    if (req.method !== "GET" && !isPersonalMutation && role !== "Marketing")
+      return res.sendStatus(403);
+    const baseName = demo ? role === "Admin" ? "Demo Admin" : role === "Marketing" ? "Demo Marketing" : "Guest Viewer" : process.env[role.toUpperCase() + "_NAME"] || (role === "Guest" ? "Guest Viewer" : role);
+    const identity = {
+      id: demo ? `demo:${role}` : authProvider === "pin" ? `pin:${role.toLowerCase()}` : `basic:${role.toLowerCase()}`,
+      role,
+      name: baseName,
+      email: role === "Admin" ? "admin@qfi.qa" : role === "Marketing" ? "marketing@qfi.qa" : "guest@qfi.qa",
+      designation: role === "Admin" ? "Operations & Quality Oversight" : role === "Marketing" ? "Brand & Packaging Coordinator" : "Read-Only Workspace Access",
+      company: "Qatar Foods Industries",
+      demo,
+      authProvider
+    };
+    res.locals.identity = identity;
+    res.locals.sessionJti = verifiedJti;
+    res.locals.sessionExp = verifiedExp;
+    res.locals.user = {
+      role,
+      name: baseName,
+      demo
+    };
+    next();
+  });
+  app.get("/api/auth/mode", (_req, res) => {
+    res.json({
+      demo,
+      pinEnabled: isPinEnabledForAnyRole(),
+      roles: ["Admin", "Marketing", "Guest"]
+    });
+  });
+  app.post("/api/auth/login", parseSmallJson, (req, res) => {
+    if (!isPinEnabledForAnyRole()) {
+      return res.status(403).json({
+        error: "PIN sign-in is disabled. Use HTTP Basic authentication."
+      });
+    }
+    const rawRole = req.body?.role;
+    const rawPin = typeof req.body?.pin === "string" ? req.body.pin.trim() : "";
+    if (typeof rawRole !== "string" || !PIN_ROLES.includes(rawRole)) {
+      return res.status(400).json({ error: "Select Admin, Marketing, or Guest." });
+    }
+    if (!/^\d{4}$/.test(rawPin)) {
+      return res.status(400).json({ error: "Enter a valid 4-digit PIN." });
+    }
+    const role = rawRole;
+    const clientIp = req.ip || req.socket.remoteAddress || "local";
+    const attemptKey = `${clientIp}:${role}`;
+    const now = Date.now();
+    const bucket = pinAttempts.get(attemptKey);
+    if (bucket && bucket.resetAt > now && bucket.count >= 5) {
+      const waitSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1e3));
+      return res.status(429).json({
+        error: `Too many failed attempts. Try again in ${waitSec}s.`
+      });
+    }
+    if (bucket && bucket.resetAt <= now) {
+      pinAttempts.delete(attemptKey);
+    }
+    if (!verifyRolePin(role, rawPin)) {
+      const cur = pinAttempts.get(attemptKey);
+      if (!cur || cur.resetAt <= now) {
+        pinAttempts.set(attemptKey, { count: 1, resetAt: now + 6e4 });
+      } else {
+        cur.count += 1;
+      }
+      return res.status(401).json({ error: `Incorrect 4-digit PIN for ${role}.` });
+    }
+    pinAttempts.delete(attemptKey);
+    const { token, expiresAt } = issueSessionToken(role);
+    return res.json({ ok: true, token, role, expiresAt });
+  });
+  function buildIntegrations() {
+    return [
+      {
+        id: "googleSheets",
+        name: "Google Sheets",
+        status: "not_connected",
+        label: "Not connected",
+        detail: "Preferences are saved in local app storage until sheet sync is configured."
+      },
+      {
+        id: "fileStorage",
+        name: "File storage",
+        status: "connected",
+        label: store.kind === "sqlite" ? "SQLite active" : "In-memory active",
+        detail: store.kind === "sqlite" ? "Attachments and preferences are stored in the server database." : "Demo mode uses temporary in-memory storage that resets on restart."
+      },
+      {
+        id: "email",
+        name: "Email alerts",
+        status: "not_connected",
+        label: "Not configured",
+        detail: "Alert preferences are saved per account. Outbound email delivery requires a mail provider."
+      }
+    ];
+  }
+  app.get("/api/account/preferences", (_req, res) => {
+    const identity = res.locals.identity;
+    const stored = store.getAccountPrefs(identity.id);
+    const preferences = stored?.preferences ?? defaultPreferencesFor(identity);
+    res.json({
+      identity,
+      preferences,
+      integrations: buildIntegrations(),
+      version: APP_VERSION,
+      updatedAt: stored?.updatedAt ?? null
+    });
+  });
+  app.put(
+    "/api/account/preferences",
+    parseSmallJson,
+    (req, res) => {
+      const identity = res.locals.identity;
+      const badKey = hasPrivilegedKey(req.body);
+      if (badKey) {
+        return res.status(403).json({
+          error: `Cannot modify protected account field: ${badKey}`
+        });
+      }
+      const existing = store.getAccountPrefs(identity.id)?.preferences ?? defaultPreferencesFor(identity);
+      const merged = validateAndMergePreferences(req.body, existing);
+      if (!merged.ok) {
+        return res.status(400).json({ error: merged.error });
+      }
+      const saved = store.saveAccountPrefs(identity.id, merged.value);
+      res.json({
+        identity,
+        preferences: saved.preferences,
+        integrations: buildIntegrations(),
+        version: APP_VERSION,
+        updatedAt: saved.updatedAt
+      });
+    }
+  );
+  app.post("/api/auth/signout", (_req, res) => {
+    const identity = res.locals.identity;
+    if (typeof res.locals.sessionJti === "string" && typeof res.locals.sessionExp === "number") {
+      revokedTokens.set(res.locals.sessionJti, res.locals.sessionExp);
+    }
+    res.json({ ok: true, authProvider: identity.authProvider });
+  });
+  app.get("/api/projects", (_req, res) => {
+    res.json({
+      user: res.locals.user,
+      library: store.registrations(),
+      libraryDemo: demo && !empty,
+      projects: store.listProjects(),
+      logo: existsSync("dist/qfi.png") || existsSync("public/qfi.png"),
+      now: Date.now()
+    });
+  });
+  app.get("/api/files/:id", (req, res) => {
+    const file = store.getFile(req.params.id);
+    if (!file) return res.sendStatus(404);
+    res.set("X-Content-Type-Options", "nosniff").set("Content-Security-Policy", "sandbox").type(file.mime).send(file.content);
+  });
+  function storeFile(id, data, thumb = false) {
+    const match = /^data:([a-z]+\/[a-z0-9]+);base64,([\w+/=]+)$/.exec(
+      data
+    );
+    requireValid(
+      match && mediaTypes.includes(match[1]) && (!thumb || match[1] === "image/jpeg"),
+      "Invalid file type"
+    );
+    const bytes = Buffer.from(match[2], "base64");
+    requireValid(
+      bytes.length > 0 && bytes.length <= (thumb ? 1e5 : 8 * 1024 * 1024),
+      "Invalid file size"
+    );
+    store.saveFile(id, match[1], bytes);
+    return bytes.length;
+  }
+  const jsonBody = express.json({ limit: "12mb" });
+  const parseLargeJson = makeJsonMiddleware(jsonBody);
+  app.post(
+    "/api/projects",
+    parseLargeJson,
+    (req, res) => {
+      try {
+        const saved = store.transaction(() => {
+          if (req.body?.kind === "register") {
+            const samples = demo && !empty ? sampleLibrary(Date.now()) : { records: [], projects: [] };
+            const directory = catalog(
+              [...samples.records, ...store.registrations()],
+              [...store.listProjects(), ...samples.projects]
+            );
+            const record = validateRecord(req.body.fields || {}, directory);
+            store.register(record);
+            return record;
+          }
+          const c = req.body;
+          const existing = c.id ? store.getProject(c.id) : void 0;
+          const p = apply(existing, c, res.locals.user.name);
+          if ((c.kind === "upload" || c.kind === "create") && c.file) {
+            const id = c.kind === "upload" ? current(p.items[c.item])?.file : p.workflow?.attachmentId;
+            if (!id) throw new Error("Attachment requires a workflow or proof");
+            let size = storeFile(id, c.file);
+            if (c.kind === "create") {
+              p.workflow?.additionalAttachments?.forEach(({ id: id2 }, i) => {
+                size += storeFile(id2, c.additionalFiles[i].data);
+              });
+              requireValid(size <= 8 * 1024 * 1024, "Maximum total attachment size is 8 MB");
+            }
+            if (c.thumb) storeFile(id + "-thumb", c.thumb, true);
+          }
+          store.saveProject(p);
+          return p;
+        });
+        res.json(saved);
+      } catch (e) {
+        res.status(400).json({ error: e instanceof Error ? e.message : "Unable to save" });
+      }
+    }
+  );
+  app.post(
+    "/api/workflow/extract",
+    parseSmallJson,
+    async (req, res) => {
+      const requestText = typeof req.body?.request === "string" ? req.body.request.trim() : "";
+      if (!requestText || requestText.length > 12e3) {
+        return res.status(400).json({
+          error: !requestText ? "Enter or record request details before extracting." : "Request text exceeds the 12,000 character limit."
+        });
+      }
+      const samples = demo && !empty ? sampleLibrary(Date.now()) : { records: [], projects: [] };
+      const projects = [...store.listProjects(), ...samples.projects];
+      const directory = catalog(
+        [...samples.records, ...store.registrations()],
+        projects
+      );
+      const hints = {
+        companies: collectKnownCompanies(projects),
+        brands: collectKnownBrands(projects),
+        suppliers: [
+          .../* @__PURE__ */ new Set([
+            ...collectKnownSuppliers(projects),
+            ...directory.suppliers.map((s) => s.name)
+          ])
+        ],
+        products: directory.products.map((p) => ({
+          sku: p.sku,
+          title: p.title,
+          brand: p.brand,
+          company: p.company,
+          pack: p.pack,
+          category: p.category,
+          packaging: p.packaging
+        }))
+      };
+      const result = await extractWorkflowFromRequest(requestText, hints);
+      return res.json(result);
+    }
+  );
+  app.use("/api", (_req, res) => res.sendStatus(404));
+  return { app, dev, demo, storeKind: store.kind };
+}
+
+// server/vercel-entry.ts
+var appPromise;
+async function getVercelApp() {
+  if (!appPromise) {
+    const demoFlag = process.env.DEMO_MODE?.trim().toLowerCase();
+    const adminPw = process.env.ADMIN_PASSWORD?.trim();
+    const mktPw = process.env.MARKETING_PASSWORD?.trim();
+    appPromise = createApp({
+      dev: false,
+      demo: demoFlag === "1" || demoFlag === "true" || !adminPw && !mktPw,
+      empty: process.env.ARTFLOW_EMPTY === "1"
+    }).catch((err) => {
+      appPromise = void 0;
+      throw err;
+    });
+  }
+  const { app } = await appPromise;
+  return app;
+}
+export {
+  getVercelApp
+};
