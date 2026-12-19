@@ -2,22 +2,17 @@ import { getVercelApp } from './_app.mjs'
 
 export default async function handler(req, res) {
   try {
-    const parsed = new URL(req.url || '/', 'http://localhost')
-    if (
-      !parsed.pathname.startsWith('/api/') ||
-      parsed.pathname.startsWith('/api/[')
-    ) {
-      const segs = Array.isArray(req.query?.route)
-        ? req.query.route
-        : typeof req.query?.route === 'string'
-          ? [req.query.route]
-          : []
-      parsed.searchParams.delete('route')
+    const rawUrl = req.url || '/'
+    const parsed = new URL(rawUrl, 'http://localhost')
+    const subPath = parsed.searchParams.get('__path')
+    if (subPath !== null) {
+      parsed.searchParams.delete('__path')
       const qs = parsed.searchParams.toString()
+      const clean = subPath.replace(/^\/+/, '')
+      req.url = (clean ? `/api/${clean}` : '/api') + (qs ? `?${qs}` : '')
+    } else if (!parsed.pathname.startsWith('/api')) {
       req.url =
-        '/api' +
-        (segs.length ? '/' + segs.map(encodeURIComponent).join('/') : '') +
-        (qs ? `?${qs}` : '')
+        '/api' + (parsed.pathname === '/' ? '' : parsed.pathname) + parsed.search
     }
 
     const app = await getVercelApp()
