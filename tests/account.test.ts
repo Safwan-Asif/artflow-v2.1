@@ -329,6 +329,8 @@ describe('department PIN authentication, Guest role isolation, and session token
         demo: true,
         pinEnabled: true,
         roles: ['Admin', 'Marketing', 'Guest'],
+        authenticated: false,
+        role: null,
       })
 
       const cases: Array<{ role: 'Admin' | 'Marketing' | 'Guest'; pin: string }> = [
@@ -521,6 +523,8 @@ describe('department PIN authentication, Guest role isolation, and session token
         demo: false,
         pinEnabled: true,
         roles: ['Admin', 'Marketing', 'Guest'],
+        authenticated: false,
+        role: null,
       })
 
       const loginRes = await fetch(`${base}/api/auth/login`, {
@@ -529,6 +533,10 @@ describe('department PIN authentication, Guest role isolation, and session token
         body: JSON.stringify({ role: 'Marketing', pin: '9988' }),
       })
       assert.equal(loginRes.status, 200)
+      const setCookie = loginRes.headers.get('set-cookie') || ''
+      assert.match(setCookie, /artflow_session=/)
+      assert.match(setCookie, /HttpOnly/i)
+      const cookiePair = setCookie.split(';')[0]
       const { token } = await loginRes.json()
       assert.ok(token)
 
@@ -536,10 +544,75 @@ describe('department PIN authentication, Guest role isolation, and session token
         headers: { Authorization: `Bearer ${token}` },
       })
       assert.equal(projRes.status, 200)
+
+      // Simulates full page reload using only HttpOnly cookie
+      const reloadModeRes = await fetch(`${base}/api/auth/mode`, {
+        headers: { Cookie: cookiePair },
+      })
+      assert.equal(reloadModeRes.status, 200)
+      assert.equal((await reloadModeRes.json()).authenticated, true)
+
+      const reloadProjRes = await fetch(`${base}/api/projects`, {
+        headers: { Cookie: cookiePair },
+      })
+      assert.equal(reloadProjRes.status, 200)
     } finally {
       if (server) {
         await new Promise<void>((resolve) => server!.close(() => resolve()))
       }
+      for (const [k, v] of Object.entries(prevEnv)) {
+        if (v === undefined) delete process.env[k]
+        else process.env[k] = v
+      }
+    }
+  })
+
+  it('keeps sessions valid across Vercel cold starts and multi-instance scaling even without SESSION_SECRET', async () => {
+    const prevEnv = {
+      VERCEL: process.env.VERCEL,
+      ADMIN_PIN: process.env.ADMIN_PIN,
+      SESSION_SECRET: process.env.SESSION_SECRET,
+    }
+    process.env.VERCEL = '1'
+    process.env.ADMIN_PIN = '1234'
+    delete process.env.SESSION_SECRET
+
+    let s1: ReturnType<Awaited<ReturnType<typeof createApp>>['app']['listen']> | undefined
+    let s2: ReturnType<Awaited<ReturnType<typeof createApp>>['app']['listen']> | undefined
+    try {
+      const app1 = (await createApp({ dev: false, demo: true, dbPath: ':memory:' })).app
+      const app2 = (await createApp({ dev: false, demo: true, dbPath: ':memory:' })).app
+      s1 = await new Promise((resolve) => {
+        const srv = app1.listen(0, () => resolve(srv))
+      })
+      s2 = await new Promise((resolve) => {
+        const srv = app2.listen(0, () => resolve(srv))
+      })
+      const base1 = `http://127.0.0.1:${(s1!.address() as AddressInfo).port}`
+      const base2 = `http://127.0.0.1:${(s2!.address() as AddressInfo).port}`
+
+      const loginRes = await fetch(`${base1}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'X-Artflow': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'Admin', pin: '1234' }),
+      })
+      assert.equal(loginRes.status, 200)
+      const { token } = await loginRes.json()
+      const cookiePair = (loginRes.headers.get('set-cookie') || '').split(';')[0]
+
+      // Second independent serverless instance must accept both cookie & Bearer
+      const check2 = await fetch(`${base2}/api/auth/mode`, {
+        headers: { Cookie: cookiePair },
+      })
+      assert.equal((await check2.json()).authenticated, true)
+
+      const proj2 = await fetch(`${base2}/api/projects`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      assert.equal(proj2.status, 200)
+    } finally {
+      if (s1) await new Promise<void>((resolve) => s1!.close(() => resolve()))
+      if (s2) await new Promise<void>((resolve) => s2!.close(() => resolve()))
       for (const [k, v] of Object.entries(prevEnv)) {
         if (v === undefined) delete process.env[k]
         else process.env[k] = v

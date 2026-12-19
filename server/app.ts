@@ -6,8 +6,9 @@ import {
   type RecordData,
 } from '../src/libraryData.ts'
 import express from 'express'
-import { mkdirSync, existsSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import {
   createHmac,
   randomBytes,
@@ -223,7 +224,8 @@ export async function createApp(options: AppOptions = {}) {
   const app = express()
   app.disable('x-powered-by')
 
-  const SESSION_TTL_MS = 12 * 60 * 60 * 1000
+  const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000
+  const SESSION_COOKIE_NAME = 'artflow_session'
   const PIN_ROLES: readonly Role[] = ['Admin', 'Marketing', 'Guest']
   const DEMO_PIN_HASHES: Record<Role, { salt: string; digestHex: string }> = {
     Admin: {
@@ -242,12 +244,85 @@ export async function createApp(options: AppOptions = {}) {
         '5fc95a6fb31288a68df9f3106c2e409fdda48f64ddb920a03165fa5bb4a0b415',
     },
   }
-  const cleanSecret = cleanEnv('SESSION_SECRET')
-  const sessionSecret = cleanSecret
-    ? Buffer.from(cleanSecret, 'utf8')
-    : randomBytes(32)
+  const sessionSecret = (() => {
+    const envSecret = cleanEnv('SESSION_SECRET')
+    if (envSecret) {
+      return createHmac('sha256', 'artflow-env-secret')
+        .update(envSecret)
+        .digest()
+    }
+    const envSeedParts = [
+      cleanEnv('ADMIN_PIN'),
+      cleanEnv('MARKETING_PIN'),
+      cleanEnv('GUEST_PIN'),
+      cleanEnv('ADMIN_PASSWORD'),
+      cleanEnv('MARKETING_PASSWORD'),
+      cleanEnv('DEEPSEEK_API_KEY'),
+      cleanEnv('VERCEL_PROJECT_ID'),
+      cleanEnv('VERCEL_ORG_ID'),
+      cleanEnv('VERCEL_PROJECT_PRODUCTION_URL'),
+    ].filter(Boolean)
+    if (process.env.VERCEL && envSeedParts.length > 0) {
+      return createHmac('sha256', 'artflow-vercel-deployment-key')
+        .update(envSeedParts.join('|'))
+        .digest()
+    }
+    const keyDir =
+      dbPath && dbPath !== ':memory:'
+        ? dirname(dbPath)
+        : join(tmpdir(), 'artflow-keys')
+    const keyFile = join(keyDir, '.artflow-session.key')
+    try {
+      if (existsSync(keyFile)) {
+        const existing = readFileSync(keyFile, 'utf8').trim()
+        if (existing.length >= 32) {
+          return Buffer.from(existing, 'hex')
+        }
+      }
+      mkdirSync(keyDir, { recursive: true })
+      const generated = randomBytes(32).toString('hex')
+      writeFileSync(keyFile, generated, { mode: 0o600 })
+      return Buffer.from(generated, 'hex')
+    } catch {
+      return randomBytes(32)
+    }
+  })()
   const revokedTokens = new Map<string, number>()
   const pinAttempts = new Map<string, { count: number; resetAt: number }>()
+
+  function readCookie(req: express.Request, name: string): string | undefined {
+    const raw = req.headers.cookie
+    if (!raw) return undefined
+    for (const part of raw.split(';')) {
+      const eq = part.indexOf('=')
+      if (eq <= 0) continue
+      if (part.slice(0, eq).trim() === name) {
+        try {
+          return decodeURIComponent(part.slice(eq + 1).trim())
+        } catch {
+          return undefined
+        }
+      }
+    }
+    return undefined
+  }
+
+  function isHttpsRequest(req: express.Request): boolean {
+    const proto = (req.get('x-forwarded-proto') || '').split(',')[0].trim()
+    return req.secure || proto === 'https'
+  }
+
+  function cookieAttributes(req: express.Request, maxAgeSec: number): string {
+    const https = isHttpsRequest(req)
+    const parts = [
+      'Path=/',
+      'HttpOnly',
+      `Max-Age=${maxAgeSec}`,
+      https ? 'SameSite=None' : 'SameSite=Lax',
+    ]
+    if (https) parts.push('Secure')
+    return parts.join('; ')
+  }
 
   function isPinEnabledForAnyRole(): boolean {
     if (demo) return true
@@ -376,6 +451,7 @@ export async function createApp(options: AppOptions = {}) {
     }
 
     const rawAuthHeader = req.get('Authorization') ?? ''
+    const cookieToken = readCookie(req, SESSION_COOKIE_NAME)
     let role: Role = 'Admin'
     let authProvider: AccountIdentity['authProvider'] = demo ? 'demo' : 'basic'
     let verifiedJti: string | undefined
@@ -388,6 +464,28 @@ export async function createApp(options: AppOptions = {}) {
       authProvider = 'pin'
       verifiedJti = session.jti
       verifiedExp = session.exp
+    } else if (cookieToken) {
+      const session = verifySessionToken(cookieToken)
+      if (session) {
+        role = session.role
+        authProvider = 'pin'
+        verifiedJti = session.jti
+        verifiedExp = session.exp
+      } else if (demo && req.get('X-Demo-Role')) {
+        const hdrRole = req.get('X-Demo-Role')
+        role =
+          hdrRole === 'Marketing'
+            ? 'Marketing'
+            : hdrRole === 'Guest'
+              ? 'Guest'
+              : 'Admin'
+      } else {
+        res.setHeader(
+          'Set-Cookie',
+          `${SESSION_COOKIE_NAME}=; ${cookieAttributes(req, 0)}`,
+        )
+        return res.sendStatus(401)
+      }
     } else if (demo) {
       const hdrRole = req.get('X-Demo-Role')
       role =
@@ -465,11 +563,24 @@ export async function createApp(options: AppOptions = {}) {
     next()
   })
 
-  app.get('/api/auth/mode', (_req, res) => {
+  app.get('/api/auth/mode', (req, res) => {
+    const rawAuth = req.get('Authorization') ?? ''
+    const bearer = rawAuth.startsWith('Bearer ') ? rawAuth.slice(7).trim() : ''
+    const cookie = readCookie(req, SESSION_COOKIE_NAME)
+    const token = bearer || cookie
+    const session = token ? verifySessionToken(token) : null
+    if (!session && cookie) {
+      res.setHeader(
+        'Set-Cookie',
+        `${SESSION_COOKIE_NAME}=; ${cookieAttributes(req, 0)}`,
+      )
+    }
     res.json({
       demo,
       pinEnabled: isPinEnabledForAnyRole(),
       roles: ['Admin', 'Marketing', 'Guest'] satisfies Role[],
+      authenticated: Boolean(session),
+      role: session?.role ?? null,
     })
   })
 
@@ -520,6 +631,11 @@ export async function createApp(options: AppOptions = {}) {
 
     pinAttempts.delete(attemptKey)
     const { token, expiresAt } = issueSessionToken(role)
+    const maxAgeSec = Math.floor(SESSION_TTL_MS / 1000)
+    res.setHeader(
+      'Set-Cookie',
+      `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; ${cookieAttributes(req, maxAgeSec)}`,
+    )
     return res.json({ ok: true, token, role, expiresAt })
   })
 
@@ -595,7 +711,7 @@ export async function createApp(options: AppOptions = {}) {
     },
   )
 
-  app.post('/api/auth/signout', (_req, res) => {
+  app.post('/api/auth/signout', (req, res) => {
     const identity = res.locals.identity as AccountIdentity
     if (
       typeof res.locals.sessionJti === 'string' &&
@@ -603,6 +719,10 @@ export async function createApp(options: AppOptions = {}) {
     ) {
       revokedTokens.set(res.locals.sessionJti, res.locals.sessionExp)
     }
+    res.setHeader(
+      'Set-Cookie',
+      `${SESSION_COOKIE_NAME}=; ${cookieAttributes(req, 0)}`,
+    )
     res.json({ ok: true, authProvider: identity.authProvider })
   })
 

@@ -644,8 +644,9 @@ function sampleLibrary(now) {
 
 // server/app.ts
 import express from "express";
-import { mkdirSync, existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import {
   createHmac,
   randomBytes,
@@ -1609,7 +1610,8 @@ async function createApp(options = {}) {
   }
   const app = express();
   app.disable("x-powered-by");
-  const SESSION_TTL_MS = 12 * 60 * 60 * 1e3;
+  const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1e3;
+  const SESSION_COOKIE_NAME = "artflow_session";
   const PIN_ROLES = ["Admin", "Marketing", "Guest"];
   const DEMO_PIN_HASHES = {
     Admin: {
@@ -1625,10 +1627,75 @@ async function createApp(options = {}) {
       digestHex: "5fc95a6fb31288a68df9f3106c2e409fdda48f64ddb920a03165fa5bb4a0b415"
     }
   };
-  const cleanSecret = cleanEnv("SESSION_SECRET");
-  const sessionSecret = cleanSecret ? Buffer.from(cleanSecret, "utf8") : randomBytes(32);
+  const sessionSecret = (() => {
+    const envSecret = cleanEnv("SESSION_SECRET");
+    if (envSecret) {
+      return createHmac("sha256", "artflow-env-secret").update(envSecret).digest();
+    }
+    const envSeedParts = [
+      cleanEnv("ADMIN_PIN"),
+      cleanEnv("MARKETING_PIN"),
+      cleanEnv("GUEST_PIN"),
+      cleanEnv("ADMIN_PASSWORD"),
+      cleanEnv("MARKETING_PASSWORD"),
+      cleanEnv("DEEPSEEK_API_KEY"),
+      cleanEnv("VERCEL_PROJECT_ID"),
+      cleanEnv("VERCEL_ORG_ID"),
+      cleanEnv("VERCEL_PROJECT_PRODUCTION_URL")
+    ].filter(Boolean);
+    if (process.env.VERCEL && envSeedParts.length > 0) {
+      return createHmac("sha256", "artflow-vercel-deployment-key").update(envSeedParts.join("|")).digest();
+    }
+    const keyDir = dbPath && dbPath !== ":memory:" ? dirname(dbPath) : join(tmpdir(), "artflow-keys");
+    const keyFile = join(keyDir, ".artflow-session.key");
+    try {
+      if (existsSync(keyFile)) {
+        const existing = readFileSync(keyFile, "utf8").trim();
+        if (existing.length >= 32) {
+          return Buffer.from(existing, "hex");
+        }
+      }
+      mkdirSync(keyDir, { recursive: true });
+      const generated = randomBytes(32).toString("hex");
+      writeFileSync(keyFile, generated, { mode: 384 });
+      return Buffer.from(generated, "hex");
+    } catch {
+      return randomBytes(32);
+    }
+  })();
   const revokedTokens = /* @__PURE__ */ new Map();
   const pinAttempts = /* @__PURE__ */ new Map();
+  function readCookie(req, name) {
+    const raw = req.headers.cookie;
+    if (!raw) return void 0;
+    for (const part of raw.split(";")) {
+      const eq = part.indexOf("=");
+      if (eq <= 0) continue;
+      if (part.slice(0, eq).trim() === name) {
+        try {
+          return decodeURIComponent(part.slice(eq + 1).trim());
+        } catch {
+          return void 0;
+        }
+      }
+    }
+    return void 0;
+  }
+  function isHttpsRequest(req) {
+    const proto = (req.get("x-forwarded-proto") || "").split(",")[0].trim();
+    return req.secure || proto === "https";
+  }
+  function cookieAttributes(req, maxAgeSec) {
+    const https = isHttpsRequest(req);
+    const parts = [
+      "Path=/",
+      "HttpOnly",
+      `Max-Age=${maxAgeSec}`,
+      https ? "SameSite=None" : "SameSite=Lax"
+    ];
+    if (https) parts.push("Secure");
+    return parts.join("; ");
+  }
   function isPinEnabledForAnyRole() {
     if (demo) return true;
     return Boolean(
@@ -1722,6 +1789,7 @@ async function createApp(options = {}) {
       return next();
     }
     const rawAuthHeader = req.get("Authorization") ?? "";
+    const cookieToken = readCookie(req, SESSION_COOKIE_NAME);
     let role = "Admin";
     let authProvider = demo ? "demo" : "basic";
     let verifiedJti;
@@ -1733,6 +1801,23 @@ async function createApp(options = {}) {
       authProvider = "pin";
       verifiedJti = session.jti;
       verifiedExp = session.exp;
+    } else if (cookieToken) {
+      const session = verifySessionToken(cookieToken);
+      if (session) {
+        role = session.role;
+        authProvider = "pin";
+        verifiedJti = session.jti;
+        verifiedExp = session.exp;
+      } else if (demo && req.get("X-Demo-Role")) {
+        const hdrRole = req.get("X-Demo-Role");
+        role = hdrRole === "Marketing" ? "Marketing" : hdrRole === "Guest" ? "Guest" : "Admin";
+      } else {
+        res.setHeader(
+          "Set-Cookie",
+          `${SESSION_COOKIE_NAME}=; ${cookieAttributes(req, 0)}`
+        );
+        return res.sendStatus(401);
+      }
     } else if (demo) {
       const hdrRole = req.get("X-Demo-Role");
       role = hdrRole === "Marketing" ? "Marketing" : hdrRole === "Guest" ? "Guest" : "Admin";
@@ -1772,11 +1857,24 @@ async function createApp(options = {}) {
     };
     next();
   });
-  app.get("/api/auth/mode", (_req, res) => {
+  app.get("/api/auth/mode", (req, res) => {
+    const rawAuth = req.get("Authorization") ?? "";
+    const bearer = rawAuth.startsWith("Bearer ") ? rawAuth.slice(7).trim() : "";
+    const cookie = readCookie(req, SESSION_COOKIE_NAME);
+    const token = bearer || cookie;
+    const session = token ? verifySessionToken(token) : null;
+    if (!session && cookie) {
+      res.setHeader(
+        "Set-Cookie",
+        `${SESSION_COOKIE_NAME}=; ${cookieAttributes(req, 0)}`
+      );
+    }
     res.json({
       demo,
       pinEnabled: isPinEnabledForAnyRole(),
-      roles: ["Admin", "Marketing", "Guest"]
+      roles: ["Admin", "Marketing", "Guest"],
+      authenticated: Boolean(session),
+      role: session?.role ?? null
     });
   });
   app.post("/api/auth/login", parseSmallJson, (req, res) => {
@@ -1818,6 +1916,11 @@ async function createApp(options = {}) {
     }
     pinAttempts.delete(attemptKey);
     const { token, expiresAt } = issueSessionToken(role);
+    const maxAgeSec = Math.floor(SESSION_TTL_MS / 1e3);
+    res.setHeader(
+      "Set-Cookie",
+      `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}; ${cookieAttributes(req, maxAgeSec)}`
+    );
     return res.json({ ok: true, token, role, expiresAt });
   });
   function buildIntegrations() {
@@ -1883,11 +1986,15 @@ async function createApp(options = {}) {
       });
     }
   );
-  app.post("/api/auth/signout", (_req, res) => {
+  app.post("/api/auth/signout", (req, res) => {
     const identity = res.locals.identity;
     if (typeof res.locals.sessionJti === "string" && typeof res.locals.sessionExp === "number") {
       revokedTokens.set(res.locals.sessionJti, res.locals.sessionExp);
     }
+    res.setHeader(
+      "Set-Cookie",
+      `${SESSION_COOKIE_NAME}=; ${cookieAttributes(req, 0)}`
+    );
     res.json({ ok: true, authProvider: identity.authProvider });
   });
   app.get("/api/projects", (_req, res) => {

@@ -1094,7 +1094,7 @@ function App() {
       demo: boolean
       pinEnabled: boolean
     } | null>(null),
-    [sessionToken, setSessionToken] = useState<string | null>(null),
+    [authenticated, setAuthenticated] = useState(false),
     [signedOut, setSignedOut] = useState(false),
     [loginTheme, setLoginTheme] = useState<'dark' | 'light'>(() =>
       localStorage.lastTheme === 'light' ? 'light' : 'dark',
@@ -1127,26 +1127,44 @@ function App() {
     return () => window.clearTimeout(id)
   }, [])
 
-  // Determine authentication mode on mount
+  // Determine authentication mode and active session on mount
   useEffect(() => {
     let cancelled = false
-    fetch('/api/auth/mode')
-      .then((res) => (res.ok ? res.json() : { demo: true, pinEnabled: true }))
-      .then((mode: { demo?: boolean; pinEnabled?: boolean }) => {
-        if (cancelled) return
-        const resolved = {
-          demo: mode.demo !== false,
-          pinEnabled: mode.pinEnabled !== false,
-        }
-        setAuthMode(resolved)
-        if ((resolved.demo || resolved.pinEnabled) && !inMemoryAuthToken) {
-          setSignedOut(true)
-        }
-      })
+    fetch('/api/auth/mode', { headers: buildHeaders() })
+      .then((res) =>
+        res.ok
+          ? res.json()
+          : { demo: true, pinEnabled: true, authenticated: false },
+      )
+      .then(
+        (mode: {
+          demo?: boolean
+          pinEnabled?: boolean
+          authenticated?: boolean
+        }) => {
+          if (cancelled) return
+          const resolved = {
+            demo: mode.demo !== false,
+            pinEnabled: mode.pinEnabled !== false,
+          }
+          setAuthMode(resolved)
+          const hasSession = Boolean(mode.authenticated || inMemoryAuthToken)
+          if (hasSession) {
+            setAuthenticated(true)
+            setSignedOut(false)
+          } else if (resolved.demo || resolved.pinEnabled) {
+            setAuthenticated(false)
+            setSignedOut(true)
+          }
+        },
+      )
       .catch(() => {
         if (cancelled) return
         setAuthMode({ demo: true, pinEnabled: true })
-        if (!inMemoryAuthToken) setSignedOut(true)
+        if (!inMemoryAuthToken) {
+          setAuthenticated(false)
+          setSignedOut(true)
+        }
       })
     return () => {
       cancelled = true
@@ -1181,7 +1199,7 @@ function App() {
       ])
       if (projRes.status === 401) {
         inMemoryAuthToken = null
-        setSessionToken(null)
+        setAuthenticated(false)
         set(undefined)
         setAccount(undefined)
         setSignedOut(true)
@@ -1267,13 +1285,13 @@ function App() {
 
   useEffect(() => {
     if (!authMode || signedOut) return
-    if ((authMode.demo || authMode.pinEnabled) && !sessionToken) return
+    if ((authMode.demo || authMode.pinEnabled) && !authenticated) return
     void refresh()
     const t = setInterval(() => {
       void refresh()
     }, 60000)
     return () => clearInterval(t)
-  }, [authMode, signedOut, sessionToken, refresh])
+  }, [authMode, signedOut, authenticated, refresh])
 
   async function save(c: Command) {
     const res = await fetch('/api/projects', {
@@ -1330,7 +1348,7 @@ function App() {
     }
     inMemoryAuthToken = body.token
     pendingThemeSyncRef.current = loginTheme === 'light' ? 'Light' : 'Dark'
-    setSessionToken(body.token)
+    setAuthenticated(true)
     setSignedOut(false)
   }
 
@@ -1344,7 +1362,7 @@ function App() {
       // proceed with client sign-out cleanly
     }
     inMemoryAuthToken = null
-    setSessionToken(null)
+    setAuthenticated(false)
     set(undefined)
     setAccount(undefined)
     setSignedOut(true)

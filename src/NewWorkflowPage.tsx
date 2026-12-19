@@ -25,6 +25,11 @@ import {
   Lock,
   Check,
   AlertCircle,
+  X,
+  FileText,
+  Film,
+  Music,
+  Paperclip,
 } from 'lucide-react'
 import {
   type ApproverInfo,
@@ -145,6 +150,56 @@ function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function fileKindLabel(mime: string, name: string): string {
+  if (mime.startsWith('image/')) return 'Image'
+  if (mime === 'application/pdf' || name.toLowerCase().endsWith('.pdf')) {
+    return 'PDF'
+  }
+  if (mime.startsWith('video/')) return 'Video'
+  if (mime.startsWith('audio/')) return 'Audio'
+  return 'File'
+}
+
+function AttachmentThumb({ file }: { file: File }) {
+  const isImage = file.type.startsWith('image/')
+  const [thumbUrl, setThumbUrl] = useState('')
+
+  useEffect(() => {
+    if (!isImage) {
+      setThumbUrl('')
+      return
+    }
+    const url = URL.createObjectURL(file)
+    setThumbUrl(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file, isImage])
+
+  if (isImage && thumbUrl) {
+    return (
+      <img
+        className="nw-media-thumb"
+        src={thumbUrl}
+        alt={file.name}
+        referrerPolicy="no-referrer"
+      />
+    )
+  }
+
+  return (
+    <span className="nw-media-icon" aria-hidden="true">
+      {file.type === 'application/pdf' ? (
+        <FileText size={17} />
+      ) : file.type.startsWith('video/') ? (
+        <Film size={17} />
+      ) : file.type.startsWith('audio/') ? (
+        <Music size={17} />
+      ) : (
+        <Paperclip size={17} />
+      )}
+    </span>
+  )
 }
 
 export type WorkflowExtractionResult = {
@@ -1107,6 +1162,9 @@ export function NewWorkflowPage({
     )
   }
 
+  const totalMediaBytes = media.reduce((sum, item) => sum + item.size, 0)
+  const readyForReview = Boolean(form.title.trim() && form.brand.trim())
+
   return (
     <form
       className="nw-page"
@@ -1115,179 +1173,125 @@ export function NewWorkflowPage({
       noValidate
     >
       <div className="nw-topbar">
-        <button type="button" className="nw-back" onClick={back}>
-          <ArrowLeft size={16} />
-          <span>Back</span>
-        </button>
         <div className="nw-title-group">
           <h2>New Project</h2>
-          {hasContent && (
-            <span className="nw-draft-status">Text draft saved</span>
-          )}
+          <p className="nw-subtitle">
+            Capture a brief, attach proofs and launch
+          </p>
         </div>
+
+        <div className="nw-step-switch" role="tablist" aria-label="Project steps">
+          {['Capture', 'Identify', 'Review & Launch'].map((label, i) => {
+            const disabled = i === 2 && !readyForReview && step < 2
+            return (
+              <button
+                key={label}
+                type="button"
+                role="tab"
+                aria-selected={step === i}
+                disabled={disabled}
+                className={
+                  step === i ? 'active' : step > i ? 'done' : undefined
+                }
+                onClick={() => {
+                  if (!disabled) move(i)
+                }}
+              >
+                <span className="nw-step-index">0{i + 1}</span>
+                <span>{label}</span>
+              </button>
+            )
+          })}
+        </div>
+
         <div className="nw-topbar-right">
           {hasContent && (
-            <button
-              type="button"
-              className="nw-text-btn"
-              onClick={handleDiscard}
-            >
-              Discard
-            </button>
+            <>
+              <span className="nw-draft-status">Draft saved</span>
+              <button
+                type="button"
+                className="nw-text-btn"
+                onClick={handleDiscard}
+              >
+                Discard
+              </button>
+            </>
           )}
         </div>
       </div>
 
-      <div className="nw-main nw-flow">
-        <div className="nw-steps">
-          {['Capture', 'Identify', 'Review & Launch'].map((label, i) => (
-            <span key={label} aria-current={step === i ? 'step' : undefined}>
-              0{i + 1}　{label}
-            </span>
-          ))}
-        </div>
-        {step === 0 && (
-          <>
-            <h2>What are you working on?</h2>
-            {start && form.sku && (
-              <div className="nw-history">
-                {form.sku} · {form.title} ·{' '}
-                {form.supplier || 'Supplier unassigned'}
+      {step === 0 && (
+        <div className="nw-studio nw-studio-capture">
+          <section className="nw-card">
+            <div className="nw-card-head">
+              <div>
+                <h3>Brief &amp; Category</h3>
+                <p>Choose a workflow channel and paste or record your notes.</p>
               </div>
-            )}
-            <div className="nw-segmented">
-              {CHANNEL_OPTIONS.map((o) => (
-                <button
-                  key={o.label}
-                  type="button"
-                  aria-pressed={category === o.category}
-                  className={category === o.category ? 'active' : ''}
-                  onClick={() => updateField('artworkChannel', o.label)}
-                >
-                  {o.category === 'Misc' ? o.label : o.category}
-                </button>
-              ))}
             </div>
-            <div className="nw-field">
-              <label htmlFor="capture">✦　Capture request</label>
-              <div
-                className={
-                  'nw-capture-box' + (recording ? ' is-recording' : '')
-                }
-              >
-                <textarea
-                  ref={captureInputRef}
-                  id="capture"
-                  rows={6}
-                  placeholder="Paste a procurement email, scribble rough notes, or tap Record…"
-                  value={form.request}
-                  onChange={(e) => updateField('request', e.target.value)}
-                />
-                <button
-                  type="button"
-                  className={
-                    'nw-record-btn' + (recording ? ' is-recording' : '')
-                  }
-                  aria-pressed={recording}
-                  onClick={toggleRecording}
-                >
-                  {recording ? <Square size={12} /> : <Mic size={14} />}
-                  <span>{recording ? 'Stop' : 'Record'}</span>
-                </button>
-              </div>
-              {notice && (
-                <small className="nw-capture-note" role="status">
-                  {notice}
-                </small>
+            <div className="nw-card-body">
+              {start && form.sku && (
+                <div className="nw-history-inline">
+                  <strong>{form.sku}</strong>
+                  <span aria-hidden="true">·</span>
+                  <span>{form.title}</span>
+                  <span aria-hidden="true">·</span>
+                  <span>{form.supplier || 'Supplier unassigned'}</span>
+                </div>
               )}
-            </div>
-            <div
-              className={
-                'nw-drop ' +
-                (dragActive ? 'dragging ' : '') +
-                (file ? 'has-file' : '')
-              }
-              role="button"
-              tabIndex={0}
-              aria-label={
-                file
-                  ? `Attached file ${file.name}`
-                  : 'Drop or choose artwork file'
-              }
-              onClick={() => fileInputRef.current?.click()}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault()
-                  fileInputRef.current?.click()
-                }
-              }}
-              onDragOver={(e) => {
-                e.preventDefault()
-                setDragActive(true)
-              }}
-              onDragLeave={() => setDragActive(false)}
-              onDrop={handleDrop}
-            >
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                accept={mediaTypes.join(',')}
-                hidden
-                onChange={handleFileChange}
-              />
-              <div className="nw-drop-empty">
-                <Upload size={19} strokeWidth={1.7} />
-                <div>
-                  <strong>＋ Attach media &amp; proofs</strong>
-                  <span>
-                    PDF, JPG, PNG, WebP, MP4, WebM, MP3 or WAV · 8 MB total
-                  </span>
+              <div className="nw-segmented" role="group" aria-label="Category">
+                {CHANNEL_OPTIONS.map((o) => (
+                  <button
+                    key={o.label}
+                    type="button"
+                    aria-pressed={category === o.category}
+                    className={category === o.category ? 'active' : ''}
+                    onClick={() => updateField('artworkChannel', o.label)}
+                  >
+                    {o.category === 'Misc' ? o.label : o.category}
+                  </button>
+                ))}
+              </div>
+              <div className="nw-field nw-field-grow">
+                <div className="nw-label-row">
+                  <label htmlFor="capture">Request brief</label>
+                  {notice && (
+                    <small className="nw-capture-note" role="status">
+                      {notice}
+                    </small>
+                  )}
+                </div>
+                <div
+                  className={
+                    'nw-capture-box' + (recording ? ' is-recording' : '')
+                  }
+                >
+                  <textarea
+                    ref={captureInputRef}
+                    id="capture"
+                    rows={5}
+                    placeholder="Paste a procurement email, scribble rough notes, or tap Record…"
+                    value={form.request}
+                    onChange={(e) => updateField('request', e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className={
+                      'nw-record-btn' + (recording ? ' is-recording' : '')
+                    }
+                    aria-pressed={recording}
+                    onClick={toggleRecording}
+                  >
+                    {recording ? <Square size={12} /> : <Mic size={14} />}
+                    <span>{recording ? 'Stop' : 'Record'}</span>
+                  </button>
                 </div>
               </div>
             </div>
-            {fileError && (
-              <p className="nw-inline-err" role="alert">
-                <AlertCircle size={14} /> {fileError}
-              </p>
-            )}
-
-            {media.map((f, i) => (
-              <div className="nw-tools" key={i}>
-                <span>
-                  {f.name} · {formatBytes(f.size)}
-                </span>
-                <button
-                  type="button"
-                  className="nw-text-btn"
-                  onClick={() => {
-                    setMedia(media.filter((_, j) => j !== i))
-                    setFileError('')
-                  }}
-                >
-                  Remove
-                </button>
-              </div>
-            ))}
-            <div className="nw-field">
-              <label htmlFor="nw-link">External proof link (HTTPS)</label>
-              <input
-                id="nw-link"
-                type="url"
-                placeholder="https://..."
-                value={form.attachmentLink}
-                onChange={(e) => updateField('attachmentLink', e.target.value)}
-              />
-            </div>
-
-            <small>
-              Files stay in this session until launch. Reattach after reloading
-              a draft.
-            </small>
-            <div className="nw-tools">
+            <div className="nw-card-foot">
               <button
                 type="button"
-                className="nw-text-btn"
+                className="nw-ghost-btn"
                 onClick={() => move(1)}
               >
                 Enter manually →
@@ -1298,501 +1302,709 @@ export function NewWorkflowPage({
                 disabled={extracting}
                 onClick={identify}
               >
-                {extracting ? 'Extracting…' : 'Extract →'}
+                {extracting ? 'Extracting…' : 'Extract details →'}
               </button>
             </div>
-          </>
-        )}
-        {step === 1 && (
-          <>
-            <h2>Confirm the details</h2>
-            <small>
-              {!form.title.trim() || !form.brand.trim()
-                ? 'Required · ' +
-                  [!form.title.trim() && 'Title', !form.brand.trim() && 'Brand']
-                    .filter(Boolean)
-                    .join(' and ')
-                : 'Review extracted details before continuing.'}
-            </small>
-            {form.sku && (
-              <div className="nw-history">
-                {matched ? (
-                  <>
-                    <strong>
-                      Library match · {matched.company} · {matched.title}
-                    </strong>
+          </section>
+
+          <section className="nw-card nw-card-attachments">
+            <div className="nw-card-head">
+              <div>
+                <h3>Attachments &amp; Proof Links</h3>
+                <p>Keep artwork proofs, briefs, and external links together.</p>
+              </div>
+              <span className="nw-meta-count nw-tabular">
+                {media.length}/10 · {formatBytes(totalMediaBytes)} / 8 MB
+              </span>
+            </div>
+            <div className="nw-card-body">
+              <div
+                className={
+                  'nw-drop ' +
+                  (dragActive ? 'dragging ' : '') +
+                  (file ? 'has-file' : '')
+                }
+                role="button"
+                tabIndex={0}
+                aria-label={
+                  file
+                    ? `Attached file ${file.name}`
+                    : 'Drop or choose artwork file'
+                }
+                onClick={() => fileInputRef.current?.click()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    fileInputRef.current?.click()
+                  }
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  setDragActive(true)
+                }}
+                onDragLeave={() => setDragActive(false)}
+                onDrop={handleDrop}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept={mediaTypes.join(',')}
+                  hidden
+                  onChange={handleFileChange}
+                />
+                <div className="nw-drop-empty">
+                  <span className="nw-drop-badge" aria-hidden="true">
+                    <Upload size={18} strokeWidth={1.8} />
+                  </span>
+                  <div>
+                    <strong>Drop files, paste image, or browse</strong>
+                    <span>
+                      PDF, JPG, PNG, WebP, MP4, WebM, MP3, WAV · 8 MB max
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {fileError && (
+                <p className="nw-inline-err" role="alert">
+                  <AlertCircle size={14} />
+                  <span>{fileError}</span>
+                </p>
+              )}
+
+              <div className="nw-media-tray">
+                {media.length === 0 ? (
+                  <p className="nw-media-empty">
+                    No files attached yet. Drag proofs above or press Ctrl+V to
+                    paste artwork from your clipboard.
+                  </p>
+                ) : (
+                  <div className="nw-media-list">
+                    {media.map((f, i) => (
+                      <div className="nw-media-row" key={`${f.name}-${f.size}-${i}`}>
+                        <AttachmentThumb file={f} />
+                        <div className="nw-media-meta">
+                          <strong>{f.name}</strong>
+                          <span className="nw-tabular">
+                            {fileKindLabel(f.type, f.name)} · {formatBytes(f.size)}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          className="nw-icon-clear"
+                          aria-label={`Remove ${f.name}`}
+                          onClick={() => {
+                            setMedia(media.filter((_, j) => j !== i))
+                            setFileError('')
+                          }}
+                        >
+                          <X size={15} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+            <div className="nw-card-foot nw-card-foot-stack">
+              <div className="nw-field">
+                <label htmlFor="nw-link">External proof link (HTTPS)</label>
+                <input
+                  id="nw-link"
+                  type="url"
+                  placeholder="https://drive.google.com/…"
+                  value={form.attachmentLink}
+                  onChange={(e) =>
+                    updateField('attachmentLink', e.target.value)
+                  }
+                />
+              </div>
+              <small className="nw-field-hint">
+                Files stay attached in this session until launch.
+              </small>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {step === 1 && (
+        <div className="nw-studio nw-studio-identify">
+          <section className="nw-card">
+            <div className="nw-card-head">
+              <div>
+                <h3>Project Identity</h3>
+                <p>
+                  {!readyForReview
+                    ? 'Required: ' +
+                      [
+                        !form.title.trim() && 'Title',
+                        !form.brand.trim() && 'Brand',
+                      ]
+                        .filter(Boolean)
+                        .join(' and ')
+                    : 'Confirm core title, workflow path, and brand.'}
+                </p>
+              </div>
+            </div>
+            <div className="nw-card-body">
+              <div className="nw-field">
+                <label htmlFor="nw-title">Title</label>
+                <div className="nw-combo">
+                  <input
+                    ref={titleInputRef}
+                    id="nw-title"
+                    type="text"
+                    autoComplete="off"
+                    placeholder="e.g. Al Rai Corn Oil 1.8L Front Label"
+                    value={form.title}
+                    onChange={(e) => handleTitleChange(e.target.value)}
+                    onFocus={() => setTitleFocused(true)}
+                    onBlur={() => setTimeout(() => setTitleFocused(false), 140)}
+                  />
+                  {titleFocused && titleMatches.length > 0 && (
+                    <div className="nw-dropdown" role="listbox">
+                      {titleMatches.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className="nw-option"
+                          onMouseDown={(e) => {
+                            e.preventDefault()
+                            pickTitleHistory(p)
+                          }}
+                        >
+                          <strong>{p.title}</strong>
+                          <span>
+                            {[p.brand, p.category, p.sku]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="nw-field">
+                <span className="nw-label" id="nw-type-label">
+                  Workflow type
+                </span>
+                <div
+                  className="nw-segmented"
+                  role="radiogroup"
+                  aria-labelledby="nw-type-label"
+                >
+                  {WORKFLOW_OPTIONS.map((opt) => {
+                    const active = form.workflowType === opt.id
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={active ? 'active' : ''}
+                        onClick={() => selectWorkflowType(opt.id)}
+                      >
+                        {opt.short}
+                      </button>
+                    )
+                  })}
+                </div>
+                <span className="nw-field-hint">
+                  {activeType.hint} · {activeType.routeLabel}
+                </span>
+              </div>
+
+              <div className="nw-field">
+                <label htmlFor="nw-brand">Brand</label>
+                <div className="nw-combo">
+                  <input
+                    id="nw-brand"
+                    type="text"
+                    autoComplete="off"
+                    placeholder="Select or type brand (e.g. AL RAI, ZAIN)"
+                    value={form.brand}
+                    onChange={(e) => handleBrandChange(e.target.value, true)}
+                    onFocus={() => setBrandFocused(true)}
+                    onBlur={() => setTimeout(() => setBrandFocused(false), 140)}
+                  />
+                  {brandFocused && brandMatches.length > 0 && (
+                    <div className="nw-dropdown" role="listbox">
+                      {brandMatches.map((b) => (
+                        <button
+                          key={b}
+                          type="button"
+                          className="nw-option"
+                          onMouseDown={(e) => {
+                            e.preventDefault()
+                            handleBrandChange(b, true)
+                            setBrandFocused(false)
+                          }}
+                        >
+                          <strong>{b}</strong>
+                          <span>
+                            {projects.find(
+                              (p) => p.brand.toLowerCase() === b.toLowerCase(),
+                            )?.company || 'Preset brand'}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {hintNote && (
+                <div className="nw-attribution" role="status">
+                  <Check size={14} />
+                  <span>{hintNote}</span>
+                  {undoSnapshot && (
                     <button
                       type="button"
-                      className="nw-text-btn"
-                      onClick={() =>
-                        setForm({ ...form, ...productFields(matched) })
-                      }
+                      className="nw-inline-link"
+                      onClick={handleUndoInference}
                     >
-                      Use product details
+                      Undo
                     </button>
-                  </>
-                ) : matches.length > 1 ? (
-                  'Select a company to match this SKU'
-                ) : (
-                  'No matching SKU in Library'
-                )}
-                {form.supplier && (
-                  <p>
-                    {form.supplier} ·{' '}
-                    {supplierHistory.length
-                      ? 'Recent submissions'
-                      : 'No previous submissions for this SKU'}
-                  </p>
-                )}
-                {supplierHistory.slice(0, 4).map((s) => (
-                  <p key={s.p.id + '-' + s.item}>
-                    {stages[s.stage]} · V{s.number} · {date(s.at)} · {s.status}
-                  </p>
-                ))}
-                {lastVersion > 0 && (
-                  <button
-                    type="button"
-                    className="nw-text-btn"
-                    onClick={() =>
-                      updateField('stageVersion', 'v.' + (lastVersion + 1))
+                  )}
+                </div>
+              )}
+
+              <div className="nw-grid-2">
+                <div className="nw-field">
+                  <label htmlFor="nw-channel">Channel</label>
+                  <select
+                    id="nw-channel"
+                    value={form.artworkChannel}
+                    onChange={(e) =>
+                      updateField('artworkChannel', e.target.value)
                     }
                   >
-                    Use next version · v.{lastVersion + 1}
-                  </button>
-                )}
-              </div>
-            )}
-            {/* 2. Title with smart history suggestions */}
-            <div className="nw-field">
-              <label htmlFor="nw-title">Title</label>
-              <div className="nw-combo">
-                <input
-                  ref={titleInputRef}
-                  id="nw-title"
-                  type="text"
-                  autoComplete="off"
-                  placeholder="e.g. Al Rai Corn Oil 1.8L Front Label"
-                  value={form.title}
-                  onChange={(e) => handleTitleChange(e.target.value)}
-                  onFocus={() => setTitleFocused(true)}
-                  onBlur={() => setTimeout(() => setTitleFocused(false), 140)}
-                />
-                {titleFocused && titleMatches.length > 0 && (
-                  <div className="nw-dropdown" role="listbox">
-                    {titleMatches.map((p) => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className="nw-option"
-                        onMouseDown={(e) => {
-                          e.preventDefault()
-                          pickTitleHistory(p)
-                        }}
-                      >
-                        <strong>{p.title}</strong>
-                        <span>
-                          {[p.brand, p.category, p.sku]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </span>
-                      </button>
+                    {CHANNEL_OPTIONS.map((c) => (
+                      <option key={c.label} value={c.label}>
+                        {c.label}
+                      </option>
                     ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* 3. Workflow type 4-way segmented control */}
-            <div className="nw-field">
-              <span className="nw-label" id="nw-type-label">
-                Type
-              </span>
-              <div
-                className="nw-segmented"
-                role="radiogroup"
-                aria-labelledby="nw-type-label"
-              >
-                {WORKFLOW_OPTIONS.map((opt) => {
-                  const active = form.workflowType === opt.id
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      className={active ? 'active' : ''}
-                      onClick={() => selectWorkflowType(opt.id)}
+                  </select>
+                </div>
+                <div className="nw-field">
+                  <label htmlFor="submission">Submission type</label>
+                  {form.workflowType === 'artwork' ? (
+                    <select
+                      id="submission"
+                      value={form.artworkSubtype}
+                      onChange={(e) =>
+                        updateField(
+                          'artworkSubtype',
+                          e.target.value as DraftState['artworkSubtype'],
+                        )
+                      }
                     >
-                      {opt.short}
-                    </button>
-                  )
-                })}
-              </div>
-              <span className="nw-field-hint">
-                {activeType.hint} · {activeType.routeLabel}
-              </span>
-            </div>
-
-            {/* 4. Brand combobox */}
-            <div className="nw-field">
-              <label htmlFor="nw-brand">Brand</label>
-              <div className="nw-combo">
-                <input
-                  id="nw-brand"
-                  type="text"
-                  autoComplete="off"
-                  placeholder="Select or type brand (e.g. AL RAI, ZAIN)"
-                  value={form.brand}
-                  onChange={(e) => handleBrandChange(e.target.value, true)}
-                  onFocus={() => setBrandFocused(true)}
-                  onBlur={() => setTimeout(() => setBrandFocused(false), 140)}
-                />
-                {brandFocused && brandMatches.length > 0 && (
-                  <div className="nw-dropdown" role="listbox">
-                    {brandMatches.map((b) => (
-                      <button
-                        key={b}
-                        type="button"
-                        className="nw-option"
-                        onMouseDown={(e) => {
-                          e.preventDefault()
-                          handleBrandChange(b, true)
-                          setBrandFocused(false)
-                        }}
-                      >
-                        <strong>{b}</strong>
-                        <span>
-                          {projects.find(
-                            (p) => p.brand.toLowerCase() === b.toLowerCase(),
-                          )?.company || 'Preset brand'}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
+                      <option>New</option>
+                      <option>Modify</option>
+                    </select>
+                  ) : (
+                    <select
+                      id="submission"
+                      value={form.proofSubtype}
+                      onChange={(e) =>
+                        updateField(
+                          'proofSubtype',
+                          e.target.value as DraftState['proofSubtype'],
+                        )
+                      }
+                    >
+                      <option>New</option>
+                      <option>Revision</option>
+                    </select>
+                  )}
+                </div>
               </div>
             </div>
+          </section>
 
-            {/* Subtle attribution line (unboxed, zero pills) */}
-            {hintNote && (
-              <div className="nw-attribution" role="status">
-                <Check size={14} />
-                <span>{hintNote}</span>
-                {undoSnapshot && (
-                  <button
-                    type="button"
-                    className="nw-inline-link"
-                    onClick={handleUndoInference}
-                  >
-                    Undo
-                  </button>
-                )}
+          <section className="nw-card">
+            <div className="nw-card-head">
+              <div>
+                <h3>Production Specs &amp; Supplier</h3>
+                <p>SKU, pack size, supplier, and deliverable details.</p>
               </div>
-            )}
-
-            <div className="nw-field">
-              <label htmlFor="submission">Submission type</label>
-              {form.workflowType === 'artwork' ? (
-                <select
-                  id="submission"
-                  value={form.artworkSubtype}
-                  onChange={(e) =>
-                    updateField(
-                      'artworkSubtype',
-                      e.target.value as DraftState['artworkSubtype'],
-                    )
-                  }
+              {touchedSet.size > 0 && (
+                <button
+                  type="button"
+                  className="nw-reset-btn"
+                  onClick={handleResetInferred}
                 >
-                  <option>New</option>
-                  <option>Modify</option>
-                </select>
-              ) : (
-                <select
-                  id="submission"
-                  value={form.proofSubtype}
-                  onChange={(e) =>
-                    updateField(
-                      'proofSubtype',
-                      e.target.value as DraftState['proofSubtype'],
-                    )
-                  }
-                >
-                  <option>New</option>
-                  <option>Revision</option>
-                </select>
+                  <RotateCcw size={13} />
+                  <span>Reset</span>
+                </button>
               )}
             </div>
-            <div className="nw-grid-2">
-              <div className="nw-field">
-                <label htmlFor="nw-channel">Channel</label>
-                <select
-                  id="nw-channel"
-                  value={form.artworkChannel}
-                  onChange={(e) =>
-                    updateField('artworkChannel', e.target.value)
-                  }
-                >
-                  {CHANNEL_OPTIONS.map((c) => (
-                    <option key={c.label} value={c.label}>
-                      {c.label}
-                    </option>
+            <div className="nw-card-body">
+              {form.sku && (
+                <div className="nw-history">
+                  <div className="nw-history-top">
+                    {matched ? (
+                      <>
+                        <strong>
+                          Library match · {matched.company} · {matched.title}
+                        </strong>
+                        <button
+                          type="button"
+                          className="nw-inline-link"
+                          onClick={() =>
+                            setForm({ ...form, ...productFields(matched) })
+                          }
+                        >
+                          Use product details
+                        </button>
+                      </>
+                    ) : matches.length > 1 ? (
+                      <span>Select a company to match this SKU</span>
+                    ) : (
+                      <span>No matching SKU in Library</span>
+                    )}
+                  </div>
+                  {form.supplier && (
+                    <p>
+                      {form.supplier} ·{' '}
+                      {supplierHistory.length
+                        ? 'Recent submissions'
+                        : 'No previous submissions for this SKU'}
+                    </p>
+                  )}
+                  {supplierHistory.slice(0, 3).map((s) => (
+                    <p key={s.p.id + '-' + s.item}>
+                      {stages[s.stage]} · V{s.number} · {date(s.at)} ·{' '}
+                      {s.status}
+                    </p>
                   ))}
-                </select>
+                  {lastVersion > 0 && (
+                    <button
+                      type="button"
+                      className="nw-inline-link"
+                      onClick={() =>
+                        updateField('stageVersion', 'v.' + (lastVersion + 1))
+                      }
+                    >
+                      Use next version · v.{lastVersion + 1}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="nw-grid-2">
+                <div className="nw-field">
+                  <label htmlFor="nw-company">Company</label>
+                  <input
+                    id="nw-company"
+                    list="nw-company-list"
+                    placeholder="e.g. Zad Holding"
+                    value={form.company}
+                    onChange={(e) => updateField('company', e.target.value)}
+                  />
+                  <datalist id="nw-company-list">
+                    {knownCompanies.map((c) => (
+                      <option key={c} value={c} />
+                    ))}
+                  </datalist>
+                </div>
+                <div className="nw-field">
+                  <label htmlFor="nw-prodcat">Product line</label>
+                  <input
+                    id="nw-prodcat"
+                    list="nw-prodcat-list"
+                    placeholder="e.g. Cooking Oil"
+                    value={form.productCategory}
+                    onChange={(e) =>
+                      updateField('productCategory', e.target.value)
+                    }
+                  />
+                  <datalist id="nw-prodcat-list">
+                    {PRODUCT_CATEGORY_PRESETS.map((c) => (
+                      <option key={c} value={c} />
+                    ))}
+                  </datalist>
+                </div>
               </div>
-              <div className="nw-field">
-                <label htmlFor="nw-company">Company</label>
-                <input
-                  id="nw-company"
-                  list="nw-company-list"
-                  placeholder="e.g. Zad Holding"
-                  value={form.company}
-                  onChange={(e) => updateField('company', e.target.value)}
-                />
-                <datalist id="nw-company-list">
-                  {knownCompanies.map((c) => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
+
+              <div className="nw-grid-3">
+                <div className="nw-field">
+                  <datalist id="library-skus">
+                    {directory.products.map((p) => (
+                      <option key={p.id} value={p.sku}>
+                        {p.company} · {p.title}
+                      </option>
+                    ))}
+                  </datalist>
+                  <label htmlFor="nw-sku">SKU / Code</label>
+                  <input
+                    id="nw-sku"
+                    list="library-skus"
+                    className="nw-tabular"
+                    placeholder="Optional"
+                    value={form.sku}
+                    onChange={(e) => updateField('sku', e.target.value)}
+                  />
+                </div>
+                <div className="nw-field">
+                  <label htmlFor="nw-pack">Pack size</label>
+                  <input
+                    id="nw-pack"
+                    list="nw-pack-list"
+                    placeholder="e.g. 500 ml"
+                    value={form.packSize}
+                    onChange={(e) => updateField('packSize', e.target.value)}
+                  />
+                  <datalist id="nw-pack-list">
+                    {PACK_SIZE_PRESETS.map((s) => (
+                      <option key={s} value={s} />
+                    ))}
+                  </datalist>
+                </div>
+                <div className="nw-field">
+                  <label htmlFor="nw-version">Version</label>
+                  <input
+                    id="nw-version"
+                    className="nw-tabular"
+                    placeholder="v.1"
+                    value={form.stageVersion}
+                    onChange={(e) =>
+                      updateField('stageVersion', e.target.value)
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="nw-grid-2">
+                <div className="nw-field">
+                  <label htmlFor="nw-supplier">Supplier</label>
+                  <input
+                    id="nw-supplier"
+                    list="nw-supplier-list"
+                    placeholder="Optional"
+                    value={form.supplier}
+                    onChange={(e) => updateField('supplier', e.target.value)}
+                  />
+                  <datalist id="nw-supplier-list">
+                    {knownSuppliers.map((s) => (
+                      <option key={s} value={s} />
+                    ))}
+                  </datalist>
+                </div>
+                <div className="nw-field">
+                  <label htmlFor="nw-deliverables">Deliverables</label>
+                  <input
+                    id="nw-deliverables"
+                    placeholder="Default: Master artwork"
+                    value={form.deliverables}
+                    onChange={(e) =>
+                      updateField('deliverables', e.target.value)
+                    }
+                  />
+                </div>
               </div>
             </div>
-
-            <div className="nw-grid-3">
-              <div className="nw-field">
-                <datalist id="library-skus">
-                  {directory.products.map((p) => (
-                    <option key={p.id} value={p.sku}>
-                      {p.company} · {p.title}
-                    </option>
-                  ))}
-                </datalist>
-                <label htmlFor="nw-sku">SKU / Code</label>
-                <input
-                  id="nw-sku"
-                  list="library-skus"
-                  className="nw-tabular"
-                  placeholder="Optional"
-                  value={form.sku}
-                  onChange={(e) => updateField('sku', e.target.value)}
-                />
-              </div>
-              <div className="nw-field">
-                <label htmlFor="nw-pack">Pack size</label>
-                <input
-                  id="nw-pack"
-                  list="nw-pack-list"
-                  placeholder="e.g. 500 ml"
-                  value={form.packSize}
-                  onChange={(e) => updateField('packSize', e.target.value)}
-                />
-                <datalist id="nw-pack-list">
-                  {PACK_SIZE_PRESETS.map((s) => (
-                    <option key={s} value={s} />
-                  ))}
-                </datalist>
-              </div>
-              <div className="nw-field">
-                <label htmlFor="nw-version">Version</label>
-                <input
-                  id="nw-version"
-                  className="nw-tabular"
-                  placeholder="v.1"
-                  value={form.stageVersion}
-                  onChange={(e) => updateField('stageVersion', e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="nw-grid-2">
-              <div className="nw-field">
-                <label htmlFor="nw-supplier">Supplier</label>
-                <input
-                  id="nw-supplier"
-                  list="nw-supplier-list"
-                  placeholder="Optional"
-                  value={form.supplier}
-                  onChange={(e) => updateField('supplier', e.target.value)}
-                />
-                <datalist id="nw-supplier-list">
-                  {knownSuppliers.map((s) => (
-                    <option key={s} value={s} />
-                  ))}
-                </datalist>
-              </div>
-              <div className="nw-field">
-                <label htmlFor="nw-prodcat">Product line</label>
-                <input
-                  id="nw-prodcat"
-                  list="nw-prodcat-list"
-                  placeholder="e.g. Cooking Oil"
-                  value={form.productCategory}
-                  onChange={(e) =>
-                    updateField('productCategory', e.target.value)
-                  }
-                />
-                <datalist id="nw-prodcat-list">
-                  {PRODUCT_CATEGORY_PRESETS.map((c) => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
-              </div>
-            </div>
-
-            <div className="nw-field">
-              <label htmlFor="nw-deliverables">Deliverables</label>
-              <input
-                id="nw-deliverables"
-                placeholder="Comma-separated (default: Master artwork)"
-                value={form.deliverables}
-                onChange={(e) => updateField('deliverables', e.target.value)}
-              />
-            </div>
-
-            {touchedSet.size > 0 && (
+            <div className="nw-card-foot">
               <button
                 type="button"
-                className="nw-reset-btn"
-                onClick={handleResetInferred}
+                className="nw-ghost-btn"
+                onClick={() => move(0)}
               >
-                <RotateCcw size={13} />
-                <span>Reset smart defaults</span>
+                ← Back
               </button>
-            )}
+              <button
+                type="button"
+                className="nw-launch-btn"
+                disabled={!readyForReview}
+                onClick={() => move(2)}
+              >
+                Continue →
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
 
-            <button
-              type="button"
-              className="nw-launch-btn"
-              disabled={!form.title.trim() || !form.brand.trim()}
-              onClick={() => move(2)}
-            >
-              Continue →
-            </button>
-          </>
-        )}
-        {step === 2 && (
-          <>
-            <h2>Review &amp; Launch</h2>
-            <div className="nw-history">
-              <strong>
-                {form.title} · {form.brand}
-              </strong>
-              <p>
-                {category} · {activeType.label} · {form.stageVersion} ·{' '}
-                {form.supplier}
-              </p>
-              <p>
-                {routeText} · Due {dueDisplay} (Qatar)
-              </p>
-              {previewUrl && (
-                <img width="72" src={previewUrl} alt="First attachment" />
+      {step === 2 && (
+        <div className="nw-studio nw-studio-review">
+          <section className="nw-card">
+            <div className="nw-card-head">
+              <div>
+                <h3>Schedule, Reviewers &amp; Notes</h3>
+                <p>Set SLA urgency, target deadline, and review departments.</p>
+              </div>
+            </div>
+            <div className="nw-card-body">
+              <div className="nw-field">
+                <span className="nw-label">Priority &amp; SLA</span>
+                <div className="nw-segmented nw-segmented-3">
+                  {(['Normal', 'High', 'Urgent'] as PriorityLevel[]).map(
+                    (lvl) => (
+                      <button
+                        key={lvl}
+                        type="button"
+                        aria-pressed={form.priority === lvl}
+                        className={form.priority === lvl ? 'active' : ''}
+                        onClick={() => selectPriority(lvl)}
+                      >
+                        {lvl} · {prioritySlaHours(lvl)}h
+                      </button>
+                    ),
+                  )}
+                </div>
+              </div>
+
+              <div className="nw-grid-2">
+                <div className="nw-field">
+                  <label htmlFor="nw-received">Received</label>
+                  <input
+                    id="nw-received"
+                    className="nw-tabular"
+                    type="datetime-local"
+                    step="1"
+                    value={form.receivedAt}
+                    onChange={(e) => updateField('receivedAt', e.target.value)}
+                  />
+                </div>
+                <div className="nw-field">
+                  <label htmlFor="nw-deadline">Deadline</label>
+                  <input
+                    id="nw-deadline"
+                    className="nw-tabular"
+                    type="datetime-local"
+                    step="1"
+                    value={form.deadlineAt}
+                    onChange={(e) => updateField('deadlineAt', e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="nw-field">
+                <span className="nw-label">
+                  {form.workflowType === 'artwork'
+                    ? 'Review departments (after Design upload)'
+                    : 'Parallel review departments'}
+                </span>
+                <div className="nw-dept-grid">
+                  {REVIEWABLE_DEPTS.map((dept) => {
+                    const active = form.selectedDepts.includes(dept)
+                    return (
+                      <button
+                        key={dept}
+                        type="button"
+                        aria-pressed={active}
+                        className={active ? 'active' : ''}
+                        onClick={() => toggleDept(dept)}
+                      >
+                        <span>{dept}</span>
+                        <small>{form.approvers[dept]?.userName}</small>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div className="nw-field nw-field-grow">
+                <label htmlFor="nw-remarks">Brief / notes</label>
+                <textarea
+                  id="nw-remarks"
+                  rows={2}
+                  placeholder="Pantone check, barcode update, Arabic panel notes..."
+                  value={form.remarks}
+                  onChange={(e) => updateField('remarks', e.target.value)}
+                />
+              </div>
+            </div>
+          </section>
+
+          <section className="nw-card nw-summary-card">
+            <div className="nw-summary-preview">
+              {previewUrl ? (
+                <img
+                  src={previewUrl}
+                  alt={file?.name || 'Attached proof'}
+                  referrerPolicy="no-referrer"
+                />
+              ) : (
+                <div className="nw-summary-fallback">
+                  <Paperclip size={22} strokeWidth={1.6} />
+                  <span>
+                    {media.length
+                      ? `${media.length} ${media.length === 1 ? 'file' : 'files'} ready to attach`
+                      : 'No visual artwork preview attached'}
+                  </span>
+                </div>
               )}
-              <p>
-                Media &amp; proofs ·{' '}
-                {media.map((f) => f.name).join(' · ') || 'No files attached'}
-              </p>
-              {form.attachmentLink}
             </div>
-            <div className="nw-field">
-              <span className="nw-label">Priority & SLA</span>
-              <div className="nw-segmented nw-segmented-3">
-                {(['Normal', 'High', 'Urgent'] as PriorityLevel[]).map(
-                  (lvl) => (
-                    <button
-                      key={lvl}
-                      type="button"
-                      aria-pressed={form.priority === lvl}
-                      className={form.priority === lvl ? 'active' : ''}
-                      onClick={() => selectPriority(lvl)}
-                    >
-                      {lvl} · {prioritySlaHours(lvl)}h
-                    </button>
-                  ),
+            <div className="nw-card-body">
+              <div className="nw-summary-title">
+                <h3>{form.title.trim() || 'Untitled project'}</h3>
+                <p>
+                  {[form.brand.trim(), category, activeType.short]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </p>
+              </div>
+              <dl className="nw-facts">
+                <div>
+                  <dt>Route</dt>
+                  <dd>{routeText}</dd>
+                </div>
+                <div>
+                  <dt>Due (Qatar)</dt>
+                  <dd className="nw-tabular">{dueDisplay}</dd>
+                </div>
+                <div>
+                  <dt>Version</dt>
+                  <dd className="nw-tabular">{form.stageVersion || 'v.1'}</dd>
+                </div>
+                {form.supplier.trim() && (
+                  <div>
+                    <dt>Supplier</dt>
+                    <dd>{form.supplier.trim()}</dd>
+                  </div>
                 )}
-              </div>
+                <div>
+                  <dt>Attachments</dt>
+                  <dd>
+                    {media.length
+                      ? media.map((f) => f.name).join(', ')
+                      : 'None'}
+                  </dd>
+                </div>
+                {form.attachmentLink.trim() && (
+                  <div>
+                    <dt>Proof link</dt>
+                    <dd>{form.attachmentLink.trim()}</dd>
+                  </div>
+                )}
+              </dl>
+              {error && (
+                <p className="nw-summary-err" role="alert">
+                  <AlertCircle size={15} />
+                  <span>{error}</span>
+                </p>
+              )}
             </div>
-
-            <div className="nw-grid-2">
-              <div className="nw-field">
-                <label htmlFor="nw-received">Received</label>
-                <input
-                  id="nw-received"
-                  className="nw-tabular"
-                  type="datetime-local"
-                  step="1"
-                  value={form.receivedAt}
-                  onChange={(e) => updateField('receivedAt', e.target.value)}
-                />
-              </div>
-              <div className="nw-field">
-                <label htmlFor="nw-deadline">Deadline</label>
-                <input
-                  id="nw-deadline"
-                  className="nw-tabular"
-                  type="datetime-local"
-                  step="1"
-                  value={form.deadlineAt}
-                  onChange={(e) => updateField('deadlineAt', e.target.value)}
-                />
-              </div>
+            <div className="nw-card-foot">
+              <button
+                type="button"
+                disabled={busy}
+                className="nw-ghost-btn"
+                onClick={() => move(1)}
+              >
+                ← Back
+              </button>
+              <button type="submit" className="nw-launch-btn" disabled={busy}>
+                {busy ? 'Launching…' : 'Launch workflow'}
+              </button>
             </div>
-
-            <div className="nw-field">
-              <span className="nw-label">
-                {form.workflowType === 'artwork'
-                  ? 'Review departments (after Design upload)'
-                  : 'Parallel review departments'}
-              </span>
-              <div className="nw-dept-grid">
-                {REVIEWABLE_DEPTS.map((dept) => {
-                  const active = form.selectedDepts.includes(dept)
-                  return (
-                    <button
-                      key={dept}
-                      type="button"
-                      aria-pressed={active}
-                      className={active ? 'active' : ''}
-                      onClick={() => toggleDept(dept)}
-                    >
-                      <span>{dept}</span>
-                      <small>{form.approvers[dept]?.userName}</small>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            <div className="nw-field">
-              <label htmlFor="nw-remarks">Brief / notes</label>
-              <textarea
-                id="nw-remarks"
-                rows={3}
-                placeholder="Pantone check, barcode update, Arabic panel notes..."
-                value={form.remarks}
-                onChange={(e) => updateField('remarks', e.target.value)}
-              />
-            </div>
-            {error && (
-              <p className="nw-summary-err" role="alert">
-                <AlertCircle size={15} />
-                <span>{error}</span>
-              </p>
-            )}
-
-            <button type="submit" className="nw-launch-btn" disabled={busy}>
-              {busy ? 'Launching…' : 'Launch workflow'}
-            </button>
-          </>
-        )}
-        {step > 0 && (
-          <button
-            type="button"
-            disabled={busy}
-            className="nw-ghost-btn"
-            onClick={() => move(step - 1)}
-          >
-            ← Back
-          </button>
-        )}
-      </div>
+          </section>
+        </div>
+      )}
     </form>
   )
 }

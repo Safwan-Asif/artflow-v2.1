@@ -3894,13 +3894,32 @@ aside nav a.nav-create.selected .nav-create-badge {
 [data-theme='light'] aside nav a.nav-create.selected .nav-create-badge {
   color: #ffffff;
 }
-aside nav a.nav-create.selected {
-  background: transparent !important;
+aside nav a.nav-create.selected:not(.sb-create) {
+  background: transparent;
   box-shadow: none;
 }
 .workspace-new > main {
   padding: 0;
   max-width: none;
+}
+@media (min-width: 900px) and (min-height: 640px) {
+  .workspace-new {
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .workspace-new > .top {
+    flex: none;
+  }
+  .workspace-new > main {
+    flex: 1 1 0;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
 }
 .lib-title {
   display: flex;
