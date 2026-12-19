@@ -1447,7 +1447,7 @@ export function SignedOutScreen({
                       pattern="[0-9]*"
                       autoComplete="off"
                       aria-label={`PIN digit ${idx + 1} of 4`}
-                      maxLength={4}
+                      maxLength={1}
                       value={d}
                       disabled={busy}
                       className={
