@@ -1,3 +1,14 @@
+export const mediaTypes = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'application/pdf',
+  'video/mp4',
+  'video/webm',
+  'audio/mpeg',
+  'audio/wav',
+  'audio/webm',
+]
 export const categories = ['Labels', 'Branding', 'POSM', 'Misc'] as const
 export const departments = [
   'Design',
@@ -68,6 +79,7 @@ export type WorkflowMeta = {
   referenceCode: string
   selectedReviewDepts: Owner[]
   assignedApprovers?: Partial<Record<Owner, ApproverInfo>>
+  additionalAttachments?: { id: string; name: string }[]
   attachmentId?: string
   attachmentFileName?: string
   attachmentLink?: string
@@ -104,6 +116,7 @@ export type Command = {
   owners?: Owner[]
   file?: string
   thumb?: string
+  additionalFiles?: { name: string; data: string }[]
   meta?: Partial<WorkflowMeta>
 }
 export function current(item: Item) {
@@ -256,6 +269,20 @@ export function apply(
       cylinder_proof: 'Cylinder Proof',
     }
     const isParallelProof = !!wfType && wfType !== 'artwork'
+    if (c.additionalFiles !== undefined) {
+      requireValid(
+        Array.isArray(c.additionalFiles) &&
+          c.additionalFiles.length <= 9 &&
+          (!c.additionalFiles.length || (wfType && c.file)) &&
+          c.additionalFiles.every(
+            (f) =>
+              typeof f.name === 'string' &&
+              f.name.trim() &&
+              typeof f.data === 'string',
+          ),
+        'Invalid workflow attachments',
+      )
+    }
     const sharedFileId = wfType && c.file ? crypto.randomUUID() : undefined
     const p: Project = {
       id,
@@ -315,6 +342,10 @@ export function apply(
               referenceCode,
               selectedReviewDepts: depts,
               assignedApprovers: meta?.assignedApprovers,
+              additionalAttachments: c.additionalFiles?.map((f) => ({
+                id: crypto.randomUUID(),
+                name: f.name,
+              })),
               attachmentId: sharedFileId,
               attachmentFileName: meta?.attachmentFileName,
               attachmentLink: meta?.attachmentLink,

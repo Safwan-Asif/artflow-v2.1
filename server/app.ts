@@ -4,6 +4,7 @@ import { dirname } from 'node:path'
 import { timingSafeEqual } from 'node:crypto'
 import {
   apply,
+  mediaTypes,
   current,
   requireValid,
   type User,
@@ -344,11 +345,11 @@ export async function createApp(options: AppOptions = {}) {
 
   function storeFile(id: string, data: string, thumb = false) {
     const match =
-      /^data:(image\/(?:jpeg|png|webp)|application\/pdf);base64,([\w+/=]+)$/.exec(
+      /^data:([a-z]+\/[a-z0-9]+);base64,([\w+/=]+)$/.exec(
         data,
       )
     requireValid(
-      match && (!thumb || match[1] === 'image/jpeg'),
+      match && mediaTypes.includes(match[1]) && (!thumb || match[1] === 'image/jpeg'),
       'Invalid file type',
     )
     const bytes = Buffer.from(match[2], 'base64')
@@ -357,6 +358,7 @@ export async function createApp(options: AppOptions = {}) {
       'Invalid file size',
     )
     store.saveFile(id, match[1], bytes)
+    return bytes.length
   }
 
   const jsonBody = express.json({ limit: '12mb' })
@@ -384,7 +386,13 @@ export async function createApp(options: AppOptions = {}) {
               ? current(p.items[c.item!])?.file
               : p.workflow?.attachmentId
           if (!id) throw new Error('Attachment requires a workflow or proof')
-          storeFile(id, c.file)
+          let size = storeFile(id, c.file)
+          if (c.kind === 'create') {
+            p.workflow?.additionalAttachments?.forEach(({id}, i) => {
+              size += storeFile(id, c.additionalFiles![i].data)
+            })
+            requireValid(size <= 8 * 1024 * 1024, 'Maximum total attachment size is 8 MB')
+          }
           if (c.thumb) storeFile(id + '-thumb', c.thumb, true)
         }
         store.saveProject(p)

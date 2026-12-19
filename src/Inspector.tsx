@@ -240,6 +240,11 @@ export function Inspector({
                 {p.workflow.attachmentFileName || 'Open workflow attachment'}
               </a>
             )}
+          {p.workflow?.additionalAttachments?.map(({id,name}) => (
+            <a key={id} href={'/api/files/' + id} target="_blank" rel="noreferrer">
+              <FileText size={16} />{name}
+            </a>
+          ))}
           {p.workflow?.attachmentLink?.startsWith('https://') ? (
             <a
               href={p.workflow.attachmentLink}
