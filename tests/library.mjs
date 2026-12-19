@@ -1,0 +1,214 @@
+import { chromium } from 'playwright-core'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+const server = spawn(process.execPath, ['server/index.ts', '--dev'], {
+  env: { ...process.env, HOST: '127.0.0.1', PORT: '5237' },
+  stdio: ['ignore', 'pipe', 'inherit'],
+})
+const browser = await chromium.launch({
+  executablePath: '/usr/bin/chromium',
+  args: ['--no-sandbox', '--no-proxy-server'],
+})
+try {
+  const p = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const errors = []
+  p.on('pageerror', (e) => errors.push(e.message))
+  p.setDefaultTimeout(5000)
+  const url = 'http://127.0.0.1:5237/library'
+  for (let i = 0; i < 60; i++) {
+    try {
+      if ((await fetch(url)).ok) break
+    } catch {}
+    await new Promise((r) => setTimeout(r, 150))
+  }
+  await p.goto(url)
+  const first = (s) => p.locator(s).first()
+  const btn = (name) => p.getByRole('button', { name, exact: true })
+  await first('.lib-summary').waitFor()
+  assert.equal(await btn('Register SKU').count(), 0)
+  await first('.lib-summary').click()
+  await first('.lib-stages button:enabled').click()
+  await p.locator('dialog.drawer').waitFor()
+  await p.keyboard.press('Escape')
+  await p.locator('.lib-toggle button').last().click()
+  await p.getByText('Supplier directory', { exact: true }).waitFor()
+  assert.equal(await btn('Register Supplier').count(), 0)
+  await first('.lib-summary').click()
+  await first('.lib-linked').waitFor()
+  assert.equal(await p.locator('.lib-form').count(), 0)
+  await p.evaluate(() => (sessionStorage.demoRole = 'Marketing'))
+  await p.reload()
+  await btn('Register SKU').waitFor()
+  await p.getByLabel('Search library').fill('FGFCR013')
+  await first('.lib-summary').click()
+  assert.equal(await p.locator('.lib-journey').count(), 2)
+  const preview = async (name) => {
+    if (!process.env.LIB_PREVIEW) return
+    await p.evaluate(() => {
+      document.documentElement.dataset.theme = 'dark'
+      window.scrollTo(0, 0)
+    })
+    await p.waitForTimeout(400)
+    await p.screenshot({ path: process.env.LIB_PREVIEW + '/' + name + '.png' })
+  }
+  await preview('Library-Products')
+  await p.setViewportSize({ width: 390, height: 844 })
+  const filters = p.locator('.lib-filter-toggle')
+  await filters.click()
+  await p.getByLabel('All companies').selectOption('QFI')
+  await filters.click()
+  assert.match(await filters.innerText(), /1/)
+  await filters.click()
+  await btn('Reset').click()
+  await filters.click()
+  await p.getByLabel('Search library').fill('FGFCR013')
+  await first('.lib-summary').click()
+  for (const width of [320, 375, 390, 430, 768]) {
+    await p.setViewportSize({ width, height: 844 })
+    await p.waitForTimeout(100)
+    assert.ok(
+      await p.evaluate(() =>
+        [
+          document.documentElement,
+          ...document.querySelectorAll(
+            '.lib-summary,.lib-tools,.lib-stages,.lib-linked,.lib-stages button > *',
+          ),
+        ].every((el) => el.scrollWidth <= el.clientWidth + 1),
+      ),
+      String(width),
+    )
+    if (width === 390) await preview('Phone-Products')
+  }
+  await p.setViewportSize({ width: 1440, height: 900 })
+  await first('.lib-stages button').click()
+  await p.locator('dialog.drawer').waitFor()
+  await p.getByLabel('Proof version').selectOption({ index: 1 })
+  await p.keyboard.press('Escape')
+  await first('.lib-line button').click()
+  const line = p.locator('.lib-linked').filter({ hasText: 'FGFCR013' }).first()
+  await line.getByRole('button', { name: /View timeline for/ }).click()
+  assert.equal(await line.locator('.lib-stages button').count(), 4)
+  await p.setViewportSize({ width: 390, height: 844 })
+  assert.ok(await line.evaluate((el) => el.scrollWidth <= el.clientWidth + 1))
+  await p.setViewportSize({ width: 1440, height: 900 })
+  await line.locator('.lib-stages button').first().click()
+  await p.locator('dialog.drawer').waitFor()
+  await p.keyboard.press('Escape')
+  await first('.lib-linked button').click()
+  await first('.lib-back').click()
+  assert.equal(await p.getByLabel('Search library').inputValue(), 'FGFCR013')
+  await p.locator('.lib-toggle button').last().click()
+  await p
+    .locator('.lib-chips button')
+    .filter({ hasText: 'EYG Printing' })
+    .click()
+  await first('.lib-summary').click()
+  await line.getByRole('button', { name: /View timeline for/ }).click()
+  await preview('Library-Suppliers')
+  for (const width of [320, 375, 390, 430, 768]) {
+    await p.setViewportSize({ width, height: 844 })
+    await p.waitForTimeout(100)
+    assert.ok(
+      await p.evaluate(() =>
+        [
+          document.documentElement,
+          ...document.querySelectorAll(
+            '.lib-summary,.lib-tools,.lib-stages,.lib-linked,.lib-stages button > *',
+          ),
+        ].every((el) => el.scrollWidth <= el.clientWidth + 1),
+      ),
+      String(width),
+    )
+    if (width === 390) await preview('Phone-Suppliers')
+  }
+  await p.setViewportSize({ width: 1440, height: 900 })
+  await btn('Reset').click()
+  await p.locator('.lib-toggle button').first().click()
+  await btn('Register SKU').click()
+  for (const [field, value] of Object.entries({
+    sku: 'LIB001',
+    company: 'QFI',
+    brand: 'Zain',
+    category: 'Oil',
+    subcategory: 'Corn',
+    pack: '1L',
+    packaging: 'Bottle',
+    title: 'Zain Corn Oil 1L',
+  }))
+    await p.locator('.lib-form [name=' + field + ']').fill(value)
+  await p.locator('.lib-form select').selectOption('Panda Printing')
+  await btn('Save SKU').click()
+  await p.locator('.lib-summary').filter({ hasText: 'LIB001' }).waitFor()
+  await p.locator('.lib-toggle button').last().click()
+  await btn('Register Supplier').click()
+  await p.locator('.lib-form [name=name]').fill('Test Print')
+  await btn('Save supplier').click()
+  await p.locator('.lib-summary').filter({ hasText: 'Test Print' }).waitFor()
+  await p.reload()
+  await p.getByLabel('Search library').fill('LIB001')
+  await first('.lib-summary').click()
+  await btn('Panda Printing').click()
+  await p.locator('.lib-linked').filter({ hasText: 'LIB001' }).waitFor()
+  await p.locator('.lib-toggle button').first().click()
+  await p.getByLabel('Search library').fill('FGFCR013')
+  await first('.lib-summary').click()
+  for (const width of [1600, 1280, 1024, 768, 390, 320]) {
+    await p.setViewportSize({ width, height: 860 })
+    for (const i of [1, 0]) {
+      await p.locator('.lib-toggle button').nth(i).click()
+      await p.waitForTimeout(100)
+      const overflow = await p.evaluate(() => [
+        document.documentElement.scrollWidth - innerWidth,
+        ...[
+          ...document.querySelectorAll(
+            '.lib-panel,.lib-toggle,.lib-tools,.lib-stages,.lib-summary',
+          ),
+        ].map((el) => el.scrollWidth - el.clientWidth),
+      ])
+      assert.ok(
+        Math.max(...overflow) < 2,
+        JSON.stringify({ width, i, overflow }),
+      )
+    }
+  }
+  await p.setViewportSize({ width: 1440, height: 900 })
+  await p.getByLabel('Search library').fill('LIB001')
+  await first('.lib-summary').click()
+  assert.match(await first('.lib-summary').innerText(), /LIB001/)
+  await p.evaluate(() =>
+    localStorage.setItem(
+      'artflow_new_workflow_draft_v2',
+      JSON.stringify({ sku: 'UNRELATED' }),
+    ),
+  )
+  await first('.lib-journey button:has-text("New Workflow")').click()
+  await p.waitForURL('**/new')
+  await p.reload()
+  await btn('Enter manually →').click()
+  assert.equal(await p.locator('#nw-sku').inputValue(), 'LIB001')
+  assert.equal(await p.locator('#nw-supplier').inputValue(), 'Panda Printing')
+  await btn('Continue →').click()
+  await btn('Launch workflow').click()
+  await p.locator('dialog.drawer').waitFor()
+  await p.goto(url)
+  await p.getByLabel('Search library').fill('LIB001')
+  await first('.lib-summary').click()
+  await first('.lib-stages').getByText('Awaiting upload').waitFor()
+  await btn('Panda Printing').click()
+  const updated = p.locator('.lib-linked').filter({ hasText: 'LIB001' })
+  await updated.getByRole('button', { name: /View timeline for/ }).click()
+  assert.equal(
+    await p.evaluate(
+      () => JSON.parse(localStorage.artflow_new_workflow_draft_v2).sku,
+    ),
+    'UNRELATED',
+  )
+  await updated.locator('.lib-stages').getByText('Awaiting upload').waitFor()
+  assert.deepEqual(errors, [])
+  console.log(
+    'Library registration, roles, inspector, navigation, filters and responsive layouts passed',
+  )
+} finally {
+  await browser.close()
+  server.kill()
+}

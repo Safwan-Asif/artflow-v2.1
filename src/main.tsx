@@ -1,3 +1,4 @@
+import { directoryFor, type RecordData, type Start } from './libraryData'
 import {
   useCallback,
   useDeferredValue,
@@ -63,7 +64,15 @@ import {
 } from './account'
 const Analytics = lazy(() => import('./Analytics'))
 const ActivityPage = lazy(() => import('./ActivityPage'))
-type Data = { projects: Project[]; user: User; now: number; logo: boolean }
+const Library = lazy(() => import('./Library'))
+type Data = {
+  library: RecordData[]
+  libraryDemo: boolean
+  projects: Project[]
+  user: User
+  now: number
+  logo: boolean
+}
 const getDemoRole = () => sessionStorage.getItem('demoRole') || 'Admin'
 const buildHeaders = () => ({ 'X-Demo-Role': getDemoRole(), 'X-Artflow': '1' })
 const read = () => Object.fromEntries(new URLSearchParams(location.search))
@@ -230,6 +239,13 @@ function Dashboard({
   const { projects, user, now, logo } = data
   const identity: AccountIdentity = account.identity
   const [route, setRoute] = useState(location.pathname)
+  const directory = useMemo(
+    () =>
+      ['/new', '/master', '/library'].includes(route)
+        ? directoryFor(data.library, projects, data.libraryDemo, now)
+        : undefined,
+    [route, data.library, projects, data.libraryDemo, now],
+  )
   const [showCharts, setShowCharts] = useState(true)
   const [q, setQ] = useState<Query>(read)
   const sidebarAvatarRef = useRef<HTMLButtonElement>(null)
@@ -333,9 +349,19 @@ function Dashboard({
     setInitialProof(undefined)
   }
   const prevRouteRef = useRef('/')
-  function navigate(to: string) {
+  function navigate(to: string, source?: Start) {
     if (to === '/new' && route !== '/new') prevRouteRef.current = route
-    history.pushState({}, '', to)
+    history.pushState(
+      source
+        ? {
+            libraryId: source.product.id,
+            supplier: source.supplier,
+            component: source.component,
+          }
+        : {},
+      '',
+      to,
+    )
     setRoute(location.pathname)
     setQ(read())
     close()
@@ -966,11 +992,22 @@ function Dashboard({
         }
 
         if (route === '/new') {
+          const context = history.state
+          const product = directory?.products.find(
+            (p) => p.id === context?.libraryId,
+          )
+          const start = product
+            ? {
+                product,
+                supplier: context.supplier,
+                component: context.component,
+              }
+            : undefined
           return (
             <div className="workspace workspace-new">
               {topHeader}
               <main>
-                <NewWorkflowPage
+                <NewWorkflowPage directory={directory!} start={start}
                   user={user}
                   projects={projects}
                   now={now}
@@ -1019,7 +1056,9 @@ function Dashboard({
                 </Suspense>
               )}
               {route === '/analytics' && (
-                <Suspense fallback={<div role="status">Loading analytics…</div>}>
+                <Suspense
+                  fallback={<div role="status">Loading analytics…</div>}
+                >
                   <Analytics
                     projects={projects}
                     now={now}
@@ -1031,23 +1070,38 @@ function Dashboard({
               {route !== '/analytics' && route !== '/activity' && categoryStrip}
               {chartsBlock}
               {boardBlock}
-              {isLibrary && (
-                <>
-                  <div className="lib-title">
-                    <h2>Library</h2>
-                  </div>
-                  <section className="panel results">
-                    <h2>Project SKUs</h2>
-                    <small>From recorded projects only</small>
-                    {projects
-                      .filter((p) => p.sku)
-                      .map((p) => (
-                        <button key={p.id} onClick={() => open(p, true)}>
-                          {p.sku} · {p.title}
-                        </button>
-                      ))}
-                  </section>
-                </>
+              {isLibrary && directory && (
+                <Suspense fallback={<div role="status">Loading library…</div>}>
+                  <Library
+                    key={user.role}
+                    projects={projects}
+                    directory={directory}
+                    demo={data.libraryDemo}
+                    user={user}
+                    now={now}
+                    save={save}
+                    launch={
+                      user.role === 'Marketing'
+                        ? (s) => navigate('/new', s)
+                        : undefined
+                    }
+                    register={marketing ? async (fields) => {
+                      const res = await fetch('/api/projects', {
+                        method: 'POST',
+                        headers: {
+                          ...buildHeaders(),
+                          'Content-Type': 'application/json',
+                        },
+                        body: JSON.stringify({ kind: 'register', fields }),
+                      })
+                      const result = await res.json()
+                      if (!res.ok)
+                        throw Error(result.error || 'Registration failed')
+                      await refresh()
+                      return result
+                    } : undefined}
+                  />
+                </Suspense>
               )}
             </main>
           </div>

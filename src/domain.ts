@@ -73,6 +73,8 @@ export type WorkflowMeta = {
   priority: PriorityLevel
   packSize?: string
   stageVersion: string
+  subcategory?: string
+  packaging?: string
   productCategory?: string
   artworkChannel: string
   subStatus: 'awaiting_design_upload' | 'in_parallel_review'
@@ -332,6 +334,8 @@ export function apply(
               proofSubtype: meta?.proofSubtype,
               priority,
               packSize: meta?.packSize || value('packSize') || undefined,
+              subcategory: value('subcategory'),
+              packaging: value('packaging'),
               stageVersion: meta?.stageVersion || 'v.1',
               productCategory:
                 meta?.productCategory || value('productCategory') || undefined,
@@ -497,4 +501,10 @@ export function apply(
     log(p, 'Ticket closed')
   } else throw new Error('Invalid workflow transition')
   return p
+}
+
+// A workflow can start at an existing Library stage number. File indexes stay local.
+export function displayVersion(p: Project, local: number) {
+  const start = Number(p.workflow?.stageVersion.match(/\d+/)?.[0]) || 1
+  return start + Math.max(0, local - 1)
 }

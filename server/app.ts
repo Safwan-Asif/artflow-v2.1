@@ -1,3 +1,10 @@
+import {
+  catalog,
+  recordId,
+  sampleLibrary,
+  validateRecord,
+  type RecordData,
+} from '../src/libraryData.ts'
 import express from 'express'
 import { mkdirSync, existsSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -36,13 +43,18 @@ type StoredPrefs = {
 
 type Store = {
   kind: 'sqlite' | 'memory'
+  registrations: () => RecordData[]
+  register: (r: RecordData) => void
   listProjects: () => Project[]
   getProject: (id: string) => Project | undefined
   saveProject: (p: Project) => void
   getFile: (id: string) => { mime: string; content: Buffer } | undefined
   saveFile: (id: string, mime: string, content: Buffer) => void
   getAccountPrefs: (accountId: string) => StoredPrefs | undefined
-  saveAccountPrefs: (accountId: string, prefs: AccountPreferences) => StoredPrefs
+  saveAccountPrefs: (
+    accountId: string,
+    prefs: AccountPreferences,
+  ) => StoredPrefs
   transaction: <T>(fn: () => T) => T
 }
 
@@ -56,6 +68,11 @@ async function openStore(dbPath: string): Promise<Store> {
     db.exec(
       'CREATE TABLE IF NOT EXISTS projects(id TEXT PRIMARY KEY, body TEXT NOT NULL); CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, mime TEXT, content BLOB); CREATE TABLE IF NOT EXISTS account_prefs(id TEXT PRIMARY KEY, body TEXT NOT NULL, updated_at INTEGER NOT NULL)',
     )
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS library(id TEXT PRIMARY KEY, body TEXT NOT NULL)',
+    )
+    const listRecords = db.prepare('SELECT body FROM library ORDER BY rowid')
+    const insertRecord = db.prepare('INSERT INTO library VALUES (?,?)')
     const saveStmt = db.prepare('INSERT OR REPLACE INTO projects VALUES (?,?)')
     const listStmt = db.prepare('SELECT body FROM projects ORDER BY rowid DESC')
     const getStmt = db.prepare('SELECT body FROM projects WHERE id=?')
@@ -69,6 +86,8 @@ async function openStore(dbPath: string): Promise<Store> {
     )
     return {
       kind: 'sqlite',
+      registrations: () => listRecords.all().map(row => JSON.parse(String(row.body))),
+      register: r => { insertRecord.run(recordId(r), JSON.stringify(r)) },
       listProjects: () =>
         listStmt.all().map((r) => JSON.parse(String(r.body)) as Project),
       getProject: (id) => {
@@ -115,11 +134,16 @@ async function openStore(dbPath: string): Promise<Store> {
       },
     }
   } catch {
+    const library:RecordData[]=[]
     const projects = new Map<string, Project>()
     const files = new Map<string, { mime: string; content: Buffer }>()
     const prefsMap = new Map<string, StoredPrefs>()
     return {
       kind: 'memory',
+      registrations: () => library,
+      register: (r) => {
+        library.push(r)
+      },
       listProjects: () => [...projects.values()].reverse(),
       getProject: (id) => projects.get(id),
       saveProject: (p) => {
@@ -327,6 +351,8 @@ export async function createApp(options: AppOptions = {}) {
   app.get('/api/projects', (_req, res) => {
     res.json({
       user: res.locals.user,
+      library: store.registrations(),
+      libraryDemo: demo && !empty,
       projects: store.listProjects(),
       logo: existsSync('dist/qfi.png') || existsSync('public/qfi.png'),
       now: Date.now(),
@@ -377,6 +403,19 @@ export async function createApp(options: AppOptions = {}) {
     (req, res) => {
     try {
       const saved = store.transaction(() => {
+        if (req.body?.kind === 'register') {
+          const samples =
+            demo && !empty
+              ? sampleLibrary(Date.now())
+              : { records: [], projects: [] }
+          const directory = catalog(
+            [...samples.records, ...store.registrations()],
+            [...store.listProjects(), ...samples.projects],
+          )
+          const record = validateRecord(req.body.fields || {}, directory)
+          store.register(record)
+          return record
+        }
         const c: Command = req.body
         const existing = c.id ? store.getProject(c.id) : undefined
         const p: Project = apply(existing, c, res.locals.user.name)

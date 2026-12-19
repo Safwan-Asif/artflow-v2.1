@@ -1,4 +1,12 @@
 import {
+  key,
+  stages,
+  types,
+  type Directory,
+  type Start,
+  type ProductRow,
+} from './libraryData'
+import {
   useEffect,
   useMemo,
   useRef,
@@ -40,7 +48,6 @@ import {
   categoryForChannel,
   collectKnownBrands,
   collectKnownCompanies,
-  collectKnownSuppliers,
   getHistoryDefaults,
   inferBrandFromText,
   matchTitleHistory,
@@ -104,10 +111,10 @@ function makeDefaultDraft(now: number): DraftState {
   }
 }
 
-function loadDraft(now: number): DraftState {
+function loadDraft(now: number, draftKey: string): DraftState {
   const base = makeDefaultDraft(now)
   try {
-    const raw = localStorage.getItem(DRAFT_KEY)
+    const raw = localStorage.getItem(draftKey)
     if (!raw) return base
     const parsed = JSON.parse(raw) as Partial<DraftState>
     const deadlineMs = parsed.deadlineAt
@@ -140,6 +147,8 @@ function formatBytes(bytes: number): string {
 }
 
 type Props = {
+  directory: Directory
+  start?: Start
   user: User
   projects: Project[]
   now: number
@@ -147,9 +156,54 @@ type Props = {
   save: (c: Command) => Promise<void>
 }
 
-export function NewWorkflowPage({ user, projects, now, back, save }: Props) {
+export function NewWorkflowPage({
+  directory,
+  start,
+  user,
+  projects,
+  now,
+  back,
+  save,
+}: Props) {
   const marketing = user.role === 'Marketing'
-  const [form, setForm] = useState<DraftState>(() => loadDraft(now))
+  const draftKey = start
+    ? DRAFT_KEY +
+      JSON.stringify([start.product.id, start.supplier, start.component])
+    : DRAFT_KEY
+  function productFields(p: ProductRow) {
+    return {
+      sku: p.sku,
+      title: p.title,
+      company: p.company,
+      brand: p.brand,
+      packSize: p.pack,
+      productCategory: p.category,
+      deliverables: p.packaging,
+    }
+  }
+  const [form, setForm] = useState<DraftState>(() => {
+    const draft = loadDraft(now, draftKey)
+    if (!start || draft.title || draft.request || draft.sku) return draft
+    const fields = {
+      ...productFields(start.product),
+      supplier: start.supplier,
+      deliverables: start.component || start.product.packaging,
+    }
+    return {
+      ...makeDefaultDraft(now),
+      ...fields,
+      touched: Object.keys(fields).filter(
+        (k) => fields[k as keyof typeof fields],
+      ),
+    }
+  })
+  function findProducts(sku: string, company: string) {
+    return directory.products.filter(
+      (p) =>
+        key(p.sku) === key(sku) &&
+        (!key(company) || key(p.company) === key(company)),
+    )
+  }
 
   const [step, setStep] = useState(0)
   const [media, setMedia] = useState<File[]>([])
@@ -176,13 +230,8 @@ export function NewWorkflowPage({ user, projects, now, back, save }: Props) {
       }),
     )
     const sku = entries['sku code'] || entries.sku || form.sku
-    const matches = projects.filter(
-      (p) =>
-        sku &&
-        p.sku?.toLowerCase() === sku.toLowerCase() &&
-        p.category === categoryForChannel(form.artworkChannel),
-    )
-    const product = matches[0]
+    const matches = findProducts(sku, entries.company || form.company)
+    const product = matches.length === 1 ? matches[0] : undefined
     const type = WORKFLOW_OPTIONS.find((o) =>
       [o.label, o.short, o.id.replaceAll('_', ' ')].some(
         (x) => x.toLowerCase() === entries['workflow type']?.toLowerCase(),
@@ -194,7 +243,9 @@ export function NewWorkflowPage({ user, projects, now, back, save }: Props) {
       title: entries.description || entries.title || product?.title,
       brand: entries.brand || product?.brand,
       company: entries.company || product?.company,
-      packSize: entries['pack size'] || product?.workflow?.packSize,
+      packSize: entries['pack size'] || product?.pack,
+      productCategory: product?.category,
+      deliverables: product?.packaging,
       supplier: entries.supplier,
       workflowType: type?.id,
       remarks: entries.remarks || form.request.trim(),
@@ -217,23 +268,24 @@ export function NewWorkflowPage({ user, projects, now, back, save }: Props) {
     setForm({ ...form, ...extracted })
     move(1)
   }
-  const history = projects.filter(
-    (p) =>
-      form.sku.trim() &&
-      p.sku?.toLowerCase() === form.sku.trim().toLowerCase() &&
-      p.category === categoryForChannel(form.artworkChannel),
-  )
-  const supplierHistory = history
+  const matches = findProducts(form.sku, form.company)
+  const matched = matches.length === 1 ? matches[0] : undefined
+  const supplierHistory = (matched?.journeys || [])
     .filter(
-      (p) =>
-        form.supplier.trim() &&
-        p.supplier?.toLowerCase() === form.supplier.trim().toLowerCase(),
+      (j) =>
+        key(form.supplier) &&
+        key(j.supplier) === key(form.supplier) &&
+        (!form.deliverables.trim() ||
+          key(j.component) === key(form.deliverables)),
     )
-    .sort((a, b) => b.registered - a.registered)
-  const latest = supplierHistory.find(
-    (p) => p.workflow?.workflowType === form.workflowType,
+    .flatMap((j) => j.history)
+    .sort((a, b) => b.at - a.at)
+  const lastVersion = Math.max(
+    0,
+    ...supplierHistory
+      .filter((s) => s.stage === types.indexOf(form.workflowType))
+      .map((s) => s.number),
   )
-  const lastVersion = Number(latest?.workflow?.stageVersion?.match(/\d+/)?.[0])
   const [titleFocused, setTitleFocused] = useState(false)
   const [brandFocused, setBrandFocused] = useState(false)
   const [dragActive, setDragActive] = useState(false)
@@ -253,11 +305,7 @@ export function NewWorkflowPage({ user, projects, now, back, save }: Props) {
     () => collectKnownCompanies(projects),
     [projects],
   )
-  const knownSuppliers = useMemo(
-    () => collectKnownSuppliers(projects),
-    [projects],
-  )
-
+  const knownSuppliers = directory.suppliers.map((s) => s.name)
   const titleMatches = useMemo(
     () => matchTitleHistory(form.title, projects, 5),
     [form.title, projects],
@@ -292,14 +340,14 @@ export function NewWorkflowPage({ user, projects, now, back, save }: Props) {
         form.remarks.trim() ||
         form.attachmentLink.trim()
       if (hasDraftData) {
-        localStorage.setItem(DRAFT_KEY, JSON.stringify(form))
+        localStorage.setItem(draftKey, JSON.stringify(form))
       } else {
-        localStorage.removeItem(DRAFT_KEY)
+        localStorage.removeItem(draftKey)
       }
     } catch {
       // Ignore storage quota errors
     }
-  }, [form, marketing])
+  }, [form, marketing, draftKey])
 
   // Manage object URL lifecycle for image previews
   useEffect(() => {
@@ -662,7 +710,7 @@ export function NewWorkflowPage({ user, projects, now, back, save }: Props) {
   }
 
   function handleDiscard() {
-    localStorage.removeItem(DRAFT_KEY)
+    localStorage.removeItem(draftKey)
     setMedia([])
     setNotice('')
     move(0)
@@ -736,6 +784,8 @@ export function NewWorkflowPage({ user, projects, now, back, save }: Props) {
           company: form.company.trim(),
           brand: form.brand.trim(),
           sku: form.sku.trim(),
+          subcategory: matched?.subcategory || '',
+          packaging: matched?.packaging || '',
           supplier: form.supplier.trim(),
           packSize: form.packSize.trim(),
           productCategory: form.productCategory.trim(),
@@ -772,7 +822,7 @@ export function NewWorkflowPage({ user, projects, now, back, save }: Props) {
           initiator: user.name,
         },
       })
-      localStorage.removeItem(DRAFT_KEY)
+      localStorage.removeItem(draftKey)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to launch workflow')
     } finally {
@@ -880,6 +930,12 @@ export function NewWorkflowPage({ user, projects, now, back, save }: Props) {
         {step === 0 && (
           <>
             <h2>What are you working on?</h2>
+            {start && form.sku && (
+              <div className="nw-history">
+                {form.sku} · {form.title} ·{' '}
+                {form.supplier || 'Supplier unassigned'}
+              </div>
+            )}
             <div className="nw-segmented">
               {CHANNEL_OPTIONS.map((o) => (
                 <button
@@ -1068,12 +1124,26 @@ export function NewWorkflowPage({ user, projects, now, back, save }: Props) {
             </small>
             {form.sku && (
               <div className="nw-history">
-                {history.length
-                  ? history[0].title +
-                    ' · ' +
-                    history.length +
-                    ' matching project(s)'
-                  : 'No matching SKU in project history'}
+                {matched ? (
+                  <>
+                    <strong>
+                      Library match · {matched.company} · {matched.title}
+                    </strong>
+                    <button
+                      type="button"
+                      className="nw-text-btn"
+                      onClick={() =>
+                        setForm({ ...form, ...productFields(matched) })
+                      }
+                    >
+                      Use product details
+                    </button>
+                  </>
+                ) : matches.length > 1 ? (
+                  'Select a company to match this SKU'
+                ) : (
+                  'No matching SKU in Library'
+                )}
                 {form.supplier && (
                   <p>
                     {form.supplier} ·{' '}
@@ -1082,13 +1152,9 @@ export function NewWorkflowPage({ user, projects, now, back, save }: Props) {
                       : 'No previous submissions for this SKU'}
                   </p>
                 )}
-                {supplierHistory.slice(0, 4).map((p) => (
-                  <p key={p.id}>
-                    {WORKFLOW_OPTIONS.find(
-                      (o) => o.id === p.workflow?.workflowType,
-                    )?.label || p.title}{' '}
-                    · {p.workflow?.stageVersion} · {date(p.registered)} ·{' '}
-                    {p.closed ? 'Closed' : p.state || 'Active'}
+                {supplierHistory.slice(0, 4).map((s) => (
+                  <p key={s.p.id + '-' + s.item}>
+                    {stages[s.stage]} · V{s.number} · {date(s.at)} · {s.status}
                   </p>
                 ))}
                 {lastVersion > 0 && (
@@ -1300,9 +1366,17 @@ export function NewWorkflowPage({ user, projects, now, back, save }: Props) {
 
             <div className="nw-grid-3">
               <div className="nw-field">
+                <datalist id="library-skus">
+                  {directory.products.map((p) => (
+                    <option key={p.id} value={p.sku}>
+                      {p.company} · {p.title}
+                    </option>
+                  ))}
+                </datalist>
                 <label htmlFor="nw-sku">SKU / Code</label>
                 <input
                   id="nw-sku"
+                  list="library-skus"
                   className="nw-tabular"
                   placeholder="Optional"
                   value={form.sku}
