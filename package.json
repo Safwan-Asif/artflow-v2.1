@@ -9,7 +9,7 @@
     "dev": "node server/index.ts --dev",
     "start": "node server/index.ts",
     "check": "tsc --noEmit",
-    "build": "npm run check && vite build && node server/build-vercel.mjs",
+    "build": "npm run check && vite build",
     "test": "node --test tests/*.test.ts",
     "test:browser": "node tests/browser.mjs",
     "test:visual": "node tests/visual.mjs",
