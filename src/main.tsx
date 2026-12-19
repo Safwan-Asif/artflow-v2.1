@@ -26,10 +26,12 @@ import './signature.css'
 import { lazy, Suspense } from 'react'
 import { Brief } from './Brief'
 import { SidebarRail } from './SidebarRail'
+import { BrandSplash, PageLoader, type SplashPhase } from './BrandSplash'
 import {
   categories,
   stage,
   type Project,
+  type Role,
   type User,
   type Command,
 } from './domain'
@@ -73,27 +75,12 @@ type Data = {
   now: number
   logo: boolean
 }
-const getDemoRole = () => sessionStorage.getItem('demoRole') || 'Admin'
-const buildHeaders = () => ({ 'X-Demo-Role': getDemoRole(), 'X-Artflow': '1' })
+let inMemoryAuthToken: string | null = null
+const buildHeaders = (): Record<string, string> => ({
+  'X-Artflow': '1',
+  ...(inMemoryAuthToken ? { Authorization: `Bearer ${inMemoryAuthToken}` } : {}),
+})
 const read = () => Object.fromEntries(new URLSearchParams(location.search))
-function Brand({ logo }: { logo: boolean }) {
-  return (
-    <div className="brand">
-      {logo ? (
-        <img src="/qfi.png" alt="Qatar Foods Industries" />
-      ) : (
-        <div className="corporate">
-          <span lang="ar" dir="rtl">
-            الشركة القطرية للصناعات الغذائية
-          </span>
-          <strong>QATAR FOODS</strong>
-          <b>INDUSTRIES</b>
-        </div>
-      )}{' '}
-      <div className="wordmark">ARTFLOW</div>
-    </div>
-  )
-}
 function spotlightRank(p: Project, query: string): number {
   const q = query.toLowerCase()
   const title = p.title.toLowerCase()
@@ -225,6 +212,7 @@ function Dashboard({
   save,
   saveAccountPrefs,
   onSignOut,
+  onThemeResolved,
   warning,
 }: {
   data: Data
@@ -234,6 +222,7 @@ function Dashboard({
   save: (c: Command) => Promise<Project>
   saveAccountPrefs: (next: AccountPreferences) => Promise<AccountPayload>
   onSignOut: () => void
+  onThemeResolved?: (theme: 'dark' | 'light') => void
   warning: string
 }) {
   const { projects, user, now, logo } = data
@@ -253,21 +242,7 @@ function Dashboard({
   const lastTriggerRef = useRef<'sidebar' | 'header'>('sidebar')
   const [settingsSection, setSettingsSection] =
     useState<SettingsSection>('profile')
-  const [prefs, setPrefs] = useState<AccountPreferences>(() => {
-    const cacheKey = `artflow-acct:${identity.id}`
-    try {
-      const cached = localStorage.getItem(cacheKey)
-      if (cached) {
-        return {
-          ...account.preferences,
-          ...(JSON.parse(cached) as Partial<AccountPreferences>),
-        }
-      }
-    } catch {
-      // ignore invalid cache
-    }
-    return account.preferences
-  })
+  const [prefs, setPrefs] = useState<AccountPreferences>(account.preferences)
   const [integrations, setIntegrations] = useState<IntegrationEntry[]>(
     account.integrations,
   )
@@ -311,7 +286,6 @@ function Dashboard({
   const profile = (user.demo ? 'sandbox-' : '') + user.role + '-' + user.name
   const pref = prefs.theme
   const [visit] = useState(Number(localStorage['visit-' + profile]) || now)
-  const [intro] = useState(!sessionStorage.intro)
   const marketing = user.role === 'Marketing'
   const homeDeck = route === '/' && showCharts
   const [activeSlide, setActiveSlide] = useState<0 | 1>(0)
@@ -376,7 +350,6 @@ function Dashboard({
     show('results')
   }
   useEffect(() => {
-    sessionStorage.intro = 'seen'
     localStorage['visit-' + profile] = String(now)
     const pop = () => {
       setRoute(location.pathname)
@@ -424,30 +397,29 @@ function Dashboard({
     window.addEventListener('keydown', onShortcut)
     return () => window.removeEventListener('keydown', onShortcut)
   }, [marketing, route])
-  // Apply theme, reduced motion, density, and date format immediately & cache per account
+  // Apply theme, reduced motion, density, and date format immediately
   useLayoutEffect(() => {
     const system = matchMedia('(prefers-color-scheme: dark)')
     const root = document.documentElement
     const apply = () => {
-      root.dataset.theme = localStorage.lastTheme =
+      const resolved =
         pref === 'System'
           ? system.matches
             ? 'dark'
             : 'light'
-          : pref.toLowerCase()
+          : pref === 'Light'
+            ? 'light'
+            : 'dark'
+      root.dataset.theme = localStorage.lastTheme = resolved
+      onThemeResolved?.(resolved)
     }
     apply()
     root.dataset.reducedMotion = String(!!prefs.reducedMotion)
     root.dataset.density = prefs.workspace.density
     setDateFormat(prefs.workspace.dateFormat)
-    try {
-      localStorage.setItem(`artflow-acct:${identity.id}`, JSON.stringify(prefs))
-    } catch {
-      // ignore storage errors
-    }
     system.addEventListener('change', apply)
     return () => system.removeEventListener('change', apply)
-  }, [pref, prefs, identity.id])
+  }, [pref, prefs, identity.id, onThemeResolved])
 
   async function applyImmediatePrefs(partial: Partial<AccountPreferences>) {
     const next: AccountPreferences = {
@@ -666,14 +638,7 @@ function Dashboard({
         onApplyImmediate={applyImmediatePrefs}
         onSavePreferences={persistPreferences}
         onClose={closeOverlayAndReturnFocus}
-        onSwitchDemoRole={
-          identity.demo
-            ? (nextRole) => {
-                sessionStorage.demoRole = nextRole
-                location.reload()
-              }
-            : undefined
-        }
+        onSwitchDepartment={onSignOut}
       />
     )
   if (modal === 'search')
@@ -731,11 +696,6 @@ function Dashboard({
         (inspector ? 'inspecting' : '')
       }
     >
-      {intro && (
-        <div className="intro">
-          <Brand logo={logo} />
-        </div>
-      )}
       <SidebarRail
         route={route}
         isLibrary={isLibrary}
@@ -1007,11 +967,28 @@ function Dashboard({
             <div className="workspace workspace-new">
               {topHeader}
               <main>
-                <NewWorkflowPage directory={directory!} start={start}
+                <NewWorkflowPage
+                  directory={directory!}
+                  start={start}
                   user={user}
                   projects={projects}
                   now={now}
                   back={() => navigate(prevRouteRef.current || '/')}
+                  onSwitchAccount={onSignOut}
+                  extract={async (request) => {
+                    const res = await fetch('/api/workflow/extract', {
+                      method: 'POST',
+                      headers: {
+                        ...buildHeaders(),
+                        'Content-Type': 'application/json',
+                      },
+                      body: JSON.stringify({ request }),
+                    })
+                    const body = await res.json().catch(() => ({}))
+                    if (!res.ok)
+                      throw Error(body.error || 'Could not extract details')
+                    return body
+                  }}
                   save={async (c) => {
                     const p = await save(c)
                     navigate('/')
@@ -1042,7 +1019,7 @@ function Dashboard({
                 </>
               )}
               {route === '/activity' && (
-                <Suspense fallback={<div role="status">Loading activity…</div>}>
+                <Suspense fallback={<PageLoader label="Loading activity" />}>
                   <ActivityPage
                     projects={projects}
                     now={now}
@@ -1056,9 +1033,7 @@ function Dashboard({
                 </Suspense>
               )}
               {route === '/analytics' && (
-                <Suspense
-                  fallback={<div role="status">Loading analytics…</div>}
-                >
+                <Suspense fallback={<PageLoader label="Loading analytics" />}>
                   <Analytics
                     projects={projects}
                     now={now}
@@ -1071,7 +1046,7 @@ function Dashboard({
               {chartsBlock}
               {boardBlock}
               {isLibrary && directory && (
-                <Suspense fallback={<div role="status">Loading library…</div>}>
+                <Suspense fallback={<PageLoader label="Loading library" />}>
                   <Library
                     key={user.role}
                     projects={projects}
@@ -1115,13 +1090,87 @@ function App() {
   const [data, set] = useState<Data>(),
     [account, setAccount] = useState<AccountPayload>(),
     [warning, warn] = useState(''),
-    [signedOut, setSignedOut] = useState(
-      () => sessionStorage.getItem('artflowSignedOut') === '1',
+    [authMode, setAuthMode] = useState<{
+      demo: boolean
+      pinEnabled: boolean
+    } | null>(null),
+    [sessionToken, setSessionToken] = useState<string | null>(null),
+    [signedOut, setSignedOut] = useState(false),
+    [loginTheme, setLoginTheme] = useState<'dark' | 'light'>(() =>
+      localStorage.lastTheme === 'light' ? 'light' : 'dark',
     ),
-    [sync, setSync] = useState<SyncStatus>({ state: 'unknown' })
+    [sync, setSync] = useState<SyncStatus>({ state: 'unknown' }),
+    [splashPhase, setSplashPhase] = useState<SplashPhase>('loading'),
+    [splashMinElapsed, setSplashMinElapsed] = useState(false)
   const request = useRef(0)
+  const pendingThemeSyncRef = useRef<ThemePref | undefined>(undefined)
 
-  async function refresh() {
+  // Clear legacy sessionStorage demo keys from earlier builds
+  useEffect(() => {
+    try {
+      sessionStorage.removeItem('demoRole')
+      sessionStorage.removeItem('artflowSignedOut')
+    } catch {
+      // ignore storage errors
+    }
+  }, [])
+
+  // Keep document theme synced while on boot splash or signed-out login screen
+  useLayoutEffect(() => {
+    if (!signedOut && data && account) return
+    document.documentElement.dataset.theme = loginTheme
+    localStorage.lastTheme = loginTheme
+  }, [signedOut, data, account, loginTheme])
+
+  useEffect(() => {
+    const id = window.setTimeout(() => setSplashMinElapsed(true), 1600)
+    return () => window.clearTimeout(id)
+  }, [])
+
+  // Determine authentication mode on mount
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/auth/mode')
+      .then((res) => (res.ok ? res.json() : { demo: true, pinEnabled: true }))
+      .then((mode: { demo?: boolean; pinEnabled?: boolean }) => {
+        if (cancelled) return
+        const resolved = {
+          demo: mode.demo !== false,
+          pinEnabled: mode.pinEnabled !== false,
+        }
+        setAuthMode(resolved)
+        if ((resolved.demo || resolved.pinEnabled) && !inMemoryAuthToken) {
+          setSignedOut(true)
+        }
+      })
+      .catch(() => {
+        if (cancelled) return
+        setAuthMode({ demo: true, pinEnabled: true })
+        if (!inMemoryAuthToken) setSignedOut(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const ready = Boolean(data && account)
+  useEffect(() => {
+    if (splashPhase !== 'loading') return
+    if (authMode === null || !splashMinElapsed) return
+    if (signedOut || ready || warning) {
+      setSplashPhase('dissolving')
+    }
+  }, [splashPhase, authMode, splashMinElapsed, signedOut, ready, warning])
+
+  useEffect(() => {
+    if (splashPhase !== 'dissolving') return
+    const id = window.setTimeout(() => setSplashPhase('done'), 600)
+    return () => window.clearTimeout(id)
+  }, [splashPhase])
+
+  const refresh = useCallback(async () => {
+    const syncTheme = pendingThemeSyncRef.current
+    pendingThemeSyncRef.current = undefined
     const id = ++request.current
     setSync((prev) => ({ ...prev, state: 'syncing', error: undefined }))
     try {
@@ -1130,11 +1179,37 @@ function App() {
         fetch('/api/projects', { headers: reqHeaders }),
         fetch('/api/account/preferences', { headers: reqHeaders }),
       ])
+      if (projRes.status === 401) {
+        inMemoryAuthToken = null
+        setSessionToken(null)
+        set(undefined)
+        setAccount(undefined)
+        setSignedOut(true)
+        return
+      }
       if (!projRes.ok) throw Error('Cannot load records')
       const snapshot: Data = await projRes.json()
-      const acctPayload: AccountPayload | null = acctRes.ok
+      let acctPayload: AccountPayload | null = acctRes.ok
         ? await acctRes.json()
         : null
+      if (
+        syncTheme &&
+        acctPayload &&
+        acctPayload.preferences.theme !== syncTheme
+      ) {
+        try {
+          const putRes = await fetch('/api/account/preferences', {
+            method: 'PUT',
+            headers: { ...reqHeaders, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ theme: syncTheme }),
+          })
+          if (putRes.ok) {
+            acctPayload = (await putRes.json()) as AccountPayload
+          }
+        } catch {
+          // ignore non-critical theme sync failure
+        }
+      }
       if (request.current === id) {
         set(snapshot)
         if (acctPayload) {
@@ -1143,22 +1218,29 @@ function App() {
           setAccount((prev) =>
             prev || {
               identity: {
-                id: `${snapshot.user.demo ? 'demo' : 'basic'}:${snapshot.user.role}`,
+                id: `${snapshot.user.demo ? 'pin' : 'basic'}:${snapshot.user.role}`,
                 role: snapshot.user.role,
                 name: snapshot.user.name,
                 email:
                   snapshot.user.role === 'Admin'
                     ? 'admin@qfi.qa'
-                    : 'marketing@qfi.qa',
+                    : snapshot.user.role === 'Guest'
+                      ? 'guest@qfi.qa'
+                      : 'marketing@qfi.qa',
                 designation:
                   snapshot.user.role === 'Admin'
                     ? 'Operations & Quality Oversight'
-                    : 'Brand & Packaging Coordinator',
+                    : snapshot.user.role === 'Guest'
+                      ? 'Read-Only Workspace Preview'
+                      : 'Brand & Packaging Coordinator',
                 company: 'Qatar Foods Industries',
                 demo: snapshot.user.demo,
-                authProvider: snapshot.user.demo ? 'demo' : 'basic',
+                authProvider: snapshot.user.demo ? 'pin' : 'basic',
               },
-              preferences: defaultPreferencesFor(snapshot.user),
+              preferences: {
+                ...defaultPreferencesFor(snapshot.user),
+                ...(syncTheme ? { theme: syncTheme } : {}),
+              },
               integrations: [],
               version: '2.4.0',
               updatedAt: null,
@@ -1181,14 +1263,17 @@ function App() {
         }))
       }
     }
-  }
+  }, [])
 
   useEffect(() => {
-    if (signedOut) return
-    refresh()
-    const t = setInterval(refresh, 60000)
+    if (!authMode || signedOut) return
+    if ((authMode.demo || authMode.pinEnabled) && !sessionToken) return
+    void refresh()
+    const t = setInterval(() => {
+      void refresh()
+    }, 60000)
     return () => clearInterval(t)
-  }, [signedOut])
+  }, [authMode, signedOut, sessionToken, refresh])
 
   async function save(c: Command) {
     const res = await fetch('/api/projects', {
@@ -1227,6 +1312,28 @@ function App() {
     return payload
   }
 
+  async function handlePinLogin(role: Role, pin: string) {
+    const res = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: {
+        'X-Artflow': '1',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ role, pin }),
+    })
+    const body = (await res.json().catch(() => ({}))) as {
+      token?: string
+      error?: string
+    }
+    if (!res.ok || !body.token) {
+      throw Error(body.error || 'Incorrect PIN. Check your department code.')
+    }
+    inMemoryAuthToken = body.token
+    pendingThemeSyncRef.current = loginTheme === 'light' ? 'Light' : 'Dark'
+    setSessionToken(body.token)
+    setSignedOut(false)
+  }
+
   async function handleSignOut() {
     try {
       await fetch('/api/auth/signout', {
@@ -1236,53 +1343,67 @@ function App() {
     } catch {
       // proceed with client sign-out cleanly
     }
-    sessionStorage.setItem('artflowSignedOut', '1')
-    sessionStorage.removeItem('demoRole')
-    sessionStorage.removeItem('intro')
+    inMemoryAuthToken = null
+    setSessionToken(null)
+    set(undefined)
+    setAccount(undefined)
     setSignedOut(true)
   }
 
-  if (signedOut) {
-    return (
-      <SignedOutScreen
-        demo={account?.identity.demo ?? data?.user.demo ?? true}
-        onEnterRole={(nextRole) => {
-          sessionStorage.setItem('demoRole', nextRole)
-          sessionStorage.removeItem('artflowSignedOut')
-          setSignedOut(false)
-          location.reload()
-        }}
-        onReconnectBasic={() => {
-          sessionStorage.removeItem('artflowSignedOut')
-          setSignedOut(false)
-          location.reload()
-        }}
-      />
-    )
-  }
+  const showLoginScreen = signedOut && authMode !== null
 
-  return data && account ? (
-    <Dashboard
-      data={data}
-      account={account}
-      sync={sync}
-      refresh={refresh}
-      save={save}
-      saveAccountPrefs={saveAccountPrefs}
-      onSignOut={handleSignOut}
-      warning={warning}
-    />
-  ) : warning ? (
-    <Empty>
-      {warning}
-      <button onClick={refresh}>Retry</button>
-    </Empty>
-  ) : (
-    <div className="skeleton" aria-label="Loading projects">
-      <div />
-      <div />
-      <div />
-    </div>
+  return (
+    <>
+      {showLoginScreen ? (
+        <SignedOutScreen
+          demo={authMode.demo}
+          pinEnabled={authMode.pinEnabled}
+          theme={loginTheme}
+          onThemeToggle={(next) => {
+            setLoginTheme(next)
+            localStorage.lastTheme = next
+          }}
+          onPinLogin={handlePinLogin}
+          onReconnectBasic={() => {
+            setSignedOut(false)
+            void refresh()
+          }}
+        />
+      ) : data && account ? (
+        <Dashboard
+          data={data}
+          account={account}
+          sync={sync}
+          refresh={() => {
+            void refresh()
+          }}
+          save={save}
+          saveAccountPrefs={saveAccountPrefs}
+          onSignOut={() => {
+            void handleSignOut()
+          }}
+          onThemeResolved={setLoginTheme}
+          warning={warning}
+        />
+      ) : warning ? (
+        <Empty>
+          {warning}
+          <button
+            onClick={() => {
+              void refresh()
+            }}
+          >
+            Retry
+          </button>
+        </Empty>
+      ) : splashPhase === 'done' ? (
+        <PageLoader label="Opening workspace" />
+      ) : null}
+      <BrandSplash
+        phase={splashPhase}
+        stillFetching={!showLoginScreen && !ready && !warning}
+      />
+    </>
   )
 }
 createRoot(document.getElementById('root')!).render(

@@ -8,6 +8,9 @@
   padding: 6px 24px 64px;
   box-sizing: border-box;
   gap: 24px;
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  color: var(--text-primary);
 }
 
 .nw-topbar {
@@ -47,9 +50,10 @@
 .nw-topbar h2,
 .nw-title-group h2 {
   margin: 0;
-  font-size: 22px;
-  font-weight: 650;
-  letter-spacing: -0.025em;
+  font-size: var(--text-page-title);
+  font-weight: var(--weight-page-title);
+  letter-spacing: var(--tracking-page-title);
+  line-height: var(--leading-page-title);
   color: var(--text-primary);
   text-wrap: balance;
   white-space: nowrap;
@@ -508,12 +512,12 @@
 }
 .nw-summary-body h2 {
   margin: 0;
-  font-size: 16.5px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
+  font-size: var(--text-section-title);
+  font-weight: var(--weight-section-title);
+  letter-spacing: var(--tracking-section-title);
   color: var(--text-primary);
   text-wrap: balance;
-  line-height: 1.3;
+  line-height: var(--leading-section-title);
 }
 .nw-summary-sub {
   margin: -10px 0 0;
@@ -567,9 +571,9 @@
   min-height: 44px;
   padding: 10px 20px;
   border-radius: 10px;
-  background: var(--accent);
-  color: #0b2416;
-  font-size: 14px;
+  background: var(--accent-primary);
+  color: var(--on);
+  font-size: var(--text-body);
   font-weight: 650;
   letter-spacing: -0.01em;
   transition: filter 0.15s ease, transform 0.14s cubic-bezier(0.16, 1, 0.3, 1);
@@ -583,9 +587,6 @@
 .nw-launch-btn:disabled {
   opacity: 0.65;
   cursor: wait;
-}
-[data-theme='light'] .nw-launch-btn {
-  color: #ffffff;
 }
 
 .nw-reset-btn {
@@ -637,14 +638,16 @@
 }
 .nw-readonly h2 {
   margin: 0;
-  font-size: 20px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
+  font-size: var(--text-section-title);
+  font-weight: var(--weight-section-title);
+  letter-spacing: var(--tracking-section-title);
+  line-height: var(--leading-section-title);
+  color: var(--text-primary);
 }
 .nw-readonly p {
   margin: 0;
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: var(--text-body);
+  line-height: var(--leading-body);
   color: var(--text-secondary);
 }
 .nw-readonly-actions {
@@ -685,7 +688,7 @@
   }
   .nw-topbar h2,
   .nw-title-group h2 {
-    font-size: 18px;
+    font-size: 22px;
   }
   .nw-draft-status {
     font-size: 11px;
@@ -768,6 +771,66 @@
 .nw-tools {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
 .nw-tools .nw-launch-btn {width:auto}
 .nw-flow .nw-text-btn {cursor:pointer;color:var(--accent)}
+.nw-capture-box {
+  position: relative;
+  width: 100%;
+}
+.nw-capture-box textarea {
+  min-height: 156px;
+  padding: 13px 14px 52px;
+  resize: vertical;
+  line-height: 1.55;
+}
+.nw-capture-box.is-recording textarea {
+  border-color: color-mix(in srgb, var(--rejected) 55%, var(--border));
+}
+.nw-record-btn {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 5px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--raised);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease, transform 0.14s ease;
+}
+.nw-record-btn:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--raised));
+  color: var(--accent);
+}
+.nw-record-btn:active {
+  transform: scale(0.97);
+}
+.nw-record-btn.is-recording {
+  border-color: color-mix(in srgb, var(--rejected) 55%, var(--border));
+  background: color-mix(in srgb, var(--rejected) 14%, var(--panel));
+  color: var(--rejected);
+}
+.nw-capture-note {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
 .nw-history {padding:18px;border:1px solid var(--border);border-radius:14px;background:var(--raised);line-height:1.6;font-size:14px}
+.nw-flow h2 {
+  font-size: var(--text-section-title);
+  font-weight: var(--weight-section-title);
+  letter-spacing: var(--tracking-section-title);
+  line-height: var(--leading-section-title);
+  color: var(--text-primary);
+}
+.nw-flow p {
+  font-size: var(--text-body);
+  line-height: var(--leading-body);
+  color: var(--text-secondary);
+}
 .nw-flow small {color:var(--text-secondary)}
 @media(max-width:560px){.nw-flow .nw-segmented:not(.nw-segmented-3){display:grid;grid-template-columns:1fr 1fr}}

@@ -37,8 +37,10 @@ try {
   page.setDefaultTimeout(5000)
   const button = (name) =>
     page.getByRole('button', { name, exact: true }).first()
+  const sampleProcurementRequest =
+    'SKU Code: FGFCR013\nDescription: Zain Corn Oil 5L\nBrand: Zain\nCompany: QFI\nPack Size: 5L\nSupplier: Panda Printing\nWorkflow Type: Digital Proof\nSubmission Type: Revision\nRemarks: Revised nutritional declaration'
   await page.goto(base + '/new')
-  await button('Load example').click()
+  await page.locator('#capture').fill(sampleProcurementRequest)
   const upload = page.locator('.nw-drop input')
   const pdf = {
     name: 'proof.pdf',
@@ -100,7 +102,7 @@ try {
     assert.deepEqual(await saved.body(), file.buffer)
   }
   await page.goto(base + '/new')
-  await button('Load example').click()
+  await page.locator('#capture').fill(sampleProcurementRequest)
   await button('Extract →').click()
   await page
     .locator('.nw-history')

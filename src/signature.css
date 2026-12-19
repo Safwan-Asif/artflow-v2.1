@@ -50,8 +50,11 @@ button:active:not(:disabled, .node, .tick, .card) {
   mask-image: linear-gradient(100deg, transparent, black);
 }
 .daily h2 {
-  font-size: clamp(18px, 2cqw, 22px);
-  letter-spacing: -0.035em;
+  font-size: var(--text-section-title);
+  line-height: var(--leading-section-title);
+  letter-spacing: var(--tracking-section-title);
+  font-weight: var(--weight-section-title);
+  color: var(--text-primary);
 }
 .daily em {
   font-style: normal;
@@ -68,6 +71,9 @@ button:active:not(:disabled, .node, .tick, .card) {
   color: var(--rejected);
 }
 .daily p {
+  font-size: var(--text-body);
+  line-height: var(--leading-body);
+  color: var(--text-secondary);
   max-width: 87ch;
   text-wrap: pretty;
 }

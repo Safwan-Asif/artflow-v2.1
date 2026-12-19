@@ -4,7 +4,8 @@
   gap: 13px;
   container: activity / inline-size;
   grid-template-columns: minmax(0, 1fr);
-  font-size: 13px;
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
   font-variant-numeric: tabular-nums;
   color: var(--text-primary);
 }
@@ -16,7 +17,7 @@
 }
 .ac-page small {
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--text-caption);
 }
 .ac-title,
 .ac-line,
@@ -35,11 +36,19 @@
   margin-right: auto;
 }
 .ac-title h2 {
-  font-size: clamp(25px, 2.25cqw, 36px);
-  letter-spacing: -1px;
+  font-size: var(--text-page-title);
+  line-height: var(--leading-page-title);
+  letter-spacing: var(--tracking-page-title);
+  font-weight: var(--weight-page-title);
+  color: var(--text-primary);
 }
 .ac-title small {
-  font-size: 14px;
+  display: block;
+  margin-top: 4px;
+  font-size: var(--text-lead);
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--text-secondary);
 }
 .ac-title button {
   font-size: 12px;
@@ -171,16 +180,19 @@
 }
 .ac-tabs [aria-pressed='true'],
 .ac-pages [aria-current] {
-  color: #112514;
-  background: linear-gradient(125deg, #d7ff42, #bdf544);
+  color: var(--on);
+  background: var(--accent-primary);
   box-shadow: var(--glow);
 }
 .ac-line h3 {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: clamp(17px, 1.55vw, 24px);
-  letter-spacing: -0.55px;
+  font-size: var(--text-section-title);
+  line-height: var(--leading-section-title);
+  letter-spacing: var(--tracking-section-title);
+  font-weight: var(--weight-section-title);
+  color: var(--text-primary);
 }
 .ac-tools h3 small {
   font-size: 13px;
@@ -222,8 +234,8 @@
   gap: 6px;
 }
 .ac-tools .ac-turn[aria-pressed='true'] {
-  color: #112514;
-  background: linear-gradient(125deg, #d7ff42, #bdf544);
+  color: var(--on);
+  background: var(--accent-primary);
   border-color: transparent;
   font-weight: 600;
 }
@@ -741,9 +753,6 @@
   .ac-page
   :is(.ac-next small, .ac-age b, .ac-kpis i, .ac-queue button > i) {
   color: color-mix(in srgb, var(--ac-tint) 50%, black);
-}
-[data-theme='light'] .ac-page {
-  --rejected: #b1282f;
 }
 @container activity (max-width:1110px) {
   .ac-kpis button {

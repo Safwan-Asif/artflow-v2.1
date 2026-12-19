@@ -8,12 +8,19 @@ import {
 import express from 'express'
 import { mkdirSync, existsSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { timingSafeEqual } from 'node:crypto'
+import {
+  createHmac,
+  randomBytes,
+  randomUUID,
+  scryptSync,
+  timingSafeEqual,
+} from 'node:crypto'
 import {
   apply,
   mediaTypes,
   current,
   requireValid,
+  type Role,
   type User,
   type Command,
   type Project,
@@ -28,6 +35,15 @@ import {
   type AccountPreferences,
   type IntegrationEntry,
 } from '../src/account.ts'
+import {
+  collectKnownBrands,
+  collectKnownCompanies,
+  collectKnownSuppliers,
+} from '../src/smartDefaults.ts'
+import {
+  extractWorkflowFromRequest,
+  type CatalogHints,
+} from './extractWorkflow.ts'
 
 export type AppOptions = {
   dev?: boolean
@@ -198,6 +214,128 @@ export async function createApp(options: AppOptions = {}) {
   const app = express()
   app.disable('x-powered-by')
 
+  const SESSION_TTL_MS = 12 * 60 * 60 * 1000
+  const PIN_ROLES: readonly Role[] = ['Admin', 'Marketing', 'Guest']
+  const DEMO_PIN_HASHES: Record<Role, { salt: string; digestHex: string }> = {
+    Admin: {
+      salt: 'artflow-demo-salt-admin',
+      digestHex:
+        '83afa95f6e19d8c5af63d48d0fa92bb9be394994e79924a55f44083ef493d5f0',
+    },
+    Marketing: {
+      salt: 'artflow-demo-salt-marketing',
+      digestHex:
+        '27ebc4a44701d2368e6a3080a6d4f4676b416c87cdfe1b13fcdcde84c775ad4c',
+    },
+    Guest: {
+      salt: 'artflow-demo-salt-guest',
+      digestHex:
+        '5fc95a6fb31288a68df9f3106c2e409fdda48f64ddb920a03165fa5bb4a0b415',
+    },
+  }
+  const sessionSecret = process.env.SESSION_SECRET?.trim()
+    ? Buffer.from(process.env.SESSION_SECRET.trim(), 'utf8')
+    : randomBytes(32)
+  const revokedTokens = new Map<string, number>()
+  const pinAttempts = new Map<string, { count: number; resetAt: number }>()
+
+  function isPinEnabledForAnyRole(): boolean {
+    if (demo) return true
+    return Boolean(
+      process.env.ADMIN_PIN?.trim() ||
+        process.env.MARKETING_PIN?.trim() ||
+        process.env.GUEST_PIN?.trim(),
+    )
+  }
+
+  function verifyRolePin(role: Role, pin: string): boolean {
+    const envPin = process.env[role.toUpperCase() + '_PIN']?.trim()
+    if (envPin) {
+      const salt = `artflow-env-${role}`
+      const a = scryptSync(pin, salt, 32)
+      const b = scryptSync(envPin, salt, 32)
+      return a.length === b.length && timingSafeEqual(a, b)
+    }
+    if (!demo) return false
+    const entry = DEMO_PIN_HASHES[role]
+    const actual = scryptSync(pin, entry.salt, 32)
+    const expected = Buffer.from(entry.digestHex, 'hex')
+    return actual.length === expected.length && timingSafeEqual(actual, expected)
+  }
+
+  function issueSessionToken(role: Role): {
+    token: string
+    jti: string
+    expiresAt: number
+  } {
+    const jti = randomUUID()
+    const expiresAt = Date.now() + SESSION_TTL_MS
+    const payload = Buffer.from(
+      JSON.stringify({ role, jti, exp: expiresAt }),
+      'utf8',
+    ).toString('base64url')
+    const sig = createHmac('sha256', sessionSecret)
+      .update(payload)
+      .digest('base64url')
+    return { token: `${payload}.${sig}`, jti, expiresAt }
+  }
+
+  function verifySessionToken(
+    token: string,
+  ): { role: Role; jti: string; exp: number } | null {
+    const dot = token.indexOf('.')
+    if (dot <= 0) return null
+    const payload = token.slice(0, dot)
+    const sig = token.slice(dot + 1)
+    if (!payload || !sig) return null
+    const expectedSig = createHmac('sha256', sessionSecret)
+      .update(payload)
+      .digest('base64url')
+    const sigBuf = Buffer.from(sig, 'utf8')
+    const expBuf = Buffer.from(expectedSig, 'utf8')
+    if (sigBuf.length !== expBuf.length || !timingSafeEqual(sigBuf, expBuf)) {
+      return null
+    }
+    try {
+      const parsed = JSON.parse(
+        Buffer.from(payload, 'base64url').toString('utf8'),
+      ) as { role?: unknown; jti?: unknown; exp?: unknown }
+      if (
+        typeof parsed.role !== 'string' ||
+        !PIN_ROLES.includes(parsed.role as Role) ||
+        typeof parsed.jti !== 'string' ||
+        typeof parsed.exp !== 'number'
+      ) {
+        return null
+      }
+      const now = Date.now()
+      if (parsed.exp <= now) return null
+      for (const [oldJti, exp] of revokedTokens) {
+        if (exp <= now) revokedTokens.delete(oldJti)
+      }
+      if (revokedTokens.has(parsed.jti)) return null
+      return { role: parsed.role as Role, jti: parsed.jti, exp: parsed.exp }
+    } catch {
+      return null
+    }
+  }
+
+  const prefsBody = express.json({ limit: '512kb' })
+  const parseSmallJson = (
+    req: express.Request,
+    res: express.Response,
+    next: express.NextFunction,
+  ) => {
+    if (
+      req.body &&
+      typeof req.body === 'object' &&
+      !Buffer.isBuffer(req.body)
+    ) {
+      return next()
+    }
+    return prefsBody(req, res, next)
+  }
+
   app.use('/api', (req, res, next) => {
     res.set('Cache-Control', 'no-store')
     if (
@@ -206,59 +344,160 @@ export async function createApp(options: AppOptions = {}) {
         req.get('sec-fetch-site') === 'cross-site')
     )
       return res.sendStatus(403)
-    const auth = Buffer.from(
-      req.get('Authorization')?.split(' ')[1] ?? '',
-      'base64',
-    ).toString()
-    const role = demo
-      ? req.get('X-Demo-Role') === 'Marketing'
-        ? 'Marketing'
-        : 'Admin'
-      : auth.startsWith('marketing:')
-        ? 'Marketing'
-        : 'Admin'
-    const secret = process.env[role.toUpperCase() + '_PASSWORD']
-    const expected = Buffer.from(role.toLowerCase() + ':' + secret)
+
     if (
-      !demo &&
-      (!secret ||
+      (req.method === 'GET' && req.path === '/auth/mode') ||
+      (req.method === 'POST' && req.path === '/auth/login')
+    ) {
+      return next()
+    }
+
+    const rawAuthHeader = req.get('Authorization') ?? ''
+    let role: Role = 'Admin'
+    let authProvider: AccountIdentity['authProvider'] = demo ? 'demo' : 'basic'
+    let verifiedJti: string | undefined
+    let verifiedExp: number | undefined
+
+    if (rawAuthHeader.startsWith('Bearer ')) {
+      const session = verifySessionToken(rawAuthHeader.slice(7).trim())
+      if (!session) return res.sendStatus(401)
+      role = session.role
+      authProvider = 'pin'
+      verifiedJti = session.jti
+      verifiedExp = session.exp
+    } else if (demo) {
+      const hdrRole = req.get('X-Demo-Role')
+      role =
+        hdrRole === 'Marketing'
+          ? 'Marketing'
+          : hdrRole === 'Guest'
+            ? 'Guest'
+            : 'Admin'
+    } else {
+      const auth = Buffer.from(
+        rawAuthHeader.split(' ')[1] ?? '',
+        'base64',
+      ).toString()
+      role = auth.startsWith('marketing:') ? 'Marketing' : 'Admin'
+      const secret = process.env[role.toUpperCase() + '_PASSWORD']
+      const expected = Buffer.from(role.toLowerCase() + ':' + secret)
+      if (
+        !secret ||
         expected.length !== Buffer.byteLength(auth) ||
-        !timingSafeEqual(expected, Buffer.from(auth)))
-    )
-      return res.set('WWW-Authenticate', 'Basic realm="ARTFLOW"').sendStatus(401)
+        !timingSafeEqual(expected, Buffer.from(auth))
+      ) {
+        return res
+          .set('WWW-Authenticate', 'Basic realm="ARTFLOW"')
+          .sendStatus(401)
+      }
+    }
+
     const isPersonalMutation =
       (req.method === 'PUT' && req.path === '/account/preferences') ||
       (req.method === 'POST' && req.path === '/auth/signout')
     if (req.method !== 'GET' && !isPersonalMutation && role !== 'Marketing')
       return res.sendStatus(403)
+
     const baseName = demo
       ? role === 'Admin'
         ? 'Demo Admin'
-        : 'Demo Marketing'
-      : process.env[role.toUpperCase() + '_NAME'] || role
+        : role === 'Marketing'
+          ? 'Demo Marketing'
+          : 'Guest Viewer'
+      : process.env[role.toUpperCase() + '_NAME'] ||
+        (role === 'Guest' ? 'Guest Viewer' : role)
+
     const identity: AccountIdentity = {
-      id: demo ? `demo:${role}` : `basic:${role.toLowerCase()}`,
+      id: demo
+        ? `demo:${role}`
+        : authProvider === 'pin'
+          ? `pin:${role.toLowerCase()}`
+          : `basic:${role.toLowerCase()}`,
       role,
       name: baseName,
       email:
         role === 'Admin'
           ? 'admin@qfi.qa'
-          : 'marketing@qfi.qa',
+          : role === 'Marketing'
+            ? 'marketing@qfi.qa'
+            : 'guest@qfi.qa',
       designation:
         role === 'Admin'
           ? 'Operations & Quality Oversight'
-          : 'Brand & Packaging Coordinator',
+          : role === 'Marketing'
+            ? 'Brand & Packaging Coordinator'
+            : 'Read-Only Workspace Access',
       company: 'Qatar Foods Industries',
       demo,
-      authProvider: demo ? 'demo' : 'basic',
+      authProvider,
     }
     res.locals.identity = identity
+    res.locals.sessionJti = verifiedJti
+    res.locals.sessionExp = verifiedExp
     res.locals.user = {
       role,
       name: baseName,
       demo,
     } satisfies User
     next()
+  })
+
+  app.get('/api/auth/mode', (_req, res) => {
+    res.json({
+      demo,
+      pinEnabled: isPinEnabledForAnyRole(),
+      roles: ['Admin', 'Marketing', 'Guest'] satisfies Role[],
+    })
+  })
+
+  app.post('/api/auth/login', parseSmallJson, (req, res) => {
+    if (!isPinEnabledForAnyRole()) {
+      return res.status(403).json({
+        error: 'PIN sign-in is disabled. Use HTTP Basic authentication.',
+      })
+    }
+    const rawRole = req.body?.role
+    const rawPin = typeof req.body?.pin === 'string' ? req.body.pin.trim() : ''
+    if (
+      typeof rawRole !== 'string' ||
+      !PIN_ROLES.includes(rawRole as Role)
+    ) {
+      return res.status(400).json({ error: 'Select Admin, Marketing, or Guest.' })
+    }
+    if (!/^\d{4}$/.test(rawPin)) {
+      return res.status(400).json({ error: 'Enter a valid 4-digit PIN.' })
+    }
+
+    const role = rawRole as Role
+    const clientIp = req.ip || req.socket.remoteAddress || 'local'
+    const attemptKey = `${clientIp}:${role}`
+    const now = Date.now()
+    const bucket = pinAttempts.get(attemptKey)
+    if (bucket && bucket.resetAt > now && bucket.count >= 5) {
+      const waitSec = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000))
+      return res.status(429).json({
+        error: `Too many failed attempts. Try again in ${waitSec}s.`,
+      })
+    }
+    if (bucket && bucket.resetAt <= now) {
+      pinAttempts.delete(attemptKey)
+    }
+
+    if (!verifyRolePin(role, rawPin)) {
+      const cur = pinAttempts.get(attemptKey)
+      if (!cur || cur.resetAt <= now) {
+        pinAttempts.set(attemptKey, { count: 1, resetAt: now + 60_000 })
+      } else {
+        cur.count += 1
+      }
+      return res
+        .status(401)
+        .json({ error: `Incorrect 4-digit PIN for ${role}.` })
+    }
+
+    pinAttempts.delete(attemptKey)
+    const { token, expiresAt } = issueSessionToken(role)
+    return res.json({ ok: true, token, role, expiresAt })
   })
 
   function buildIntegrations(): IntegrationEntry[] {
@@ -290,7 +529,6 @@ export async function createApp(options: AppOptions = {}) {
     ]
   }
 
-  const prefsBody = express.json({ limit: '512kb' })
   app.get('/api/account/preferences', (_req, res) => {
     const identity = res.locals.identity as AccountIdentity
     const stored = store.getAccountPrefs(identity.id)
@@ -307,16 +545,7 @@ export async function createApp(options: AppOptions = {}) {
 
   app.put(
     '/api/account/preferences',
-    (req, res, next) => {
-      if (
-        req.body &&
-        typeof req.body === 'object' &&
-        !Buffer.isBuffer(req.body)
-      ) {
-        return next()
-      }
-      return prefsBody(req, res, next)
-    },
+    parseSmallJson,
     (req, res) => {
       const identity = res.locals.identity as AccountIdentity
       const badKey = hasPrivilegedKey(req.body)
@@ -345,6 +574,12 @@ export async function createApp(options: AppOptions = {}) {
 
   app.post('/api/auth/signout', (_req, res) => {
     const identity = res.locals.identity as AccountIdentity
+    if (
+      typeof res.locals.sessionJti === 'string' &&
+      typeof res.locals.sessionExp === 'number'
+    ) {
+      revokedTokens.set(res.locals.sessionJti, res.locals.sessionExp)
+    }
     res.json({ ok: true, authProvider: identity.authProvider })
   })
 
@@ -444,6 +679,63 @@ export async function createApp(options: AppOptions = {}) {
         .json({ error: e instanceof Error ? e.message : 'Unable to save' })
     }
   })
+
+  app.post(
+    '/api/workflow/extract',
+    (req, res, next) => {
+      if (
+        req.body &&
+        typeof req.body === 'object' &&
+        !Buffer.isBuffer(req.body)
+      ) {
+        return next()
+      }
+      return prefsBody(req, res, next)
+    },
+    async (req, res) => {
+      const requestText =
+        typeof req.body?.request === 'string' ? req.body.request.trim() : ''
+      if (!requestText || requestText.length > 12000) {
+        return res.status(400).json({
+          error: !requestText
+            ? 'Enter or record request details before extracting.'
+            : 'Request text exceeds the 12,000 character limit.',
+        })
+      }
+
+      const samples =
+        demo && !empty
+          ? sampleLibrary(Date.now())
+          : { records: [], projects: [] }
+      const projects = [...store.listProjects(), ...samples.projects]
+      const directory = catalog(
+        [...samples.records, ...store.registrations()],
+        projects,
+      )
+      const hints: CatalogHints = {
+        companies: collectKnownCompanies(projects),
+        brands: collectKnownBrands(projects),
+        suppliers: [
+          ...new Set([
+            ...collectKnownSuppliers(projects),
+            ...directory.suppliers.map((s) => s.name),
+          ]),
+        ],
+        products: directory.products.map((p) => ({
+          sku: p.sku,
+          title: p.title,
+          brand: p.brand,
+          company: p.company,
+          pack: p.pack,
+          category: p.category,
+          packaging: p.packaging,
+        })),
+      }
+
+      const result = await extractWorkflowFromRequest(requestText, hints)
+      return res.json(result)
+    },
+  )
 
   app.use('/api', (_req, res) => res.sendStatus(404))
 

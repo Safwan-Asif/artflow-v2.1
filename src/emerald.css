@@ -1,5 +1,30 @@
-/* QFI palette and shared materials */
+/* QFI palette, unified typography scale, and shared materials */
 :root {
+  --font-sans: 'Inter Variable', system-ui, -apple-system, sans-serif;
+
+  /* Unified type scale across every page */
+  --text-page-title: clamp(24px, 2.2vw, 30px);
+  --leading-page-title: 1.15;
+  --tracking-page-title: -0.025em;
+  --weight-page-title: 650;
+
+  --text-section-title: clamp(16px, 1.3vw, 19px);
+  --leading-section-title: 1.25;
+  --tracking-section-title: -0.02em;
+  --weight-section-title: 650;
+
+  --text-card-title: 15px;
+  --leading-card-title: 1.3;
+  --tracking-card-title: -0.015em;
+  --weight-card-title: 600;
+
+  --text-body: 14px;
+  --leading-body: 1.55;
+  --text-lead: 13.5px;
+  --text-ui: 13px;
+  --text-caption: 12px;
+  --text-label: 11px;
+
   --canvas: #062b20;
   --sidebar: #f6f4ea;
   --surface: #07281e;
@@ -29,6 +54,10 @@
   --accent-wash: #154524;
   --tray: #052219;
   --inspector: clamp(290px, 24vw, 416px);
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
 }
 :root[data-theme='light'] {
   --canvas: #f5f6ed;
@@ -39,7 +68,15 @@
   --text-secondary: #456357;
   --border: #c9dccc;
   --accent-primary: #176d3c;
-  --pending: #ad640a;
+  --approved: #157347;
+  --pending: #9a5b06;
+  --rejected: #b83227;
+  --lavender: #6d52b3;
+  --arctic-blue: #128867;
+  --champagne: #9a5d07;
+  --supplier: #255ca8;
+  --inactive: #6a8076;
+  --on: #ffffff;
   --panel: #fcfdf9;
   --tile: #f3f8f1;
   --board: var(--panel);
@@ -48,7 +85,11 @@
   --tray: #e2efdf;
   --accent-wash: #e4f5cd;
   --glow: 0 0 14px #81b63822;
-  --supplier: #5886d6;
+}
+body {
+  font-family: var(--font-sans);
+  font-size: var(--text-body);
+  color: var(--text-primary);
 }
 .shell {
   --pad: clamp(14px, 1.05vw, 24px);
@@ -63,13 +104,32 @@ main {
 h1,
 h2,
 h3,
+h4,
 strong,
 b {
   font-weight: 650;
 }
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-sans);
+  color: var(--text-primary);
+}
 h2 {
-  font-size: clamp(18px, 2cqw, 22px);
-  letter-spacing: -0.35px;
+  font-size: var(--text-section-title);
+  line-height: var(--leading-section-title);
+  letter-spacing: var(--tracking-section-title);
+}
+h3 {
+  font-size: var(--text-card-title);
+  line-height: var(--leading-card-title);
+  letter-spacing: var(--tracking-card-title);
+}
+p {
+  font-size: var(--text-body);
+  line-height: var(--leading-body);
+  color: var(--text-secondary);
 }
 button.primary,
 .tabs[data-group='boardView'] [aria-pressed='true'] i,
@@ -744,7 +804,11 @@ aside .wordmark {
   padding: 10px 12px 16px;
 }
 .board h2 {
-  font-size: clamp(20px, 2.55cqw, 27px);
+  font-size: var(--text-section-title);
+  line-height: var(--leading-section-title);
+  letter-spacing: var(--tracking-section-title);
+  font-weight: var(--weight-section-title);
+  color: var(--text-primary);
   padding-left: 8px;
 }
 .board h2 small,
@@ -1490,8 +1554,11 @@ dialog {
   display: flex;
   align-items: center;
   gap: 9px;
-  font-size: 17px;
-  letter-spacing: -0.02em;
+  font-size: var(--text-section-title);
+  line-height: var(--leading-section-title);
+  letter-spacing: var(--tracking-section-title);
+  font-weight: var(--weight-section-title);
+  color: var(--text-primary);
 }
 .daily h2 svg {
   color: var(--champagne);
@@ -1505,10 +1572,10 @@ dialog {
   border-radius: 5px;
 }
 .daily p {
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: var(--text-body);
+  line-height: var(--leading-body);
   margin: 6px 0 0;
-  color: var(--muted);
+  color: var(--text-secondary);
   max-width: 85ch;
 }
 .daily p strong {
@@ -3842,8 +3909,11 @@ aside nav a.nav-create.selected {
 }
 .lib-title h2 {
   margin: 0;
-  font-size: clamp(25px, 2.25vw, 36px);
-  letter-spacing: -1px;
+  font-size: var(--text-page-title);
+  line-height: var(--leading-page-title);
+  letter-spacing: var(--tracking-page-title);
+  font-weight: var(--weight-page-title);
+  color: var(--text-primary);
 }
 
 @media (max-width: 760px) {

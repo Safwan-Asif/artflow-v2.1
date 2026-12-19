@@ -28,8 +28,9 @@ export const stages = [
 export const hour = 3600000,
   day = 24 * hour
 export type Category = (typeof categories)[number]
+export type Role = 'Admin' | 'Marketing' | 'Guest'
 export type Owner = (typeof departments)[number]
-export type User = { name: string; role: 'Admin' | 'Marketing'; demo: boolean }
+export type User = { name: string; role: Role; demo: boolean }
 export type Gate = {
   owner: Owner
   start: number

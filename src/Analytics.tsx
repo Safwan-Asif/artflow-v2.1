@@ -1,6 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import {
   ArrowUpRight,
+  ArrowUp,
+  ArrowDown,
+  ChevronDown,
+  Search,
+  Table2,
   Sparkles,
   Download,
   RotateCcw,
@@ -112,16 +117,21 @@ function Table({
   header,
   body,
   title,
+  defaultOpen = false,
 }: {
   header: string[]
   body: TableRow[]
   title: string
+  defaultOpen?: boolean
 }) {
+  const [expanded, setExpanded] = useState(defaultOpen)
   const [sort, order] = useState({ col: -1, dir: 1 })
   const [search, find] = useState('')
-  const visible = body.filter((r) =>
-    r.cells.join(' ').toLowerCase().includes(search.toLowerCase()),
-  )
+  const panelId = useId()
+  const q = search.trim().toLowerCase()
+  const visible = q
+    ? body.filter((r) => r.cells.join(' ').toLowerCase().includes(q))
+    : [...body]
   if (sort.col >= 0)
     visible.sort(
       (a, b) =>
@@ -132,49 +142,110 @@ function Table({
           { numeric: true },
         ),
     )
+  const isNumCol = (col: number) =>
+    body.length > 0 && body.every((r) => typeof r.cells[col] === 'number')
   return (
-    <div className="an-panel an-table">
-      <div className="an-heading">
-        <h3>
-          {title} · {visible.length}
-        </h3>
-        <input
-          type="search"
-          aria-label={'Search ' + title}
-          placeholder="Search records"
-          value={search}
-          onChange={(e) => find(e.target.value)}
-        />
-      </div>
-      <div>
-        <table>
-          <thead>
-            <tr>
-              {header.map((s, col) => (
-                <th key={s}>
-                  <button
-                    onClick={() =>
-                      order({ col, dir: sort.col === col ? -sort.dir : 1 })
-                    }
-                  >
-                    {s}
-                    {sort.col === col ? (sort.dir === 1 ? ' ↑' : ' ↓') : ''}
-                  </button>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {visible.map(({ cells, select }, i) => (
-              <tr key={i} onClick={select}>
-                {cells.map((c, j) => (
-                  <td key={j}>{j ? c : <button>{c}</button>}</td>
+    <div className="an-panel an-table" data-open={expanded}>
+      <button
+        type="button"
+        className="an-table-toggle"
+        aria-expanded={expanded}
+        aria-controls={panelId}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <span className="an-table-lead">
+          <span className="an-table-icon" aria-hidden="true">
+            <Table2 />
+          </span>
+          <span className="an-table-title">{title}</span>
+          <span className="an-table-count">
+            {q ? `${visible.length} / ${body.length}` : body.length}
+          </span>
+        </span>
+        <span className="an-table-action">
+          <span>{expanded ? 'Hide records' : 'Show records'}</span>
+          <ChevronDown className="an-table-chevron" aria-hidden="true" />
+        </span>
+      </button>
+      <div
+        id={panelId}
+        className="an-table-collapse"
+        data-open={expanded}
+        aria-hidden={!expanded}
+      >
+        <div className="an-table-collapse-inner" inert={!expanded}>
+          <div className="an-table-toolbar">
+            <label className="an-table-search">
+              <Search aria-hidden="true" />
+              <input
+                type="search"
+                aria-label={'Search ' + title}
+                placeholder="Search records…"
+                value={search}
+                onChange={(e) => find(e.target.value)}
+              />
+            </label>
+            <small className="an-table-meta">
+              Showing {visible.length} of {body.length}
+            </small>
+          </div>
+          <div className="an-table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  {header.map((s, col) => {
+                    const activeSort = sort.col === col
+                    return (
+                      <th
+                        key={s}
+                        className={isNumCol(col) ? 'is-num' : undefined}
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            order({
+                              col,
+                              dir: activeSort ? -sort.dir : 1,
+                            })
+                          }
+                        >
+                          <span>{s}</span>
+                          {activeSort &&
+                            (sort.dir === 1 ? (
+                              <ArrowUp aria-hidden="true" />
+                            ) : (
+                              <ArrowDown aria-hidden="true" />
+                            ))}
+                        </button>
+                      </th>
+                    )
+                  })}
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map(({ cells, select }, i) => (
+                  <tr key={i} onClick={select}>
+                    {cells.map((c, j) => (
+                      <td
+                        key={j}
+                        className={isNumCol(j) ? 'is-num' : undefined}
+                      >
+                        {j ? (
+                          c
+                        ) : (
+                          <button type="button" className="an-table-primary">
+                            {c}
+                          </button>
+                        )}
+                      </td>
+                    ))}
+                  </tr>
                 ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {!visible.length && <Blank />}
+              </tbody>
+            </table>
+            {!visible.length && <Blank />}
+          </div>
+        </div>
       </div>
     </div>
   )

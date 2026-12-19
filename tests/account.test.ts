@@ -317,3 +317,174 @@ describe('account API permissions, isolation, and validation', () => {
     }
   })
 })
+
+describe('department PIN authentication, Guest role isolation, and session tokens', () => {
+  it('exposes public auth mode and issues signed Bearer tokens for valid Admin, Marketing, and Guest PINs', async () => {
+    const { base, close } = await startTestServer()
+    try {
+      const modeRes = await fetch(`${base}/api/auth/mode`)
+      assert.equal(modeRes.status, 200)
+      const mode = await modeRes.json()
+      assert.deepEqual(mode, {
+        demo: true,
+        pinEnabled: true,
+        roles: ['Admin', 'Marketing', 'Guest'],
+      })
+
+      const cases: Array<{ role: 'Admin' | 'Marketing' | 'Guest'; pin: string }> = [
+        { role: 'Admin', pin: '1234' },
+        { role: 'Marketing', pin: '1912' },
+        { role: 'Guest', pin: '1111' },
+      ]
+
+      for (const { role, pin } of cases) {
+        const loginRes = await fetch(`${base}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'X-Artflow': '1', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ role, pin }),
+        })
+        assert.equal(loginRes.status, 200)
+        const loginBody = await loginRes.json()
+        assert.equal(loginBody.ok, true)
+        assert.equal(typeof loginBody.token, 'string')
+        assert.ok(loginBody.token.includes('.'))
+        assert.equal(loginBody.role, role)
+
+        const prefsRes = await fetch(`${base}/api/account/preferences`, {
+          headers: { Authorization: `Bearer ${loginBody.token}` },
+        })
+        assert.equal(prefsRes.status, 200)
+        const prefsBody = await prefsRes.json()
+        assert.equal(prefsBody.identity.role, role)
+        assert.equal(prefsBody.identity.authProvider, 'pin')
+      }
+    } finally {
+      await close()
+    }
+  })
+
+  it('keeps Guest strictly read-only on business mutations while allowing personal preferences', async () => {
+    const { base, close } = await startTestServer()
+    try {
+      const loginRes = await fetch(`${base}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'X-Artflow': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'Guest', pin: '1111' }),
+      })
+      assert.equal(loginRes.status, 200)
+      const { token } = await loginRes.json()
+
+      // Guest can toggle their own theme preference
+      const prefPut = await fetch(`${base}/api/account/preferences`, {
+        method: 'PUT',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-Artflow': '1',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ theme: 'Light' }),
+      })
+      assert.equal(prefPut.status, 200)
+      const prefData = await prefPut.json()
+      assert.equal(prefData.preferences.theme, 'Light')
+
+      // Guest cannot create workflows or call extraction
+      const createRes = await fetch(`${base}/api/projects`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-Artflow': '1',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          kind: 'create',
+          title: 'Guest Unauthorized Project',
+          brand: 'QFI',
+          category: 'Labels',
+          type: 'New',
+        }),
+      })
+      assert.equal(createRes.status, 403)
+
+      const extractRes = await fetch(`${base}/api/workflow/extract`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'X-Artflow': '1',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ request: 'Need label artwork' }),
+      })
+      assert.equal(extractRes.status, 403)
+    } finally {
+      await close()
+    }
+  })
+
+  it('rejects bad/wrong PINs, rate-limits brute force, rejects tampered tokens, and revokes tokens on sign-out', async () => {
+    const { base, close } = await startTestServer()
+    try {
+      // Missing CSRF header rejected
+      const noCsrf = await fetch(`${base}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'Marketing', pin: '1912' }),
+      })
+      assert.equal(noCsrf.status, 403)
+
+      // Malformed PIN rejected
+      const badFormat = await fetch(`${base}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'X-Artflow': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'Marketing', pin: '12' }),
+      })
+      assert.equal(badFormat.status, 400)
+
+      // Valid login + tamper check + revocation check
+      const okLogin = await fetch(`${base}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'X-Artflow': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'Marketing', pin: '1912' }),
+      })
+      assert.equal(okLogin.status, 200)
+      const { token } = await okLogin.json()
+
+      const tampered = token.slice(0, -1) + (token.endsWith('a') ? 'b' : 'a')
+      const tamperedRes = await fetch(`${base}/api/projects`, {
+        headers: { Authorization: `Bearer ${tampered}` },
+      })
+      assert.equal(tamperedRes.status, 401)
+
+      const signOutRes = await fetch(`${base}/api/auth/signout`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'X-Artflow': '1' },
+      })
+      assert.equal(signOutRes.status, 200)
+      assert.deepEqual(await signOutRes.json(), { ok: true, authProvider: 'pin' })
+
+      const reusedRes = await fetch(`${base}/api/projects`, {
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      assert.equal(reusedRes.status, 401)
+
+      // Rate limit kicks in after 5 failed attempts on Admin
+      for (let i = 0; i < 5; i++) {
+        const failRes = await fetch(`${base}/api/auth/login`, {
+          method: 'POST',
+          headers: { 'X-Artflow': '1', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ role: 'Admin', pin: '9999' }),
+        })
+        assert.equal(failRes.status, 401)
+      }
+      const lockedRes = await fetch(`${base}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'X-Artflow': '1', 'Content-Type': 'application/json' },
+        body: JSON.stringify({ role: 'Admin', pin: '1234' }),
+      })
+      assert.equal(lockedRes.status, 429)
+    } finally {
+      await close()
+    }
+  })
+})
+

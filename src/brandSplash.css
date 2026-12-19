@@ -1,0 +1,352 @@
+/* Unified 2026 side-by-side brand splash: exact Qatar Foods Industries logo | ARTFLOW */
+.bs-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  padding: clamp(20px, 5vw, 48px);
+  background: var(--canvas, #062b20);
+  color: var(--text-primary, #fcfcf8);
+  overflow: hidden;
+  transition:
+    opacity 0.56s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.56s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+:root[data-theme='light'] .bs-overlay {
+  background: var(--canvas, #f5f6ed);
+  color: var(--text-primary, #062d20);
+}
+
+.bs-overlay.is-dissolving {
+  opacity: 0;
+  transform: scale(1.018);
+  pointer-events: none;
+}
+
+/* Theme-matching dual-arc circling loader for tab switches */
+.bs-page-loader {
+  display: grid;
+  place-items: center;
+  min-height: calc(100dvh - 140px);
+  width: 100%;
+}
+
+.bs-spinner {
+  position: relative;
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+}
+
+.bs-spinner-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--border, #345c4b) 70%, transparent);
+}
+
+.bs-spinner-arc {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  border-top-color: var(--accent-primary, #d7ff42);
+  border-right-color: color-mix(
+    in srgb,
+    var(--accent-primary, #d7ff42) 40%,
+    transparent
+  );
+  animation: bs-spin 0.8s linear infinite;
+}
+
+.bs-spinner-inner {
+  position: absolute;
+  inset: 9px;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+  border-bottom-color: color-mix(
+    in srgb,
+    var(--approved, #92f889) 68%,
+    transparent
+  );
+  animation: bs-spin-reverse 1.35s linear infinite;
+}
+
+:root[data-theme='light'] .bs-spinner-arc {
+  border-top-color: #176d3c;
+  border-right-color: rgba(23, 109, 60, 0.32);
+}
+
+:root[data-theme='light'] .bs-spinner-inner {
+  border-bottom-color: rgba(23, 109, 60, 0.48);
+}
+
+@keyframes bs-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes bs-spin-reverse {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+.bs-page-enter {
+  animation: bs-page-blend 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes bs-page-blend {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* Soft ambient radial mist behind the center divider */
+.bs-ambient {
+  position: absolute;
+  inset: -12%;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse 46% 36% at 50% 50%,
+    color-mix(in srgb, var(--accent-primary, #d7ff42) 10%, transparent) 0%,
+    color-mix(in srgb, var(--surface-selected, #164227) 26%, transparent) 44%,
+    transparent 74%
+  );
+  opacity: 0;
+  transform: scale(0.92);
+  animation: bs-aura-in 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+:root[data-theme='light'] .bs-ambient {
+  background: radial-gradient(
+    ellipse 46% 38% at 50% 50%,
+    rgba(23, 109, 60, 0.08) 0%,
+    rgba(196, 242, 65, 0.14) 40%,
+    transparent 74%
+  );
+}
+
+/* Horizontal 2026 lockup */
+.bs-lockup {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(20px, 3.2vw, 42px);
+  max-width: 100%;
+  font-family: 'Inter Variable', system-ui, -apple-system, sans-serif;
+}
+
+.bs-slot {
+  overflow: visible;
+  display: flex;
+  align-items: center;
+}
+
+/* Left: Exact original Qatar Foods Industries logo with no background effects */
+.bs-qfi {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transform: translate3d(20px, 0, 0) scale(0.97);
+  animation: bs-glide-in 0.78s 0.2s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.bs-qfi-img {
+  display: block;
+  height: clamp(58px, 8.6vw, 106px);
+  width: auto;
+  max-width: clamp(148px, 34vw, 260px);
+  object-fit: contain;
+  flex: none;
+}
+
+/* Center luminous ink-bleed divider */
+.bs-divider {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 1px;
+  height: clamp(58px, 8.2vw, 98px);
+  flex: none;
+}
+
+.bs-divider-line {
+  position: absolute;
+  inset: 0;
+  width: 1px;
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    color-mix(in srgb, var(--accent-primary, #d7ff42) 78%, var(--text-primary, #fcfcf8)) 22%,
+    color-mix(in srgb, var(--accent-primary, #d7ff42) 92%, var(--text-primary, #fcfcf8)) 50%,
+    color-mix(in srgb, var(--accent-primary, #d7ff42) 78%, var(--text-primary, #fcfcf8)) 78%,
+    transparent
+  );
+  transform: scaleY(0);
+  transform-origin: center;
+  animation: bs-divider-draw 0.62s 0.04s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform;
+}
+
+.bs-divider-glow {
+  position: absolute;
+  width: 18px;
+  height: 100%;
+  background: radial-gradient(
+    ellipse 50% 48% at 50% 50%,
+    color-mix(in srgb, var(--accent-primary, #d7ff42) 48%, transparent),
+    transparent 74%
+  );
+  opacity: 0;
+  transform: scaleY(0.25);
+  animation: bs-divider-glow-in 0.72s 0.14s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.bs-overlay.is-fetching .bs-divider-glow {
+  animation:
+    bs-divider-glow-in 0.72s 0.14s cubic-bezier(0.22, 1, 0.36, 1) forwards,
+    bs-divider-breathe 1.8s 0.9s ease-in-out infinite;
+}
+
+/* Right: ARTFLOW wordmark */
+.bs-artflow {
+  display: flex;
+  align-items: center;
+  opacity: 0;
+  transform: translate3d(-20px, 0, 0) scale(0.97);
+  animation: bs-glide-in 0.78s 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.bs-wordmark {
+  font-size: clamp(18px, 2.7vw, 33px);
+  font-weight: 560;
+  letter-spacing: 0.28em;
+  padding-left: 0.08em;
+  color: var(--text-primary, #fcfcf8);
+  white-space: nowrap;
+  line-height: 1;
+}
+
+:root[data-theme='light'] .bs-wordmark {
+  color: #062d20;
+}
+
+:root[data-theme='light'] .bs-divider-line {
+  background: linear-gradient(
+    to bottom,
+    transparent,
+    rgba(23, 109, 60, 0.65) 22%,
+    #176d3c 50%,
+    rgba(23, 109, 60, 0.65) 78%,
+    transparent
+  );
+}
+
+:root[data-theme='light'] .bs-divider-glow {
+  background: radial-gradient(
+    ellipse 50% 48% at 50% 50%,
+    rgba(23, 109, 60, 0.24),
+    transparent 74%
+  );
+}
+
+@keyframes bs-aura-in {
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes bs-divider-draw {
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes bs-divider-glow-in {
+  to {
+    opacity: 0.8;
+    transform: scaleY(1);
+  }
+}
+
+@keyframes bs-divider-breathe {
+  0%,
+  100% {
+    opacity: 0.48;
+    transform: scaleY(0.92);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scaleY(1.05);
+  }
+}
+
+@keyframes bs-glide-in {
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+/* Compact phones */
+@media (max-width: 480px) {
+  .bs-lockup {
+    gap: 16px;
+  }
+  .bs-qfi-img {
+    height: 52px;
+    max-width: 152px;
+  }
+  .bs-wordmark {
+    font-size: 15px;
+    letter-spacing: 0.22em;
+  }
+  .bs-divider {
+    height: 52px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bs-overlay {
+    transition: opacity 0.2s ease;
+    will-change: opacity;
+  }
+  .bs-overlay.is-dissolving {
+    transform: none;
+  }
+  .bs-ambient,
+  .bs-qfi,
+  .bs-artflow,
+  .bs-divider-line,
+  .bs-divider-glow,
+  .bs-page-enter {
+    animation: none !important;
+    opacity: 1;
+    transform: none;
+  }
+  .bs-divider-glow {
+    opacity: 0.45;
+  }
+  .bs-spinner-arc,
+  .bs-spinner-inner {
+    animation: none;
+  }
+}

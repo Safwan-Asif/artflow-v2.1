@@ -21,11 +21,8 @@
   --muted: var(--text-secondary);
   --accent: var(--accent-primary);
   --raised: var(--surface-elevated);
-  font:
-    14px 'Inter Variable',
-    Arial,
-    Tahoma,
-    sans-serif;
+  font-family: 'Inter Variable', system-ui, -apple-system, sans-serif;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
   color: var(--text-primary);
   background: var(--canvas);

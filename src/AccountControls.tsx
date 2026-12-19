@@ -27,7 +27,13 @@ import {
   AlertCircle,
   Check,
   Lock,
+  ShieldCheck,
+  Megaphone,
+  Eye,
+  EyeOff,
+  ArrowRight,
 } from 'lucide-react'
+import type { Role } from './domain'
 import {
   APP_VERSION,
   DATE_FORMATS,
@@ -383,7 +389,7 @@ type SettingsDialogProps = {
   onApplyImmediate: (partial: Partial<AccountPreferences>) => void
   onSavePreferences: (next: AccountPreferences) => Promise<void>
   onClose: () => void
-  onSwitchDemoRole?: (nextRole: 'Admin' | 'Marketing') => void
+  onSwitchDepartment?: () => void
 }
 
 export function SettingsDialog({
@@ -396,7 +402,7 @@ export function SettingsDialog({
   onApplyImmediate,
   onSavePreferences,
   onClose,
-  onSwitchDemoRole,
+  onSwitchDepartment,
 }: SettingsDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -633,9 +639,9 @@ export function SettingsDialog({
                       <Lock size={12} />
                       <span>
                         {identity.role}
-                        {identity.role === 'Admin'
-                          ? ' (read-only data)'
-                          : ' (operational)'}
+                        {identity.role === 'Marketing'
+                          ? ' (operational)'
+                          : ' (read-only data)'}
                       </span>
                     </dd>
                   </div>
@@ -875,44 +881,48 @@ export function SettingsDialog({
                   <div className="acct-list-row">
                     <div>
                       <strong>Authentication provider</strong>
-                      <span>
-                        {identity.authProvider === 'demo'
-                          ? 'Demo sandbox session — switch roles to preview Admin (read-only) and Marketing (operational) permissions.'
+                    <span>
+                      {identity.authProvider === 'pin'
+                        ? `Signed in via 4-digit department PIN (${identity.role}).`
+                        : identity.authProvider === 'demo'
+                          ? 'Demo workspace session — switch department via PIN sign-in to preview Admin, Marketing, or Guest permissions.'
                           : 'Server-managed HTTP Basic authentication using environment-configured credentials.'}
-                      </span>
-                    </div>
-                    <em className="acct-status connected">
-                      {identity.authProvider === 'demo' ? 'Demo mode' : 'Basic Auth'}
-                    </em>
+                    </span>
                   </div>
-                  <div className="acct-list-row">
-                    <div>
-                      <strong>Password & active sessions</strong>
-                      <span>
-                        Password updates and multi-device session revocation are
-                        controlled outside this app by the hosting environment.
-                      </span>
-                    </div>
-                    <em className="acct-status not_connected">Managed</em>
-                  </div>
+                  <em className="acct-status connected">
+                    {identity.authProvider === 'pin'
+                      ? 'Department PIN'
+                      : identity.authProvider === 'demo'
+                        ? 'Demo mode'
+                        : 'Basic Auth'}
+                  </em>
                 </div>
-
-                {identity.demo && onSwitchDemoRole && (
-                  <div className="acct-demo-switch">
-                    <button
-                      type="button"
-                      className="acct-btn-secondary"
-                      onClick={() =>
-                        onSwitchDemoRole(
-                          identity.role === 'Admin' ? 'Marketing' : 'Admin',
-                        )
-                      }
-                    >
-                      Switch to{' '}
-                      {identity.role === 'Admin' ? 'Marketing' : 'Admin'} demo
-                    </button>
+                <div className="acct-list-row">
+                  <div>
+                    <strong>Password &amp; active sessions</strong>
+                    <span>
+                      PINs and credentials are verified on the server.
+                      Signing out revokes your active session token immediately.
+                    </span>
                   </div>
-                )}
+                  <em className="acct-status not_connected">Server</em>
+                </div>
+              </div>
+
+              {onSwitchDepartment && (
+                <div className="acct-demo-switch">
+                  <button
+                    type="button"
+                    className="acct-btn-secondary"
+                    onClick={() => {
+                      onClose()
+                      onSwitchDepartment()
+                    }}
+                  >
+                    Switch department
+                  </button>
+                </div>
+              )}
               </section>
             )}
 
@@ -1140,52 +1150,352 @@ export function QuickInfoModal({
   )
 }
 
+const LOGIN_DEPARTMENTS: {
+  id: Role
+  label: string
+  scope: string
+  Icon: typeof ShieldCheck
+}[] = [
+  {
+    id: 'Admin',
+    label: 'Admin',
+    scope: 'Oversight & analytics',
+    Icon: ShieldCheck,
+  },
+  {
+    id: 'Marketing',
+    label: 'Marketing',
+    scope: 'Create & approve',
+    Icon: Megaphone,
+  },
+  {
+    id: 'Guest',
+    label: 'Guest',
+    scope: 'Read-only preview',
+    Icon: Eye,
+  },
+]
+
+const LOGIN_LOGO_LIGHT = '/assets/aistudio/logo_6c4a89c9.png'
+const LOGIN_LOGO_DARK = '/assets/aistudio/logo_qfi_white_text.png'
+
 export function SignedOutScreen({
   demo,
-  onEnterRole,
+  pinEnabled,
+  theme,
+  onThemeToggle,
+  onPinLogin,
   onReconnectBasic,
 }: {
   demo: boolean
-  onEnterRole: (role: 'Admin' | 'Marketing') => void
-  onReconnectBasic: () => void
+  pinEnabled: boolean
+  theme: 'dark' | 'light'
+  onThemeToggle: (next: 'dark' | 'light') => void
+  onPinLogin: (role: Role, pin: string) => Promise<void>
+  onReconnectBasic?: () => void
 }) {
+  const [role, setRole] = useState<Role>('Marketing')
+  const [digits, setDigits] = useState<string[]>(['', '', '', ''])
+  const [showPin, setShowPin] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [shake, setShake] = useState(false)
+  const inputRefs = useRef<Array<HTMLInputElement | null>>([])
+
+  const pin = digits.join('')
+  const pinComplete = pin.length === 4
+
+  useEffect(() => {
+    inputRefs.current[0]?.focus()
+  }, [])
+
+  function triggerShake(msg: string) {
+    setError(msg)
+    setShake(true)
+    setDigits(['', '', '', ''])
+    requestAnimationFrame(() => inputRefs.current[0]?.focus())
+    window.setTimeout(() => setShake(false), 420)
+  }
+
+  async function submitPin(targetRole: Role, fullPin: string) {
+    if (busy || !/^\d{4}$/.test(fullPin)) return
+    setBusy(true)
+    setError('')
+    try {
+      await onPinLogin(targetRole, fullPin)
+    } catch (err) {
+      triggerShake(
+        err instanceof Error ? err.message : 'Unable to verify department PIN.',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function selectRole(next: Role) {
+    if (busy) return
+    setRole(next)
+    setError('')
+    setDigits(['', '', '', ''])
+    requestAnimationFrame(() => inputRefs.current[0]?.focus())
+  }
+
+  function handleDigitChange(index: number, raw: string) {
+    if (busy) return
+    const clean = raw.replace(/\D/g, '')
+    setError('')
+    if (!clean) {
+      setDigits((prev) => {
+        const next = [...prev]
+        next[index] = ''
+        return next
+      })
+      return
+    }
+    if (clean.length > 1) {
+      const sliced = clean.slice(0, 4).split('')
+      const next = ['', '', '', ''].map((_, i) => sliced[i] || '')
+      setDigits(next)
+      const nextEmpty = next.findIndex((d) => !d)
+      if (nextEmpty === -1) {
+        inputRefs.current[3]?.focus()
+        void submitPin(role, next.join(''))
+      } else {
+        inputRefs.current[nextEmpty]?.focus()
+      }
+      return
+    }
+    const next = [...digits]
+    next[index] = clean
+    setDigits(next)
+    if (index < 3) {
+      inputRefs.current[index + 1]?.focus()
+    } else if (next.every(Boolean)) {
+      void submitPin(role, next.join(''))
+    }
+  }
+
+  function handleSlotKeyDown(
+    index: number,
+    e: ReactKeyboardEvent<HTMLInputElement>,
+  ) {
+    if (e.key === 'Backspace') {
+      if (digits[index]) {
+        const next = [...digits]
+        next[index] = ''
+        setDigits(next)
+      } else if (index > 0) {
+        const next = [...digits]
+        next[index - 1] = ''
+        setDigits(next)
+        inputRefs.current[index - 1]?.focus()
+      }
+      e.preventDefault()
+    } else if (e.key === 'ArrowLeft' && index > 0) {
+      inputRefs.current[index - 1]?.focus()
+    } else if (e.key === 'ArrowRight' && index < 3) {
+      inputRefs.current[index + 1]?.focus()
+    } else if (e.key === 'Enter' && pinComplete) {
+      e.preventDefault()
+      void submitPin(role, pin)
+    }
+  }
+
+  const isDark = theme === 'dark'
+
   return (
-    <div className="acct-signed-out">
-      <div className="acct-signed-card">
-        <div className="acct-signed-brand">ARTFLOW</div>
-        <h1>You are signed out</h1>
-        <p>
-          {demo
-            ? 'Your demo session has been cleared. Choose a role to return to the workspace.'
-            : 'Your session has ended in this tab. Sign in again to access operational records.'}
-        </p>
-        {demo ? (
-          <div className="acct-signed-actions">
-            <button
-              type="button"
-              className="acct-btn-primary"
-              onClick={() => onEnterRole('Marketing')}
-            >
-              Sign in as Marketing
-            </button>
-            <button
-              type="button"
-              className="acct-btn-secondary"
-              onClick={() => onEnterRole('Admin')}
-            >
-              Sign in as Admin (read-only)
-            </button>
+    <div className="login-stage">
+      <div className="login-ambient" aria-hidden="true" />
+      <header className="login-topbar">
+        <button
+          type="button"
+          className="login-theme-btn"
+          role="switch"
+          aria-checked={isDark}
+          aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+          onClick={() => onThemeToggle(isDark ? 'light' : 'dark')}
+        >
+          <span className={'login-theme-chip' + (!isDark ? ' active' : '')}>
+            <Sun size={13} />
+            <span>Light</span>
+          </span>
+          <span className={'login-theme-chip' + (isDark ? ' active' : '')}>
+            <Moon size={13} />
+            <span>Dark</span>
+          </span>
+        </button>
+      </header>
+
+      <main className="login-shell">
+        <section className="login-brand-pane" aria-label="ARTFLOW overview">
+          <div className="login-lockup">
+            <img
+              src={isDark ? LOGIN_LOGO_DARK : LOGIN_LOGO_LIGHT}
+              alt="Qatar Foods Industries"
+              className="login-qfi-logo"
+              decoding="sync"
+              fetchPriority="high"
+            />
+            <span className="login-lockup-divider" aria-hidden="true" />
+            <span className="login-wordmark">ARTFLOW</span>
           </div>
-        ) : (
-          <button
-            type="button"
-            className="acct-btn-primary"
-            onClick={onReconnectBasic}
-          >
-            Sign in again
-          </button>
-        )}
-      </div>
+
+          <h1 className="login-hero-title">
+            Packaging governance, from brief to print proof.
+          </h1>
+          <p className="login-hero-sub">
+            Centralized artwork coordination, parallel department approvals, and
+            live SKU traceability across Qatar Foods Industries.
+          </p>
+
+          <ul className="login-pillars">
+            <li>
+              <strong>01 · Multi-department sign-off</strong>
+              <span>
+                Quality, Arabic, Production, and Procurement gates aligned in one
+                thread.
+              </span>
+            </li>
+            <li>
+              <strong>02 · Smart intake &amp; extraction</strong>
+              <span>
+                Convert procurement emails, notes, or voice memos directly into
+                structured proofs.
+              </span>
+            </li>
+            <li>
+              <strong>03 · Audit-ready SLA timeline</strong>
+              <span>
+                Every artwork version, supplier proof, and sign-off logged in
+                Qatar time.
+              </span>
+            </li>
+          </ul>
+        </section>
+
+        <section className="login-card" aria-label="Department sign in">
+          <div className="login-card-head">
+            <h2>Sign in</h2>
+            <p>Select your department and enter your 4-digit PIN.</p>
+          </div>
+
+          {(pinEnabled || demo) && (
+            <form
+              className="login-form"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void submitPin(role, pin)
+              }}
+              noValidate
+            >
+              <div className="login-section">
+                <span className="login-field-label" id="login-dept-label">
+                  Department
+                </span>
+                <div
+                  className="login-depts"
+                  role="radiogroup"
+                  aria-labelledby="login-dept-label"
+                >
+                  {LOGIN_DEPARTMENTS.map(({ id, label, scope, Icon }) => {
+                    const active = role === id
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        className={'login-dept-card' + (active ? ' active' : '')}
+                        onClick={() => selectRole(id)}
+                      >
+                        <Icon size={17} strokeWidth={1.85} />
+                        <strong>{label}</strong>
+                        <span>{scope}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div className="login-section">
+                <div className="login-pin-head">
+                  <label htmlFor="login-pin-0" className="login-field-label">
+                    4-digit PIN
+                  </label>
+                  <button
+                    type="button"
+                    className="login-pin-reveal"
+                    onClick={() => setShowPin((v) => !v)}
+                  >
+                    {showPin ? <EyeOff size={13} /> : <Eye size={13} />}
+                    <span>{showPin ? 'Hide' : 'Show'}</span>
+                  </button>
+                </div>
+
+                <div
+                  className={'login-pin-slots' + (shake ? ' is-error' : '')}
+                >
+                  {digits.map((d, idx) => (
+                    <input
+                      key={idx}
+                      id={`login-pin-${idx}`}
+                      ref={(el) => {
+                        inputRefs.current[idx] = el
+                      }}
+                      type={showPin ? 'text' : 'password'}
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      autoComplete="off"
+                      aria-label={`PIN digit ${idx + 1} of 4`}
+                      maxLength={4}
+                      value={d}
+                      disabled={busy}
+                      className={
+                        'login-pin-slot' +
+                        (d ? ' filled' : '') +
+                        (error ? ' invalid' : '')
+                      }
+                      onChange={(e) => handleDigitChange(idx, e.target.value)}
+                      onKeyDown={(e) => handleSlotKeyDown(idx, e)}
+                      onFocus={(e) => e.currentTarget.select()}
+                    />
+                  ))}
+                </div>
+
+                {error && (
+                  <p className="login-error" role="alert">
+                    <AlertCircle size={14} />
+                    <span>{error}</span>
+                  </p>
+                )}
+              </div>
+
+              <button
+                type="submit"
+                className="login-submit"
+                disabled={!pinComplete || busy}
+              >
+                <span>{busy ? 'Verifying…' : `Enter as ${role}`}</span>
+                <ArrowRight size={16} />
+              </button>
+            </form>
+          )}
+
+          {!pinEnabled && !demo && onReconnectBasic && (
+            <div className="login-basic-fallback">
+              <button
+                type="button"
+                className="login-submit"
+                onClick={onReconnectBasic}
+              >
+                <span>Sign in with workspace credentials</span>
+                <ArrowRight size={16} />
+              </button>
+            </div>
+          )}
+        </section>
+      </main>
     </div>
   )
 }
+

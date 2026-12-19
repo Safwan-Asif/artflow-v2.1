@@ -1,5 +1,6 @@
 import type { Start, Directory } from './libraryData'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
+import { motion } from 'motion/react'
 import {
   Package,
   Factory,
@@ -16,6 +17,8 @@ import {
   XCircle,
   Layers,
   RotateCcw,
+  Activity,
+  GitBranch,
 } from 'lucide-react'
 import {
   key,
@@ -28,32 +31,26 @@ import {
   type Journey,
 } from './libraryData'
 import { type User, type Project, type Command } from './domain'
+import { date as formatPrefDate } from './metrics'
 import { Inspector } from './Inspector'
 import { Modal } from './ui'
 import './library.css'
 
-const date = (t: number) =>
-  t
-    ? new Date(t).toLocaleDateString('en-GB', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-        timeZone: 'Asia/Qatar',
-      })
-    : '—'
+const date = (t: number) => (t ? formatPrefDate(t, true) : '—')
+
 const blank = {
   query: '',
   company: '',
   brand: '',
   category: '',
   status: '',
-  page: 0,
   id: '',
 }
 const unique = (items: string[]) => [...new Set(items.filter(Boolean))].sort()
 const names = (r: ProductRow) => unique(r.journeys.map((j) => j.supplier))
 const active = (p: Project) => !p.closed && !p.state
 const version = (s: Submission) => (s.number ? 'V' + s.number : '')
+
 function performance(s: SupplierRow) {
   const decisions = s.projects.flatMap((p) =>
     p.items.flatMap((i) => i.versions.flatMap((v) => v.gates)),
@@ -70,9 +67,18 @@ function performance(s: SupplierRow) {
         : '—',
   }
 }
+
+function stageStates(row: ProductRow) {
+  const primary = row.journeys[0]
+  return stages.map((name, i) => {
+    const s = primary?.history.find((h) => h.stage === i)
+    return { name, state: s?.status || 'Pending' }
+  })
+}
+
 function Status({ status }: { status: string }) {
   const Icon =
-    status === 'Approved'
+    status === 'Approved' || status === 'Production active'
       ? CheckCircle2
       : status === 'Declined'
         ? XCircle
@@ -81,12 +87,14 @@ function Status({ status }: { status: string }) {
           : Clock3
   return (
     <span className="lib-status" data-state={status}>
-      <Icon size={15} />
+      <Icon size={14} />
       {status}
     </span>
   )
 }
+
 type Inspect = (s: Submission) => void
+
 function JourneyCards({
   launch,
   j,
@@ -108,19 +116,27 @@ function JourneyCards({
   return (
     <section className="lib-journey">
       <div className="lib-line">
-        <Factory size={16} />
+        <Factory size={15} />
         {j.supplier && visit ? (
-          <button onClick={() => visit(key(j.supplier))}>
+          <button
+            type="button"
+            className="lib-link-btn"
+            onClick={() => visit(key(j.supplier))}
+          >
             <span className="lib-subject">{j.supplier}</span>
             <ArrowUpRight size={14} />
           </button>
         ) : (
           <span className="lib-subject">{j.supplier || 'Unassigned'}</span>
         )}
-        <small>{j.component}</small>
+        {j.component && <small>{j.component}</small>}
         {launch && (
-          <button onClick={launch}>
-            <Plus size={14} />
+          <button
+            type="button"
+            className="lib-launch-inline"
+            onClick={launch}
+          >
+            <Plus size={13} />
             New Workflow
           </button>
         )}
@@ -132,13 +148,15 @@ function JourneyCards({
           const prev = j.history.find((h) => h.stage === i && h.approved)
           return (
             <button
+              type="button"
+              className="lib-stage-card"
               disabled={!s}
               key={name}
               data-state={s?.status || 'Pending'}
               onClick={() => s && inspect(s)}
             >
               <strong>
-                {name} <em>{s && version(s)}</em>
+                {name} {s && <em>{version(s)}</em>}
               </strong>
               <Status status={s?.status || 'Pending'} />
               <small>
@@ -161,6 +179,7 @@ function JourneyCards({
     </section>
   )
 }
+
 function HistoryList({
   history,
   inspect,
@@ -169,21 +188,28 @@ function HistoryList({
   inspect: Inspect
 }) {
   return (
-    <details className="lib-past">
+    <details>
       <summary>Workflow history · {history.length}</summary>
-      {history.map((h) => (
-        <button
-          className="lib-history"
-          key={h.p.id + '-' + h.item}
-          onClick={() => inspect(h)}
-        >
-          {h.p.items[h.item].name} · {stages[h.stage]} {version(h)} · {h.status}{' '}
-          · {date(h.at)} <ChevronRight size={14} />
-        </button>
-      ))}
+      <div className="lib-past">
+        {history.map((h) => (
+          <button
+            type="button"
+            className="lib-history"
+            key={h.p.id + '-' + h.item}
+            onClick={() => inspect(h)}
+          >
+            <span>
+              {h.p.items[h.item].name} · {stages[h.stage]} {version(h)} ·{' '}
+              {h.status} · {date(h.at)}
+            </span>
+            <ChevronRight size={14} />
+          </button>
+        ))}
+      </div>
     </details>
   )
 }
+
 function SupplierDetails({
   launch,
   s,
@@ -202,6 +228,7 @@ function SupplierDetails({
         <div className="lib-line">
           <b>Allocated SKUs · {s.products.length}</b>
           <button
+            type="button"
             className="lib-expand"
             onClick={() =>
               setOpened(opened.length ? [] : s.products.map((p) => p.id))
@@ -214,19 +241,22 @@ function SupplierDetails({
       {s.products.map((row) => {
         const journeys = row.journeys.filter((j) => key(j.supplier) === s.id)
         const show = opened.includes(row.id)
-        const ready = journeys.every((j) =>
-          stages.every(
-            (_, i) => j.history.find((h) => h.stage === i)?.approved,
-          ),
-        )
+        const ready =
+          journeys.length > 0 &&
+          journeys.every((j) =>
+            stages.every(
+              (_, i) => j.history.find((h) => h.stage === i)?.approved,
+            ),
+          )
         return (
           <div className="lib-linked" key={row.id}>
-            <button onClick={() => visit(row.id)}>
+            <button type="button" onClick={() => visit(row.id)}>
               <b>{row.sku}</b>
               <span className="lib-subject">{row.title}</span>
-              <ArrowUpRight size={15} />
+              <ArrowUpRight size={14} />
             </button>
             <button
+              type="button"
               aria-label={
                 (show ? 'Hide timeline for ' : 'View timeline for ') + row.sku
               }
@@ -269,19 +299,24 @@ function SupplierDetails({
           </div>
         )
       })}
-      {!s.products.length && <p>No linked SKUs yet</p>}
+      {!s.products.length && (
+        <p className="lib-empty-inline">No linked SKUs yet</p>
+      )}
     </div>
   )
 }
 
 type Register = (fields: Record<string, string>) => Promise<RecordData>
+
 function Registration({
+  products,
   suppliers,
   product,
   register,
   close,
   done,
 }: {
+  products: ProductRow[]
   suppliers: SupplierRow[]
   product: boolean
   register: Register
@@ -290,6 +325,19 @@ function Registration({
 }) {
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+
+  const suggestions = useMemo<Record<string, string[]>>(
+    () => ({
+      company: unique(products.map((r) => r.company)),
+      brand: unique(products.map((r) => r.brand)),
+      category: unique(products.map((r) => r.category)),
+      subcategory: unique(products.map((r) => r.subcategory)),
+      pack: unique(products.map((r) => r.pack)),
+      packaging: unique(products.map((r) => r.packaging)),
+    }),
+    [products],
+  )
+
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     const fields = Object.fromEntries(new FormData(e.currentTarget)) as Record<
@@ -308,6 +356,7 @@ function Registration({
       setBusy(false)
     }
   }
+
   const fields = product
     ? {
         company: 'Company',
@@ -322,15 +371,34 @@ function Registration({
     : {
         name: 'Supplier name',
       }
+
   return (
     <Modal title={product ? 'Register SKU' : 'Register Supplier'} close={close}>
       <form className="lib-form" onSubmit={submit}>
-        {Object.entries(fields).map(([k, label]) => (
-          <label key={k}>
-            {label}
-            <input type="text" required name={k} maxLength={180} />
-          </label>
-        ))}
+        {Object.entries(fields).map(([k, label]) => {
+          const list = suggestions[k]
+          const listId = list?.length ? 'lib-suggest-' + k : undefined
+          return (
+            <label key={k}>
+              {label}
+              <input
+                type="text"
+                required
+                name={k}
+                maxLength={180}
+                list={listId}
+                autoComplete="off"
+              />
+              {listId && (
+                <datalist id={listId}>
+                  {list.map((v) => (
+                    <option key={v} value={v} />
+                  ))}
+                </datalist>
+              )}
+            </label>
+          )
+        })}
         {product && (
           <label>
             Supplier (optional)
@@ -361,6 +429,7 @@ type Props = {
   register?: Register
   save: (c: Command) => Promise<Project>
 }
+
 export default function Library({
   launch,
   projects,
@@ -373,7 +442,6 @@ export default function Library({
 }: Props) {
   const canRegister = user.role === 'Marketing' && !!register
   const { products, suppliers } = directory
-  const [supplierId, chooseSupplier] = useState('')
   const [expanded, setExpanded] = useState<string[]>([])
   const [product, setProduct] = useState(true)
   const [filters, setFilters] = useState([blank, blank])
@@ -381,66 +449,62 @@ export default function Library({
   const [proof, setProof] = useState<Submission>()
   const [full, expand] = useState(false)
   const [focus, focusOn] = useState('')
-
   const [filtersOpen, setFiltersOpen] = useState(false)
-  const chips = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    const strip = chips.current
-    if (!strip) return
-    const fade = () => {
-      strip.dataset.left = String(strip.scrollLeft > 1)
-      strip.dataset.right = String(
-        strip.scrollWidth - strip.clientWidth - strip.scrollLeft > 1,
-      )
+
+  const hasActiveWorkflow = (r: ProductRow) =>
+    r.journeys.some((j) => j.history.some((h) => active(h.p)))
+
+  const kpiStats = useMemo(() => {
+    const withApprovals = products.filter((r) => r.last > 0).length
+    const multiSupplier = products.filter((r) => names(r).length > 1).length
+    const activeProducts = products.filter(hasActiveWorkflow).length
+    const activeSuppliers = suppliers.filter((s) =>
+      s.projects.some(active),
+    ).length
+    const idleSuppliers = suppliers.length - activeSuppliers
+    const linkedTotal = suppliers.reduce((sum, s) => sum + s.products.length, 0)
+    return {
+      withApprovals,
+      multiSupplier,
+      activeProducts,
+      activeSuppliers,
+      idleSuppliers,
+      linkedTotal,
     }
-    const reveal = () => {
-      const selected = strip.querySelector<HTMLElement>('[aria-pressed=true]')
-      if (selected) {
-        const left =
-          selected.getBoundingClientRect().left -
-          strip.getBoundingClientRect().left
-        if (left < 20 || left + selected.offsetWidth > strip.clientWidth - 20)
-          strip.scrollLeft +=
-            left + (selected.offsetWidth - strip.clientWidth) / 2
-      }
-      fade()
-    }
-    const observer = new ResizeObserver(reveal)
-    observer.observe(strip)
-    strip.addEventListener('scroll', fade)
-    reveal()
-    return () => {
-      observer.disconnect()
-      strip.removeEventListener('scroll', fade)
-    }
-  }, [product, focus, supplierId, suppliers.length])
+  }, [products, suppliers])
+
   const f = filters[product ? 0 : 1]
   const filterCount = [f.company, f.category, f.status, f.brand].filter(
     Boolean,
   ).length
+  const hasAnyFilter = filterCount > 0 || !!f.query.trim()
+
   function update(change: Partial<typeof blank>) {
     if (change.id === undefined) setExpanded([])
-    if (change === blank && !product) chooseSupplier('')
     setFilters((prev) =>
       prev.map((old, i) =>
-        i === (product ? 0 : 1) ? { ...old, page: 0, id: '', ...change } : old,
+        i === (product ? 0 : 1) ? { ...old, id: '', ...change } : old,
       ),
     )
   }
+
   function toggle(value: boolean) {
     focusOn('')
     setExpanded([])
     setFiltersOpen(false)
     setProduct(value)
   }
+
   function visit(id: string) {
     setExpanded([])
     setProduct(!product)
     focusOn(id)
-    window.scrollTo({ top: 0 })
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
+
   const search = (values: string[]) =>
     key(values.join(' ')).includes(key(f.query))
+
   const source = product ? products : suppliers
   const rows = source.filter((row) => {
     if (focus) return row.id === focus
@@ -465,11 +529,12 @@ export default function Library({
             ? row.last > 0
             : f.status === 'Multiple suppliers'
               ? names(row).length > 1
-              : !row.journeys.some((j) => j.history.length)))
+              : f.status === 'Active workflows'
+                ? hasActiveWorkflow(row)
+                : !row.journeys.some((j) => j.history.length)))
       )
     }
     return (
-      (!supplierId || supplierId === row.id) &&
       (!f.status ||
         (f.status === 'Active workflows'
           ? row.projects.some(active)
@@ -482,6 +547,7 @@ export default function Library({
           search([row.name])))
     )
   })
+
   function matching(row: SupplierRow) {
     return row.products.filter(
       (p) =>
@@ -491,9 +557,7 @@ export default function Library({
         search([row.name, p.sku, p.title, p.brand, p.company, p.category]),
     )
   }
-  const pageSize = 10,
-    pages = Math.max(1, Math.ceil(rows.length / pageSize)),
-    page = Math.min(f.page, pages - 1)
+
   function filter(
     field: 'company' | 'brand' | 'category' | 'status',
     label: string,
@@ -512,15 +576,18 @@ export default function Library({
       </select>
     )
   }
+
   function inspect(s: Submission) {
     expand(false)
     setProof(s)
   }
+
   const live = projects.find((p) => p.id === proof?.p.id)
+
   return (
     <div className="lib">
       <div className="lib-head">
-        <div>
+        <div className="lib-head-title">
           <h2>Library</h2>
           <p>Products, suppliers and approval history</p>
         </div>
@@ -530,31 +597,245 @@ export default function Library({
           role="group"
           aria-label="Library view"
         >
-          <button aria-pressed={product} onClick={() => toggle(true)}>
-            <Package size={18} />
-            Products <b>{products.length}</b>
+          <button
+            type="button"
+            aria-pressed={product}
+            onClick={() => toggle(true)}
+          >
+            {product && (
+              <motion.i
+                className="lib-toggle-pill"
+                layoutId="lib-toggle-pill"
+                transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+              />
+            )}
+            <Package size={16} />
+            <span>Products</span>
           </button>
-          <button aria-pressed={!product} onClick={() => toggle(false)}>
-            <Factory size={18} />
-            Suppliers <b>{suppliers.length}</b>
+          <button
+            type="button"
+            aria-pressed={!product}
+            onClick={() => toggle(false)}
+          >
+            {!product && (
+              <motion.i
+                className="lib-toggle-pill"
+                layoutId="lib-toggle-pill"
+                transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+              />
+            )}
+            <Factory size={16} />
+            <span>Suppliers</span>
           </button>
         </div>
-        {canRegister && (
-          <button className="primary" onClick={() => setForm(true)}>
-            <Plus size={17} />
-            Register {product ? 'SKU' : 'Supplier'}
-          </button>
-        )}
+        <div className="lib-head-right">
+          {canRegister && (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => setForm(true)}
+            >
+              <Plus size={16} />
+              Register {product ? 'SKU' : 'Supplier'}
+            </button>
+          )}
+        </div>
       </div>
+
+      {!focus && (
+        <div className="lib-kpis" role="group" aria-label="Library summary">
+          {product ? (
+            <>
+              <button
+                type="button"
+                className="lib-kpi"
+                data-tone="accent"
+                aria-pressed={!f.status}
+                onClick={() => update({ status: '' })}
+              >
+                <span className="lib-kpi-top">
+                  <span className="lib-kpi-label">Total SKUs</span>
+                  <i className="lib-kpi-icon" aria-hidden="true">
+                    <Package size={15} />
+                  </i>
+                </span>
+                <span className="lib-kpi-bottom">
+                  <span className="lib-kpi-val">{products.length}</span>
+                  <small className="lib-kpi-sub">Registered</small>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="lib-kpi"
+                data-tone="approved"
+                aria-pressed={f.status === 'With approvals'}
+                onClick={() =>
+                  update({
+                    status:
+                      f.status === 'With approvals' ? '' : 'With approvals',
+                  })
+                }
+              >
+                <span className="lib-kpi-top">
+                  <span className="lib-kpi-label">With approvals</span>
+                  <i className="lib-kpi-icon" aria-hidden="true">
+                    <CheckCircle2 size={15} />
+                  </i>
+                </span>
+                <span className="lib-kpi-bottom">
+                  <span className="lib-kpi-val">{kpiStats.withApprovals}</span>
+                  <small className="lib-kpi-sub">
+                    {products.length
+                      ? Math.round(
+                          (100 * kpiStats.withApprovals) / products.length,
+                        ) + '% of catalog'
+                      : 'None yet'}
+                  </small>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="lib-kpi"
+                data-tone="info"
+                aria-pressed={f.status === 'Multiple suppliers'}
+                onClick={() =>
+                  update({
+                    status:
+                      f.status === 'Multiple suppliers'
+                        ? ''
+                        : 'Multiple suppliers',
+                  })
+                }
+              >
+                <span className="lib-kpi-top">
+                  <span className="lib-kpi-label">Multiple suppliers</span>
+                  <i className="lib-kpi-icon" aria-hidden="true">
+                    <GitBranch size={15} />
+                  </i>
+                </span>
+                <span className="lib-kpi-bottom">
+                  <span className="lib-kpi-val">{kpiStats.multiSupplier}</span>
+                  <small className="lib-kpi-sub">2+ vendors</small>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="lib-kpi"
+                data-tone="pending"
+                aria-pressed={f.status === 'Active workflows'}
+                onClick={() =>
+                  update({
+                    status:
+                      f.status === 'Active workflows' ? '' : 'Active workflows',
+                  })
+                }
+              >
+                <span className="lib-kpi-top">
+                  <span className="lib-kpi-label">Active workflows</span>
+                  <i className="lib-kpi-icon" aria-hidden="true">
+                    <Activity size={15} />
+                  </i>
+                </span>
+                <span className="lib-kpi-bottom">
+                  <span className="lib-kpi-val">{kpiStats.activeProducts}</span>
+                  <small className="lib-kpi-sub">In progress</small>
+                </span>
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="lib-kpi"
+                data-tone="accent"
+                aria-pressed={!f.status}
+                onClick={() => update({ status: '' })}
+              >
+                <span className="lib-kpi-top">
+                  <span className="lib-kpi-label">Suppliers</span>
+                  <i className="lib-kpi-icon" aria-hidden="true">
+                    <Factory size={15} />
+                  </i>
+                </span>
+                <span className="lib-kpi-bottom">
+                  <span className="lib-kpi-val">{suppliers.length}</span>
+                  <small className="lib-kpi-sub">In directory</small>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="lib-kpi"
+                data-tone="approved"
+                aria-pressed={f.status === 'Active workflows'}
+                onClick={() =>
+                  update({
+                    status:
+                      f.status === 'Active workflows' ? '' : 'Active workflows',
+                  })
+                }
+              >
+                <span className="lib-kpi-top">
+                  <span className="lib-kpi-label">Active workflows</span>
+                  <i className="lib-kpi-icon" aria-hidden="true">
+                    <Activity size={15} />
+                  </i>
+                </span>
+                <span className="lib-kpi-bottom">
+                  <span className="lib-kpi-val">{kpiStats.activeSuppliers}</span>
+                  <small className="lib-kpi-sub">With live jobs</small>
+                </span>
+              </button>
+              <button
+                type="button"
+                className="lib-kpi"
+                data-tone="muted"
+                aria-pressed={f.status === 'No active workflows'}
+                onClick={() =>
+                  update({
+                    status:
+                      f.status === 'No active workflows'
+                        ? ''
+                        : 'No active workflows',
+                  })
+                }
+              >
+                <span className="lib-kpi-top">
+                  <span className="lib-kpi-label">Idle suppliers</span>
+                  <i className="lib-kpi-icon" aria-hidden="true">
+                    <Clock3 size={15} />
+                  </i>
+                </span>
+                <span className="lib-kpi-bottom">
+                  <span className="lib-kpi-val">{kpiStats.idleSuppliers}</span>
+                  <small className="lib-kpi-sub">No open jobs</small>
+                </span>
+              </button>
+              <div className="lib-kpi" data-tone="info">
+                <span className="lib-kpi-top">
+                  <span className="lib-kpi-label">Allocated SKUs</span>
+                  <i className="lib-kpi-icon" aria-hidden="true">
+                    <Layers size={15} />
+                  </i>
+                </span>
+                <span className="lib-kpi-bottom">
+                  <span className="lib-kpi-val">{kpiStats.linkedTotal}</span>
+                  <small className="lib-kpi-sub">Total links</small>
+                </span>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
       {focus ? (
-        <button className="lib-back" onClick={() => focusOn('')}>
+        <button type="button" className="lib-back" onClick={() => focusOn('')}>
           <ChevronLeft size={16} />
           Back to {product ? 'products' : 'suppliers'}
         </button>
       ) : (
         <div className="lib-tools" data-open={filtersOpen}>
           <label>
-            <Search size={18} />
+            <Search size={16} />
             <input
               type="search"
               aria-label="Search library"
@@ -568,18 +849,24 @@ export default function Library({
             />
           </label>
           <button
+            type="button"
             className="lib-filter-toggle"
             aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen(!filtersOpen)}
           >
-            <SlidersHorizontal size={16} /> Filters
+            <SlidersHorizontal size={15} /> Filters
             {filterCount > 0 && ' · ' + filterCount}
           </button>
           {filter(
             'status',
             product ? 'All SKUs' : 'All suppliers',
             product
-              ? ['With approvals', 'Multiple suppliers', 'No workflows']
+              ? [
+                  'With approvals',
+                  'Multiple suppliers',
+                  'Active workflows',
+                  'No workflows',
+                ]
               : ['Active workflows', 'No active workflows'],
           )}
           {filter(
@@ -593,41 +880,18 @@ export default function Library({
             'All categories',
             unique(products.map((r) => r.category)),
           )}
-          <button onClick={() => update(blank)}>
+          <button
+            type="button"
+            className="lib-reset"
+            data-active={hasAnyFilter}
+            onClick={() => update(blank)}
+          >
             <RotateCcw size={14} />
             Reset
           </button>
         </div>
       )}
-      {!product && !focus && (
-        <div
-          ref={chips}
-          className="lib-chips"
-          aria-label="Supplier production lines"
-        >
-          <button
-            aria-pressed={!supplierId}
-            onClick={() => {
-              chooseSupplier('')
-              update({ page: 0 })
-            }}
-          >
-            All suppliers · {suppliers.length}
-          </button>
-          {suppliers.map((s) => (
-            <button
-              key={s.id}
-              aria-pressed={s.id === supplierId}
-              onClick={() => {
-                chooseSupplier(s.id === supplierId ? '' : s.id)
-                update({ page: 0 })
-              }}
-            >
-              {s.name} · {s.products.length}
-            </button>
-          ))}
-        </div>
-      )}
+
       <section
         className="lib-panel"
         data-suppliers={!product}
@@ -635,22 +899,25 @@ export default function Library({
       >
         <div className="lib-caption">
           <h3>{product ? 'Product register' : 'Supplier directory'}</h3>
-          <b>{rows.length}</b>
+          <span className="lib-caption-count">{rows.length}</span>
           {!focus && rows.length > 1 && (
             <button
+              type="button"
               className="lib-expand"
               onClick={() => {
-                update({ id: '', page })
+                update({ id: '' })
                 setExpanded(
                   expanded.length
                     ? []
-                    : rows
-                        .slice(page * pageSize, (page + 1) * pageSize)
-                        .map((r) => r.id),
+                    : rows.slice(0, 25).map((r) => r.id),
                 )
               }}
             >
-              {expanded.length ? 'Collapse all' : 'Expand page'}
+              {expanded.length
+                ? 'Collapse all'
+                : rows.length > 25
+                  ? 'Expand first 25'
+                  : 'Expand all'}
             </button>
           )}
           <small>
@@ -660,46 +927,53 @@ export default function Library({
               : 'Approval rates by department decision'}
           </small>
         </div>
-        <div className="lib-cols lib-labels">
-          {(product
-            ? [
-                'SKU / Brand',
-                'Product description',
-                'Packaging',
-                'Last approved',
-                'Latest supplier',
-              ]
-            : ['Supplier', 'Linked SKUs', 'Active workflows', 'Approval rate']
-          ).map((t) => (
-            <span key={t}>{t}</span>
-          ))}
-        </div>
-        {rows.slice(page * pageSize, (page + 1) * pageSize).map((row) => {
-          const open = focus
-            ? focus === row.id
-            : expanded.includes(row.id) || f.id === row.id
-          const stats = row.kind === 'supplier' ? performance(row) : null
-          return (
-            <article key={row.id} className="lib-row" data-open={open}>
-              <button
-                className="lib-cols lib-summary"
-                aria-expanded={open}
-                onClick={() => {
-                  focusOn('')
-                  if (expanded.length)
-                    setExpanded(
-                      expanded.includes(row.id)
-                        ? expanded.filter((id) => id !== row.id)
-                        : [...expanded, row.id],
-                    )
-                  else update({ id: open ? '' : row.id, page })
-                }}
-              >
+
+        <div className="lib-scroll">
+          <div className="lib-cols lib-labels">
+            {(product
+              ? [
+                  'SKU / Brand',
+                  'Product description',
+                  'Packaging',
+                  'Last approved',
+                  'Latest supplier',
+                ]
+              : ['Supplier', 'Linked SKUs', 'Active workflows', 'Approval rate']
+            ).map((t) => (
+              <span key={t}>{t}</span>
+            ))}
+          </div>
+
+          {rows.map((row) => {
+            const open = focus
+              ? focus === row.id
+              : expanded.includes(row.id) || f.id === row.id
+            const stats = row.kind === 'supplier' ? performance(row) : null
+            const dots = row.kind === 'product' ? stageStates(row) : null
+            return (
+              <article key={row.id} className="lib-row" data-open={open}>
+                <button
+                  type="button"
+                  className="lib-cols lib-summary"
+                  aria-expanded={open}
+                  onClick={() => {
+                    focusOn('')
+                    if (expanded.length)
+                      setExpanded(
+                        expanded.includes(row.id)
+                          ? expanded.filter((id) => id !== row.id)
+                          : [...expanded, row.id],
+                      )
+                    else update({ id: open ? '' : row.id })
+                  }}
+                >
                 {row.kind === 'product' ? (
                   <>
-                    <span>
+                    <span className="lib-sku-cell">
                       <strong>{row.sku}</strong>
-                      <em>{row.brand || 'Unbranded'}</em>
+                      <em className="lib-brand-tag">
+                        {row.brand || 'Unbranded'}
+                      </em>
                     </span>
                     <span>
                       <b className="lib-subject">{row.title}</b>
@@ -709,38 +983,63 @@ export default function Library({
                           .join(' · ')}
                       </small>
                     </span>
-                    <span>
-                      <Package size={15} />
-                      {row.packaging || '—'}
+                    <span className="lib-pack-cell">
+                      <span className="lib-pack-name">
+                        <Package size={14} />
+                        {row.packaging || '—'}
+                      </span>
+                      <span
+                        className="lib-mini-dots"
+                        aria-label={dots!
+                          .map((d) => `${d.name}: ${d.state}`)
+                          .join(', ')}
+                      >
+                        {dots!.map((d) => (
+                          <i
+                            key={d.name}
+                            className="lib-mini-dot"
+                            data-state={d.state}
+                            title={`${d.name}: ${d.state}`}
+                          />
+                        ))}
+                      </span>
                     </span>
                     <span data-label="Last approved · ">{date(row.last)}</span>
-                    <span>
+                    <span className="lib-supplier-cell">
                       {row.journeys.find((j) => j.supplier)?.supplier ||
                         'Unassigned'}
                       {names(row).length > 1 && (
-                        <em>+{names(row).length - 1}</em>
+                        <em className="lib-extra">+{names(row).length - 1}</em>
                       )}
                     </span>
                   </>
                 ) : (
                   <>
-                    <span>
-                      <Factory size={18} />
+                    <span className="lib-supplier-title">
+                      <Factory size={16} />
                       <b className="lib-subject">{row.name}</b>
                     </span>
-                    <span>
-                      <Layers size={15} />
+                    <span className="lib-pack-name">
+                      <Layers size={14} />
                       {row.products.length} SKUs
                     </span>
-                    <span>{stats!.running} active</span>
-                    <span className="lib-rate">
+                    <span
+                      className="lib-active-count"
+                      data-active={stats!.running > 0}
+                    >
+                      {stats!.running} active
+                    </span>
+                    <span
+                      className="lib-rate"
+                      data-empty={stats!.rate === '—'}
+                    >
                       {stats!.rate}
                       <span className="lib-mobile-rate"> approval</span>
                       <small>Last sent {date(row.last)}</small>
                     </span>
                   </>
                 )}
-                <ChevronDown size={17} />
+                <ChevronDown size={16} />
               </button>
               {open && (
                 <div className="lib-body">
@@ -765,10 +1064,12 @@ export default function Library({
                         />
                       ))
                     ) : (
-                      <p>
-                        No supplier or workflow linked yet{' '}
+                      <p className="lib-empty-inline">
+                        No supplier or workflow linked yet
                         {launch && (
                           <button
+                            type="button"
+                            className="lib-launch-inline"
                             onClick={() =>
                               launch({
                                 product: row,
@@ -777,7 +1078,8 @@ export default function Library({
                               })
                             }
                           >
-                            + New Workflow
+                            <Plus size={13} />
+                            New Workflow
                           </button>
                         )}
                       </p>
@@ -798,10 +1100,12 @@ export default function Library({
             </article>
           )
         })}
+
         {!rows.length && (
           <div className="lib-none">
-            No matching records{' '}
+            <span>No matching records</span>
             <button
+              type="button"
               onClick={() => {
                 focusOn('')
                 update(blank)
@@ -811,44 +1115,12 @@ export default function Library({
             </button>
           </div>
         )}
-        {!focus && (
-          <div className="lib-foot">
-            <span>
-              {rows.length
-                ? 'Showing ' +
-                  (page * pageSize + 1) +
-                  '–' +
-                  Math.min(rows.length, (page + 1) * pageSize) +
-                  ' of ' +
-                  rows.length
-                : '0 results'}
-            </span>
-            <button
-              aria-label="Previous page"
-              disabled={!page}
-              onClick={() => {
-                update({ page: page - 1 })
-                window.scrollTo({ top: 0 })
-              }}
-            >
-              <ChevronLeft size={16} />
-            </button>{' '}
-            {page + 1} / {pages}
-            <button
-              aria-label="Next page"
-              disabled={page === pages - 1}
-              onClick={() => {
-                update({ page: page + 1 })
-                window.scrollTo({ top: 0 })
-              }}
-            >
-              <ChevronRight size={16} />
-            </button>
-          </div>
-        )}
+        </div>
       </section>
+
       {canRegister && form && (
         <Registration
+          products={products}
           product={product}
           suppliers={suppliers}
           register={register}
@@ -859,6 +1131,7 @@ export default function Library({
           }}
         />
       )}
+
       {proof && (
         <Inspector
           key={proof.p.id + '-' + proof.item}

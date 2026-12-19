@@ -19,7 +19,8 @@ import {
 import {
   ArrowLeft,
   Upload,
-  X,
+  Mic,
+  Square,
   RotateCcw,
   Lock,
   Check,
@@ -146,6 +147,55 @@ function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+export type WorkflowExtractionResult = {
+  source: 'deepseek' | 'fallback'
+  model?: string
+  reason?: 'missing_api_key' | 'upstream_error'
+  extracted: {
+    title?: string
+    sku?: string
+    brand?: string
+    company?: string
+    packSize?: string
+    supplier?: string
+    productCategory?: string
+    deliverables?: string
+    workflowType?: WorkflowType
+    artworkSubtype?: 'New' | 'Modify'
+    proofSubtype?: 'New' | 'Revision'
+    artworkChannel?: string
+    priority?: PriorityLevel
+    stageVersion?: string
+    selectedDepts?: Owner[]
+    deadlineHours?: number
+    remarks?: string
+  }
+}
+
+type SpeechRecognitionResultItem = {
+  isFinal: boolean
+  0: { transcript: string }
+}
+
+type SpeechRecognitionEventLike = {
+  results: ArrayLike<SpeechRecognitionResultItem>
+}
+
+type SpeechRecognitionErrorEventLike = {
+  error: string
+}
+
+type SpeechRecognitionLike = {
+  continuous: boolean
+  interimResults: boolean
+  lang: string
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null
+  onerror: ((ev: SpeechRecognitionErrorEventLike) => void) | null
+  onend: (() => void) | null
+  start: () => void
+  stop: () => void
+}
+
 type Props = {
   directory: Directory
   start?: Start
@@ -153,6 +203,8 @@ type Props = {
   projects: Project[]
   now: number
   back: () => void
+  onSwitchAccount?: () => void
+  extract?: (request: string) => Promise<WorkflowExtractionResult>
   save: (c: Command) => Promise<void>
 }
 
@@ -163,6 +215,8 @@ export function NewWorkflowPage({
   projects,
   now,
   back,
+  onSwitchAccount,
+  extract,
   save,
 }: Props) {
   const marketing = user.role === 'Marketing'
@@ -209,64 +263,231 @@ export function NewWorkflowPage({
   const [media, setMedia] = useState<File[]>([])
   const file = media[0]
   const [notice, setNotice] = useState('')
-  const template =
-    'SKU Code: \nDescription: \nBrand: \nCompany: \nPack Size: \nSupplier: \nWorkflow Type: \nSubmission Type: \nRemarks: '
-  const example =
-    'SKU Code: FGFCR013\nDescription: Zain Corn Oil 5L\nBrand: Zain\nCompany: QFI\nPack Size: 5L\nSupplier: Panda Printing\nWorkflow Type: Digital Proof\nSubmission Type: Revision\nRemarks: Revised nutritional declaration'
+  const [recording, setRecording] = useState(false)
+  const [extracting, setExtracting] = useState(false)
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
+  const baseRequestRef = useRef('')
+  const captureInputRef = useRef<HTMLTextAreaElement>(null)
+
+  function stopRecording() {
+    if (recognitionRef.current) {
+      try {
+        recognitionRef.current.stop()
+      } catch {
+        // ignore stop errors when already inactive
+      }
+      recognitionRef.current = null
+    }
+    setRecording(false)
+  }
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.stop()
+    }
+  }, [])
+
+  function toggleRecording() {
+    if (recording) {
+      stopRecording()
+      setNotice('Voice recording stopped.')
+      return
+    }
+    const win = window as unknown as {
+      SpeechRecognition?: new () => SpeechRecognitionLike
+      webkitSpeechRecognition?: new () => SpeechRecognitionLike
+    }
+    const RecognitionCtor = win.SpeechRecognition || win.webkitSpeechRecognition
+    if (!RecognitionCtor) {
+      setNotice(
+        'Voice recording is unavailable in this browser. Type or paste your request instead.',
+      )
+      captureInputRef.current?.focus()
+      return
+    }
+
+    setNotice('')
+    setError('')
+    baseRequestRef.current = form.request.trimEnd()
+
+    const recognition = new RecognitionCtor()
+    recognition.continuous = true
+    recognition.interimResults = true
+    recognition.lang = navigator.language || 'en-US'
+
+    recognition.onresult = (ev) => {
+      let finalChunk = ''
+      let interimChunk = ''
+      for (let i = 0; i < ev.results.length; i++) {
+        const res = ev.results[i]
+        const transcript = res[0]?.transcript || ''
+        if (res.isFinal) finalChunk += transcript
+        else interimChunk += transcript
+      }
+      const spoken = [finalChunk.trim(), interimChunk.trim()]
+        .filter(Boolean)
+        .join(' ')
+      const prefix = baseRequestRef.current
+      const joined = prefix && spoken ? `${prefix}\n${spoken}` : prefix || spoken
+      updateField('request', joined)
+    }
+
+    recognition.onerror = (ev) => {
+      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+        setNotice(
+          'Microphone permission denied. Allow microphone access or type your request.',
+        )
+      } else if (ev.error === 'audio-capture') {
+        setNotice('No microphone detected. Check your audio input or type your request.')
+      } else if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
+        setNotice('Voice recognition interrupted. You can continue typing or record again.')
+      }
+      recognitionRef.current = null
+      setRecording(false)
+    }
+
+    recognition.onend = () => {
+      recognitionRef.current = null
+      setRecording(false)
+    }
+
+    try {
+      recognition.start()
+      recognitionRef.current = recognition
+      setRecording(true)
+    } catch {
+      recognitionRef.current = null
+      setRecording(false)
+      setNotice('Could not start voice recording. Type or paste your request instead.')
+    }
+  }
+
   function move(n: number) {
+    if (n !== 0) stopRecording()
     setError('')
     setStep(n)
     requestAnimationFrame(() =>
       document.querySelector('.nw-page')?.scrollIntoView({ block: 'start' }),
     )
   }
-  function identify() {
-    const entries = Object.fromEntries(
-      form.request.split(/\r?\n/).flatMap((line) => {
-        const match = line.match(/^\s*([^:]+):\s*(.+)$/)
-        return match && match[2].trim()
-          ? [[match[1].trim().toLowerCase(), match[2].trim()]]
-          : []
-      }),
-    )
-    const sku = entries['sku code'] || entries.sku || form.sku
-    const matches = findProducts(sku, entries.company || form.company)
-    const product = matches.length === 1 ? matches[0] : undefined
-    const type = WORKFLOW_OPTIONS.find((o) =>
-      [o.label, o.short, o.id.replaceAll('_', ' ')].some(
-        (x) => x.toLowerCase() === entries['workflow type']?.toLowerCase(),
-      ),
-    )
-    const revision = /revision|modify/i.test(entries['submission type'] || '')
-    const values = {
-      sku,
-      title: entries.description || entries.title || product?.title,
-      brand: entries.brand || product?.brand,
-      company: entries.company || product?.company,
-      packSize: entries['pack size'] || product?.pack,
-      productCategory: product?.category,
-      deliverables: product?.packaging,
-      supplier: entries.supplier,
-      workflowType: type?.id,
-      remarks: entries.remarks || form.request.trim(),
-      proofSubtype: entries['submission type']
-        ? revision
-          ? 'Revision'
-          : 'New'
-        : undefined,
-      artworkSubtype: entries['submission type']
-        ? revision
-          ? 'Modify'
-          : 'New'
-        : undefined,
+
+  async function identify() {
+    stopRecording()
+    const rawText = form.request.trim()
+    if (!rawText) {
+      if (form.title.trim() || form.sku.trim() || file) {
+        move(1)
+        return
+      }
+      setNotice('Paste an email, scribble a note, or tap Record first.')
+      captureInputRef.current?.focus()
+      return
     }
-    const extracted = Object.fromEntries(
-      Object.entries(values).filter(
-        ([key, val]) => val && !form.touched.includes(key),
-      ),
-    )
-    setForm({ ...form, ...extracted })
-    move(1)
+
+    setExtracting(true)
+    setNotice('')
+    setError('')
+    try {
+      const result: WorkflowExtractionResult = extract
+        ? await extract(rawText)
+        : await (async () => {
+            const res = await fetch('/api/workflow/extract', {
+              method: 'POST',
+              headers: {
+                'X-Artflow': '1',
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ request: rawText }),
+            })
+            const body = await res.json().catch(() => ({}))
+            if (!res.ok) throw Error(body.error || 'Extraction failed')
+            return body as WorkflowExtractionResult
+          })()
+
+      const ext = result.extracted || {}
+      const locked = new Set(form.touched)
+      const nextSku = !locked.has('sku') && ext.sku ? ext.sku : form.sku
+      const nextCompanyCandidate =
+        !locked.has('company') && ext.company ? ext.company : form.company
+      const libMatches = nextSku
+        ? findProducts(nextSku, nextCompanyCandidate)
+        : []
+      const product = libMatches.length === 1 ? libMatches[0] : undefined
+
+      setUndoSnapshot(form)
+      setForm((prev) => {
+        const next: DraftState = { ...prev }
+        const applyStr = (
+          field: keyof DraftState,
+          val: string | undefined,
+        ) => {
+          if (val && !locked.has(field)) {
+            ;(next as Record<string, unknown>)[field] = val
+          }
+        }
+
+        applyStr('sku', ext.sku || product?.sku)
+        applyStr('title', ext.title || product?.title)
+        applyStr('brand', ext.brand || product?.brand)
+        applyStr('company', ext.company || product?.company)
+        applyStr('packSize', ext.packSize || product?.pack)
+        applyStr('productCategory', ext.productCategory || product?.category)
+        applyStr('deliverables', ext.deliverables || product?.packaging)
+        applyStr('supplier', ext.supplier)
+        applyStr('stageVersion', ext.stageVersion)
+        applyStr('artworkChannel', ext.artworkChannel)
+        applyStr('remarks', ext.remarks || rawText)
+
+        if (ext.workflowType && !locked.has('workflowType')) {
+          next.workflowType = ext.workflowType
+        }
+        if (ext.artworkSubtype && !locked.has('artworkSubtype')) {
+          next.artworkSubtype = ext.artworkSubtype
+        }
+        if (ext.proofSubtype && !locked.has('proofSubtype')) {
+          next.proofSubtype = ext.proofSubtype
+        }
+        if (ext.priority && !locked.has('priority')) {
+          next.priority = ext.priority
+        }
+        if (ext.selectedDepts?.length && !locked.has('selectedDepts')) {
+          next.selectedDepts = ext.selectedDepts
+        }
+
+        const withHistory = applyHistoryDefaults(
+          next.brand,
+          next.workflowType,
+          next.title,
+          next,
+        ).next
+
+        if (!locked.has('deadlineAt')) {
+          const hrs = ext.deadlineHours ?? prioritySlaHours(withHistory.priority)
+          withHistory.deadlineAt = dateInput(now + hrs * hour)
+        }
+
+        return withHistory
+      })
+
+      if (result.source === 'deepseek') {
+        setHintNote('Extracted with DeepSeek')
+      } else if (result.reason === 'missing_api_key') {
+        setHintNote(
+          'Extracted locally · set DEEPSEEK_API_KEY in server env for DeepSeek AI',
+        )
+      } else {
+        setHintNote('Extracted locally (DeepSeek unavailable)')
+      }
+      move(1)
+    } catch (err) {
+      setNotice(
+        err instanceof Error
+          ? err.message
+          : 'Could not extract request details. Try again or enter manually.',
+      )
+    } finally {
+      setExtracting(false)
+    }
   }
   const matches = findProducts(form.sku, form.company)
   const matched = matches.length === 1 ? matches[0] : undefined
@@ -710,6 +931,7 @@ export function NewWorkflowPage({
   }
 
   function handleDiscard() {
+    stopRecording()
     localStorage.removeItem(draftKey)
     setMedia([])
     setNotice('')
@@ -845,7 +1067,7 @@ export function NewWorkflowPage({
         : 'Select reviewers'
   const category = categoryForChannel(form.artworkChannel)
 
-  // Read-only Admin state (keeps centered + navigation symmetry intact)
+  // Read-only state (Admin / Guest)
   if (!marketing) {
     return (
       <div className="nw-page">
@@ -863,20 +1085,17 @@ export function NewWorkflowPage({
           <p>
             You are currently viewing ARTFLOW in read-only {user.role} mode.
             {user.demo
-              ? ' Switch to the Marketing demo to create and launch workflows.'
+              ? ' Sign in with the Marketing PIN to create and launch workflows.'
               : ' Ask a Marketing coordinator to launch new artwork requests.'}
           </p>
           <div className="nw-readonly-actions">
-            {user.demo && (
+            {onSwitchAccount && (
               <button
                 type="button"
                 className="nw-launch-btn"
-                onClick={() => {
-                  sessionStorage.demoRole = 'Marketing'
-                  location.reload()
-                }}
+                onClick={onSwitchAccount}
               >
-                Switch to Marketing demo
+                Sign in as Marketing
               </button>
             )}
             <button type="button" className="nw-ghost-btn" onClick={back}>
@@ -950,64 +1169,36 @@ export function NewWorkflowPage({
               ))}
             </div>
             <div className="nw-field">
-              <div className="nw-tools">
-                <label htmlFor="capture">✦　Capture request</label>
+              <label htmlFor="capture">✦　Capture request</label>
+              <div
+                className={
+                  'nw-capture-box' + (recording ? ' is-recording' : '')
+                }
+              >
+                <textarea
+                  ref={captureInputRef}
+                  id="capture"
+                  rows={6}
+                  placeholder="Paste a procurement email, scribble rough notes, or tap Record…"
+                  value={form.request}
+                  onChange={(e) => updateField('request', e.target.value)}
+                />
                 <button
                   type="button"
-                  className="nw-text-btn"
-                  onClick={() => {
-                    updateField('request', form.request || example)
-                    setNotice('Sample transcript only. Microphone is off.')
-                  }}
+                  className={
+                    'nw-record-btn' + (recording ? ' is-recording' : '')
+                  }
+                  aria-pressed={recording}
+                  onClick={toggleRecording}
                 >
-                  Voice demo
-                </button>
-              </div>
-              <textarea
-                id="capture"
-                rows={6}
-                placeholder="Paste a Procurement email or type your request here…"
-                value={form.request}
-                onChange={(e) => updateField('request', e.target.value)}
-              />
-              <div className="nw-tools">
-                <label className="nw-text-btn">
-                  ＋ Import text file
-                  <input
-                    hidden
-                    type="file"
-                    accept=".txt"
-                    onChange={async (e) => {
-                      const f = e.target.files?.[0]
-                      e.target.value = ''
-                      if (f) updateField('request', await f.text())
-                    }}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="nw-text-btn"
-                  onClick={() => updateField('request', example)}
-                >
-                  Load example
-                </button>
-                <button
-                  type="button"
-                  className="nw-text-btn"
-                  onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(template)
-                      setNotice('Procurement template copied')
-                    } catch {
-                      setNotice(template)
-                    }
-                  }}
-                >
-                  Copy Procurement template
+                  {recording ? <Square size={12} /> : <Mic size={14} />}
+                  <span>{recording ? 'Stop' : 'Record'}</span>
                 </button>
               </div>
               {notice && (
-                <small style={{ whiteSpace: 'pre-wrap' }}>{notice}</small>
+                <small className="nw-capture-note" role="status">
+                  {notice}
+                </small>
               )}
             </div>
             <div
@@ -1104,9 +1295,10 @@ export function NewWorkflowPage({
               <button
                 type="button"
                 className="nw-launch-btn"
+                disabled={extracting}
                 onClick={identify}
               >
-                Extract →
+                {extracting ? 'Extracting…' : 'Extract →'}
               </button>
             </div>
           </>

@@ -62,30 +62,37 @@ function isDesktop(): boolean {
   )
 }
 
-function BrandCompact({ logo }: { logo: boolean }) {
-  return logo ? (
-    <img src="/qfi.png" alt="Qatar Foods Industries" className="sb-logo-img" />
-  ) : (
-    <span className="sb-logo-monogram" aria-hidden="true">
-      Q
-    </span>
+const COMPANY_LOGO = '/assets/aistudio/logo_6c4a89c9.png'
+const COMPANY_LOGO_DARK = '/assets/aistudio/logo_qfi_white_text.png'
+const COMPANY_MARK = '/assets/aistudio/logo_qfi_mark.png'
+
+function useIsLightTheme(): boolean {
+  const [light, setLight] = useState(
+    () =>
+      typeof document !== 'undefined' &&
+      document.documentElement.dataset.theme === 'light',
   )
+  useEffect(() => {
+    const root = document.documentElement
+    const sync = () => setLight(root.dataset.theme === 'light')
+    sync()
+    const obs = new MutationObserver(sync)
+    obs.observe(root, { attributes: true, attributeFilter: ['data-theme'] })
+    return () => obs.disconnect()
+  }, [])
+  return light
 }
 
-function BrandFull({ logo }: { logo: boolean }) {
+function BrandFull({ logo: _logo }: { logo: boolean }) {
+  const light = useIsLightTheme()
   return (
     <div className="brand sb-brand-full">
-      {logo ? (
-        <img src="/qfi.png" alt="Qatar Foods Industries" />
-      ) : (
-        <div className="corporate sb-corporate">
-          <span lang="ar" dir="rtl">
-            الشركة القطرية للصناعات الغذائية
-          </span>
-          <strong>QATAR FOODS</strong>
-          <b>INDUSTRIES</b>
-        </div>
-      )}
+      <img
+        src={light ? COMPANY_LOGO : COMPANY_LOGO_DARK}
+        alt="Qatar Foods Industries"
+        decoding="sync"
+        fetchPriority="high"
+      />
     </div>
   )
 }
@@ -323,7 +330,13 @@ export function SidebarRail({
                   onTogglePin()
                 }}
               >
-                <BrandCompact logo={logo} />
+                <img
+                  src={COMPANY_MARK}
+                  alt="Qatar Foods Industries"
+                  className="sb-mark-img"
+                  decoding="sync"
+                  fetchPriority="high"
+                />
               </button>
             )}
           </div>

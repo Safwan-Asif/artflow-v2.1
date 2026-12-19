@@ -1,4 +1,4 @@
-import type { Owner } from './domain.ts'
+import type { Owner, Role } from './domain.ts'
 
 export const APP_VERSION = '2.4.0'
 
@@ -52,13 +52,13 @@ export type AccountPreferences = {
 
 export type AccountIdentity = {
   id: string
-  role: 'Admin' | 'Marketing'
+  role: Role
   name: string
   email: string
   designation: string
   company: string
   demo: boolean
-  authProvider: 'demo' | 'basic'
+  authProvider: 'demo' | 'basic' | 'pin'
 }
 
 export type IntegrationEntry = {
@@ -99,7 +99,7 @@ export const MAX_AVATAR_BYTES = 250_000
 
 export function defaultPreferencesFor(identity: {
   name: string
-  role: 'Admin' | 'Marketing'
+  role: Role
 }): AccountPreferences {
   return {
     displayName: identity.name,
@@ -348,7 +348,7 @@ export const HELP_ITEMS: { title: string; body: string }[] = [
   },
   {
     title: 'Roles & permissions',
-    body: 'Marketing accounts can create projects, upload revisions, and record approvals. Admin accounts are read-only for business records while retaining full personal preferences.',
+    body: 'Marketing accounts can create projects, upload revisions, and record approvals. Admin and Guest accounts have read-only access to business records while retaining personal display preferences.',
   },
   {
     title: 'Google Sheets & external sync',
