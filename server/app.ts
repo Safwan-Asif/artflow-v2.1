@@ -1,3 +1,4 @@
+import {createDailyBrief} from './dailyBrief.ts'
 import {startupError} from './startup.ts'
 import {postgresStore, type pgRecords} from './postgres.ts'
 import {
@@ -732,6 +733,14 @@ export async function createApp(options: AppOptions = {}) {
     res.json({ ok: true, authProvider: identity.authProvider })
   })
 
+  const dailyBrief = createDailyBrief()
+  app.get('/api/daily-brief', async (req, res) => {
+    if (res.locals.user.role !== 'Admin' || demo || req.get('X-Artflow') !== '1')
+      return res.sendStatus(403)
+    const projects = await store.listProjects()
+    res.json(await dailyBrief(projects, Date.now()))
+  })
+
   app.get('/api/projects', async (_req, res) => {
     if (store.kind === 'postgres' && res.locals.user.role === 'Guest') {
       return res.json({user:res.locals.user,library:[],libraryDemo:true,projects:examples(Date.now()),logo:false,now:Date.now()})
@@ -739,6 +748,7 @@ export async function createApp(options: AppOptions = {}) {
     res.json({
       user: res.locals.user,
       library: await store.registrations(),
+      temporaryStorage: Boolean(process.env.VERCEL && !demo && store.kind !== "postgres"),
       libraryDemo: demo && !empty,
       projects: await store.listProjects(),
       logo: existsSync('dist/qfi.png') || existsSync('public/qfi.png'),

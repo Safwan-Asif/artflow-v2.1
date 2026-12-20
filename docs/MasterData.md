@@ -49,3 +49,11 @@ Keep secrets out of VITE_ variables and client code. After deployment, sign in a
 If Vercel reports DB_TLS, download the project's public CA certificate from Supabase Database settings under SSL Configuration. Open the certificate as text. In Vercel Production set `ARTFLOW_DATABASE_CA` to the PEM contents, including the BEGIN CERTIFICATE and END CERTIFICATE lines. Save and redeploy. Use the same setting on the Sheets worker if needed. The setting accepts multiline PEM or escaped newlines. Do not paste a private key, a filename or the database URI into this field.
 
 Use the exact pooler hostname from Supabase Connect. DB_TLS_HOST indicates a hostname mismatch, DB_TLS_DATE a certificate validity problem and DB_CA_CONFIG an invalid CA value. Keep TLS verification enabled.
+
+## Verify the dashboard and Daily Brief
+
+Select the private `artflow` schema in Supabase or run `supabase/check-counts.sql` in SQL Editor. Leave the schema private. The master import supplies directory records. Workflows populate projects and history, with supplier links when both an Itemcode and supplier are present. If SQL shows products but the signed-in Marketing Library is empty, verify that the production pooler URL belongs to the same project and redeploy. Avoid rerunning the migration.
+
+Home shows the product breakdown until a project exists. The portfolio health score is the percentage of open actions within deadline, rounded down. No open actions means no score. Closed and paused projects are excluded.
+
+For Admin, set `ADMIN_PIN` and reuse the server-side `DEEPSEEK_API_KEY` used for workflow capture. The default model matches capture (`deepseek-chat`). Set `DEEPSEEK_BRIEF_MODEL` to override the brief model. Only aggregate counts, date, overdue age and predefined department names and priorities are sent. The model selects a priority and suggests a question. A DeepSeek badge appears only for a valid response matching the current snapshot. Without a usable response, local rules provide the follow-up. No model call is made without outstanding actions.

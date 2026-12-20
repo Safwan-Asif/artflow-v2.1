@@ -1,3 +1,4 @@
+import { LibraryOverview } from './LibraryOverview'
 import { directoryFor, type RecordData, type Start } from './libraryData'
 import {
   useCallback,
@@ -70,6 +71,7 @@ const Library = lazy(() => import('./Library'))
 type Data = {
   library: RecordData[]
   libraryDemo: boolean
+  temporaryStorage?: boolean
   projects: Project[]
   user: User
   now: number
@@ -287,7 +289,7 @@ function Dashboard({
   const pref = prefs.theme
   const [visit] = useState(Number(localStorage['visit-' + profile]) || now)
   const marketing = user.role === 'Marketing'
-  const homeDeck = route === '/' && showCharts
+  const homeDeck = route === '/' && showCharts && projects.length > 0
   const [activeSlide, setActiveSlide] = useState<0 | 1>(0)
   const overviewRef = useRef<HTMLElement>(null)
   const boardSlideRef = useRef<HTMLElement>(null)
@@ -752,7 +754,7 @@ function Dashboard({
             </div>
           </header>
         )
-        const categoryStrip = !isLibrary && (
+        const categoryStrip = !isLibrary && (route !== '/' || projects.length > 0) && (
           <div className="row between strip">
             <div className="categories">
               {['All projects', ...categories].map((c) => {
@@ -791,7 +793,7 @@ function Dashboard({
             </div>
           </div>
         )
-        const chartsBlock = (route === '/' && showCharts) && (
+        const chartsBlock = homeDeck && (
           <>
             <LivingSankey
               category={q.category}
@@ -821,7 +823,7 @@ function Dashboard({
             </div>
           </>
         )
-        const boardBlock = route === '/' && (
+        const boardBlock = route === '/' && projects.length > 0 && (
           <Board
             role={user.role}
             navigate={navigate}
@@ -855,7 +857,8 @@ function Dashboard({
                       <button onClick={refresh}>Retry</button>
                     </p>
                   )}
-                  <Brief user={user} now={now} />
+                  {data.temporaryStorage && <p role="alert" className="bad">Temporary storage is in use. Set ARTFLOW_DATABASE_URL in Vercel before adding records.</p>}
+                  <Brief user={user} now={now} projects={projects} headers={buildHeaders} />
                   {!active.length && (
                     <small>No active projects in this view.</small>
                   )}
@@ -1012,8 +1015,11 @@ function Dashboard({
               )}
               {route === '/' && (
                 <>
-                  <Brief user={user} now={now} />
-                  {!active.length && (
+                  {data.temporaryStorage && <p role="alert" className="bad">Temporary storage is in use. Set ARTFLOW_DATABASE_URL in Vercel before adding records.</p>}
+                  <Brief user={user} now={now} projects={projects} headers={buildHeaders} />
+                  {!projects.length ? (
+                    <LibraryOverview records={data.library} marketing={marketing} navigate={navigate} />
+                  ) : !active.length && (
                     <small>No active projects in this view.</small>
                   )}
                 </>

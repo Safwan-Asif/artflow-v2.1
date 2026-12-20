@@ -25,7 +25,7 @@ try {
   await page.waitForTimeout(1200)
   assert.match(
     await page.locator('.daily h2').innerText(),
-    /Good (morning|afternoon|evening), Safwan/,
+    /Good (morning|afternoon|evening), Marketing/,
   )
   await capture('desktop')
   await page.locator('.target').filter({ hasText: 'Design' }).click()

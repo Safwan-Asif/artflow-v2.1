@@ -1,0 +1,73 @@
+.library-overview {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  color: var(--text-primary);
+}
+.library-overview :is(header, article) {
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  padding: clamp(16px, 2vw, 30px);
+  background: linear-gradient(135deg, #33ffa00c, transparent), var(--surface);
+}
+.library-overview header {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.library-overview header div {
+  margin-right: auto;
+}
+.library-overview :is(h2, h3, p) {
+  margin: 0;
+}
+.library-overview p {
+  margin-top: 8px;
+  color: var(--text-secondary);
+}
+.library-overview strong {
+  font-size: 30px;
+  color: var(--accent);
+}
+.library-overview button {
+  border-radius: 24px;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: inherit;
+  padding: 10px 15px;
+}
+.library-overview button:hover {
+  border-color: var(--accent);
+}
+.library-overview article > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 9px;
+  margin-top: 22px;
+  font-size: 14px;
+}
+.library-overview article > div > div {
+  grid-column: 1/-1;
+  background: var(--surface-elevated);
+  border-radius: 8px;
+}
+.library-overview i {
+  display: block;
+  border-radius: 8px;
+  height: 8px;
+  background: linear-gradient(90deg, #00ad91, var(--approved));
+  box-shadow: 0 0 14px #1dfea444;
+}
+.library-overview article:nth-of-type(2) i {
+  background: linear-gradient(90deg, #53baff, var(--lavender));
+}
+.library-overview article:nth-of-type(3) i {
+  background: linear-gradient(90deg, #1dcc75, var(--accent));
+}
+@media (max-width: 800px) {
+  .library-overview {
+    grid-template-columns: 1fr;
+  }
+}

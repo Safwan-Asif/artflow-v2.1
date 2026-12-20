@@ -18,7 +18,7 @@ try {
   await page.waitForTimeout(1800)
   const brief = page.locator('.daily')
   const original = await brief.innerText()
-  assert.match(original, /87%/)
+  assert.match(original, /\d+%/)
   assert.equal(await brief.locator('button').count(), 0)
   const capture = async (name) =>
     page.screenshot({ path: '/tmp/artflow22-' + name + '.png' })

@@ -1,78 +1,3 @@
-// server/startup.ts
-var messages = {
-  AUTH_CONFIG: "Set a private four-digit MARKETING_PIN in Vercel Production and redeploy.",
-  SESSION_CONFIG: "Set SESSION_SECRET to at least 32 random characters in Vercel Production and redeploy.",
-  DB_URL: "Check ARTFLOW_DATABASE_URL. Use the full PostgreSQL pooler URI with a URL-encoded password.",
-  DB_LOGIN: "Database login failed. Check the pooler username and encoded database password.",
-  DB_NETWORK: "Cannot reach PostgreSQL. Check the Supabase pooler host, port and project status.",
-  DB_TLS: "Database certificate verification failed. Check the pooler host and ARTFLOW_DATABASE_CA.",
-  DB_CA_CONFIG: "Set ARTFLOW_DATABASE_CA to the complete public Supabase CA certificate in PEM format.",
-  DB_TLS_HOST: "The certificate does not match the database hostname. Copy the exact hostname from Supabase Connect.",
-  DB_TLS_DATE: "The database certificate is expired or not yet valid. Check the current certificate in Supabase.",
-  DB_SCHEMA: "The ARTFLOW schema was not found. Check that the URI points to the imported project.",
-  DB_ACCESS: "The database role needs access to the ARTFLOW schema and tables.",
-  DB_BUSY: "Database connection limit reached. Check pooler capacity and retry.",
-  SERVER: "Server unavailable. Check the Vercel function logs."
-};
-function startupError(code) {
-  return Object.assign(new Error(messages[code]), { code });
-}
-function safeFailure(err) {
-  const value = err;
-  const code = String(value?.code ?? "");
-  const message = String(value?.message ?? "");
-  function classify() {
-    if (Object.hasOwn(messages, code)) return code;
-    if (["28P01", "28000"].includes(code) || /tenant or user not found|password authentication failed/i.test(message))
-      return "DB_LOGIN";
-    if (["3F000", "42P01", "3D000"].includes(code)) return "DB_SCHEMA";
-    if (code === "42501") return "DB_ACCESS";
-    if (code === "53300" || /max clients reached/i.test(message))
-      return "DB_BUSY";
-    if (code === "ERR_TLS_CERT_ALTNAME_INVALID") return "DB_TLS_HOST";
-    if (["CERT_HAS_EXPIRED", "CERT_NOT_YET_VALID"].includes(code))
-      return "DB_TLS_DATE";
-    if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/.test(code))
-      return "DB_TLS";
-    if ([
-      "ENOTFOUND",
-      "EAI_AGAIN",
-      "ENETUNREACH",
-      "EHOSTUNREACH",
-      "ECONNREFUSED",
-      "ECONNRESET",
-      "ETIMEDOUT"
-    ].includes(code) || /connection timeout|timeout expired|connection terminated/i.test(message))
-      return "DB_NETWORK";
-    return "SERVER";
-  }
-  const reason = classify();
-  return { code: reason, error: "[" + reason + "] " + messages[reason] };
-}
-function databaseUri(input) {
-  try {
-    const url = new URL(input);
-    if (!["postgres:", "postgresql:"].includes(url.protocol) || !url.hostname || url.hash)
-      throw startupError("DB_URL");
-    if (url.hostname.endsWith(".supabase.com") || url.hostname.endsWith(".supabase.co")) {
-      if (!url.username || !url.password || /^\[?(?:YOUR[-_ ]?PASSWORD|PASSWORD)\]?$/i.test(
-        decodeURIComponent(url.password)
-      ))
-        throw startupError("DB_URL");
-      url.searchParams.set("sslmode", "verify-full");
-      return url.toString();
-    }
-    return input;
-  } catch {
-    throw startupError("DB_URL");
-  }
-}
-
-// server/postgres.ts
-import { X509Certificate } from "node:crypto";
-import tls from "node:tls";
-import { Pool } from "pg";
-
 // src/domain.ts
 var mediaTypes = [
   "image/jpeg",
@@ -421,6 +346,253 @@ function displayVersion(p, local) {
   return start + Math.max(0, local - 1);
 }
 
+// src/metrics.ts
+var dateInput = (ms) => new Date(ms + 3 * hour).toISOString().slice(0, 19);
+var shortDate = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Qatar",
+  month: "short",
+  day: "numeric"
+});
+var fullDate = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Qatar",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit"
+});
+var fullDateUS = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Qatar",
+  month: "2-digit",
+  day: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false
+});
+var shortDateUS = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Qatar",
+  month: "2-digit",
+  day: "2-digit"
+});
+var qatarParts = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Qatar",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false
+});
+function urgency(a, now) {
+  const remaining = a.gate.due - now;
+  return remaining < 0 ? "Overdue" : remaining <= 24 * hour ? "Due soon" : "Within deadline";
+}
+function categoryScope(projects, category) {
+  const unique = [...new Map(projects.map((p) => [p.id, p])).values()];
+  const filtered = unique.filter((p) => !category || p.category === category);
+  const active = filtered.filter((p) => !p.closed && !p.state);
+  const all = active.flatMap(actions);
+  return { filtered, active, all };
+}
+
+// src/briefData.ts
+function briefFacts(projects, now) {
+  const { active, all } = categoryScope(projects);
+  const late = all.filter((a) => urgency(a, now) === "Overdue");
+  const queues = departments.map((owner) => {
+    const tasks = all.filter((a) => a.gate.owner === owner);
+    return {
+      owner,
+      pending: tasks.length,
+      overdue: tasks.filter((a) => a.gate.due < now).length,
+      dueSoon: tasks.filter((a) => urgency(a, now) === "Due soon").length
+    };
+  }).filter((q) => q.pending);
+  return {
+    date: dateInput(now).slice(0, 10),
+    projects: active.length,
+    pending: all.length,
+    overdue: late.length,
+    dueSoon: all.filter((a) => urgency(a, now) === "Due soon").length,
+    oldestLateDays: late.reduce(
+      (n, a) => Math.max(n, Math.floor((now - a.gate.due) / day)),
+      0
+    ),
+    signoff: active.filter((p) => stage(p) === "Sign-off" && !p.signed).length,
+    rework: active.filter((p) => stage(p) === "Rework").length,
+    health: all.length ? Math.floor(100 * (all.length - late.length) / all.length) : null,
+    queues
+  };
+}
+function count(n, noun) {
+  return n + " " + noun + (n === 1 ? "" : "s");
+}
+function priorities(f) {
+  const options = [];
+  for (const q of f.queues.filter((q2) => q2.overdue).sort((a, b) => b.overdue - a.overdue)) {
+    options.push({
+      fact: q.owner + " has " + count(q.overdue, "overdue action") + ".",
+      next: "Ask for a recovery date for the oldest item."
+    });
+  }
+  if (f.rework)
+    options.push({
+      fact: count(f.rework, "project") + (f.rework === 1 ? " needs" : " need") + " rework.",
+      next: "Check who owns the revisions."
+    });
+  if (f.dueSoon)
+    options.push({
+      fact: count(f.dueSoon, "action") + (f.dueSoon === 1 ? " is" : " are") + " due in the next 24 hours.",
+      next: "Confirm reviewers can meet the deadlines."
+    });
+  if (f.signoff)
+    options.push({
+      fact: count(f.signoff, "project") + (f.signoff === 1 ? " awaits" : " await") + " sign-off.",
+      next: "Confirm the final review schedule."
+    });
+  if (!options.length && f.pending)
+    options.push({
+      fact: "No actions are due in the next 24 hours.",
+      next: "Review upcoming handoffs."
+    });
+  return options;
+}
+
+// server/dailyBrief.ts
+async function analyze(facts, key2, model, send) {
+  const choices = priorities(facts).map(({ fact }, focus) => ({ focus, fact }));
+  try {
+    const res = await send("https://api.deepseek.com/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + key2,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        model,
+        temperature: 0.2,
+        max_tokens: 200,
+        ...model.startsWith("deepseek-v4") ? { thinking: { type: "disabled" } } : {},
+        response_format: { type: "json_object" },
+        messages: [
+          {
+            role: "system",
+            content: "You advise an executive overseeing packaging artwork approvals. Analyze the supplied portfolio totals and queues. dueSoon means the next 24 hours. Pick the highest-impact focus from choices, considering overdue concentration, age and rework. Return JSON only with focus (the supplied integer index) and question (one concise follow-up question in English for the executive to ask Marketing about that focus). Ask about a recovery time, blocker or handoff. Use 90 characters or fewer. No numbers, names, unsupported assumptions, links or formatting. Do not repeat the selected fact."
+          },
+          { role: "user", content: JSON.stringify({ facts, choices }) }
+        ]
+      }),
+      signal: AbortSignal.timeout(8e3)
+    });
+    if (!res.ok) return null;
+    const result = await res.json();
+    const { focus, question } = JSON.parse(result.choices[0].message.content);
+    if (!Number.isInteger(focus) || !choices[focus] || typeof question !== "string" || !/^[A-Za-z][A-Za-z ,’'\-]{8,88}\?$/.test(question.trim()))
+      return null;
+    return { focus, question: question.trim() };
+  } catch {
+    return null;
+  }
+}
+function createDailyBrief(send = fetch) {
+  let cache;
+  return async (projects, now) => {
+    const facts = briefFacts(projects, now);
+    const key2 = process.env.DEEPSEEK_API_KEY?.trim();
+    const model = process.env.DEEPSEEK_BRIEF_MODEL?.trim() || "deepseek-chat";
+    if (!key2 || !facts.pending) return { facts, advice: null };
+    const id = JSON.stringify([model, facts]);
+    if (!cache || cache.id !== id || cache.until <= now) {
+      const entry = {
+        id,
+        until: now + 864e5,
+        advice: analyze(facts, key2, model, send)
+      };
+      cache = entry;
+      entry.advice.then((advice) => {
+        if (!advice) entry.until = now + 3e5;
+      });
+    }
+    return { facts, advice: await cache.advice };
+  };
+}
+
+// server/startup.ts
+var messages = {
+  AUTH_CONFIG: "Set a private four-digit MARKETING_PIN in Vercel Production and redeploy.",
+  SESSION_CONFIG: "Set SESSION_SECRET to at least 32 random characters in Vercel Production and redeploy.",
+  DB_URL: "Check ARTFLOW_DATABASE_URL. Use the full PostgreSQL pooler URI with a URL-encoded password.",
+  DB_LOGIN: "Database login failed. Check the pooler username and encoded database password.",
+  DB_NETWORK: "Cannot reach PostgreSQL. Check the Supabase pooler host, port and project status.",
+  DB_TLS: "Database certificate verification failed. Check the pooler host and ARTFLOW_DATABASE_CA.",
+  DB_CA_CONFIG: "Set ARTFLOW_DATABASE_CA to the complete public Supabase CA certificate in PEM format.",
+  DB_TLS_HOST: "The certificate does not match the database hostname. Copy the exact hostname from Supabase Connect.",
+  DB_TLS_DATE: "The database certificate is expired or not yet valid. Check the current certificate in Supabase.",
+  DB_SCHEMA: "The ARTFLOW schema was not found. Check that the URI points to the imported project.",
+  DB_ACCESS: "The database role needs access to the ARTFLOW schema and tables.",
+  DB_BUSY: "Database connection limit reached. Check pooler capacity and retry.",
+  SERVER: "Server unavailable. Check the Vercel function logs."
+};
+function startupError(code) {
+  return Object.assign(new Error(messages[code]), { code });
+}
+function safeFailure(err) {
+  const value = err;
+  const code = String(value?.code ?? "");
+  const message = String(value?.message ?? "");
+  function classify() {
+    if (Object.hasOwn(messages, code)) return code;
+    if (["28P01", "28000"].includes(code) || /tenant or user not found|password authentication failed/i.test(message))
+      return "DB_LOGIN";
+    if (["3F000", "42P01", "3D000"].includes(code)) return "DB_SCHEMA";
+    if (code === "42501") return "DB_ACCESS";
+    if (code === "53300" || /max clients reached/i.test(message))
+      return "DB_BUSY";
+    if (code === "ERR_TLS_CERT_ALTNAME_INVALID") return "DB_TLS_HOST";
+    if (["CERT_HAS_EXPIRED", "CERT_NOT_YET_VALID"].includes(code))
+      return "DB_TLS_DATE";
+    if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/.test(code))
+      return "DB_TLS";
+    if ([
+      "ENOTFOUND",
+      "EAI_AGAIN",
+      "ENETUNREACH",
+      "EHOSTUNREACH",
+      "ECONNREFUSED",
+      "ECONNRESET",
+      "ETIMEDOUT"
+    ].includes(code) || /connection timeout|timeout expired|connection terminated/i.test(message))
+      return "DB_NETWORK";
+    return "SERVER";
+  }
+  const reason = classify();
+  return { code: reason, error: "[" + reason + "] " + messages[reason] };
+}
+function databaseUri(input) {
+  try {
+    const url = new URL(input);
+    if (!["postgres:", "postgresql:"].includes(url.protocol) || !url.hostname || url.hash)
+      throw startupError("DB_URL");
+    if (url.hostname.endsWith(".supabase.com") || url.hostname.endsWith(".supabase.co")) {
+      if (!url.username || !url.password || /^\[?(?:YOUR[-_ ]?PASSWORD|PASSWORD)\]?$/i.test(
+        decodeURIComponent(url.password)
+      ))
+        throw startupError("DB_URL");
+      url.searchParams.set("sslmode", "verify-full");
+      return url.toString();
+    }
+    return input;
+  } catch {
+    throw startupError("DB_URL");
+  }
+}
+
+// server/postgres.ts
+import { X509Certificate } from "node:crypto";
+import tls from "node:tls";
+import { Pool } from "pg";
+
 // src/libraryData.ts
 var stages = ["Artwork", "Digital Proof", "Cromalin", "Cylinder Proof"];
 var types = [
@@ -650,11 +822,11 @@ function sampleLibrary(now) {
     for (let j = 0; j < (i % 3 === 0 ? 2 : 1); j++) {
       const supplier = names[(i + j) % names.length];
       const active = j === 1 && i % 2 === 0 || i % 7 === 2;
-      const count = active ? 2 + i % 3 : 4;
-      for (let k = 0; k < count; k++) {
-        const open = active && k === count - 1;
+      const count2 = active ? 2 + i % 3 : 4;
+      for (let k = 0; k < count2; k++) {
+        const open = active && k === count2 - 1;
         const declined = open && i % 7 === 2;
-        const at = end - (i % 90 + (count - 1 - k) * 5 + (j ? 1 : 2)) * day;
+        const at = end - (i % 90 + (count2 - 1 - k) * 5 + (j ? 1 : 2)) * day;
         const n = i === 0 ? [3, 2, 1, 1][k] : 1 + Number((i * 7 + k * 11 + j) % 41 < 2 + (i + j) % 11);
         const versions = Array.from({ length: n }, (_, v) => {
           const start = at - (n - v - 1) * day;
@@ -2240,6 +2412,13 @@ async function createApp(options = {}) {
     );
     res.json({ ok: true, authProvider: identity.authProvider });
   });
+  const dailyBrief = createDailyBrief();
+  app.get("/api/daily-brief", async (req, res) => {
+    if (res.locals.user.role !== "Admin" || demo || req.get("X-Artflow") !== "1")
+      return res.sendStatus(403);
+    const projects = await store.listProjects();
+    res.json(await dailyBrief(projects, Date.now()));
+  });
   app.get("/api/projects", async (_req, res) => {
     if (store.kind === "postgres" && res.locals.user.role === "Guest") {
       return res.json({ user: res.locals.user, library: [], libraryDemo: true, projects: examples(Date.now()), logo: false, now: Date.now() });
@@ -2247,6 +2426,7 @@ async function createApp(options = {}) {
     res.json({
       user: res.locals.user,
       library: await store.registrations(),
+      temporaryStorage: Boolean(process.env.VERCEL && !demo && store.kind !== "postgres"),
       libraryDemo: demo && !empty,
       projects: await store.listProjects(),
       logo: existsSync("dist/qfi.png") || existsSync("public/qfi.png"),
