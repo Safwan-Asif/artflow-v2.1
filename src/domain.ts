@@ -96,6 +96,7 @@ export type WorkflowMeta = {
   initiator?: string
 }
 export type Project = {
+  productId?: string
   id: string
   title: string
   brand: string
@@ -117,6 +118,8 @@ export type Project = {
 }
 export type Action = { project: Project; gate: Gate; item?: Item }
 export type Command = {
+  productId?: string
+  draftId?: string
   kind: 'create' | 'upload' | 'decision' | 'sign' | 'close'
   id?: string
   revision?: number

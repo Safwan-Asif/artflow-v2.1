@@ -18,6 +18,7 @@ const messages = {
     'The certificate does not match the database hostname. Copy the exact hostname from Supabase Connect.',
   DB_TLS_DATE:
     'The database certificate is expired or not yet valid. Check the current certificate in Supabase.',
+  DB_PHASE1: 'Run the Phase 1 product ID migration in Supabase before using this release.',
   DB_SCHEMA:
     'The ARTFLOW schema was not found. Check that the URI points to the imported project.',
   DB_ACCESS: 'The database role needs access to the ARTFLOW schema and tables.',

@@ -1,3 +1,5 @@
+import {AssignCode} from './WorkflowTools'
+import {productLabel} from './productMatch'
 import { Handoff } from './Handoff'
 import './approval.css'
 import { useState, useEffect } from 'react'
@@ -181,6 +183,7 @@ export function Inspector({
         <div>
           <Artwork project={p} proof={proof} hero />
           <h2>{p.title}</h2>
+          {p.productId&&!p.sku?(user.role==='Marketing'?<AssignCode id={p.productId}/>:<small className="wf-pending">{productLabel(p)}</small>):!full&&p.sku&&<small>{p.sku}</small>}
           {w?.historical && <small>Historical workflow</small>}
           {w?.previousId && (
             <button className="stage-link" onClick={() => visit(w.previousId!)}>

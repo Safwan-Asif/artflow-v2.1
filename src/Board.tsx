@@ -1,3 +1,4 @@
+import {productLabel} from './productMatch.ts'
 import { memo, useMemo, useState, useRef, useEffect } from 'react'
 import {
   CircleCheck,
@@ -139,7 +140,7 @@ const Card = memo(function Card({
           <button type="button" className="identity" aria-label={'Inspect '+p.title}>
             <strong>{p.title}</strong>
             <small className="sku">
-              {p.sku}
+              {productLabel(p)}
               {v && <b>V{String(item.versions.length).padStart(2, '0')}</b>}
             </small>
             <small>
@@ -330,7 +331,7 @@ const ListRow = memo(function ListRow({
           <strong>{p.title}</strong>
           <small>
             {[
-              p.sku,
+              productLabel(p),
               item.name +
                 (v ? ' · ' + v.type + ' v' + item.versions.length : ''),
             ]

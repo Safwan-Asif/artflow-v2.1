@@ -9,7 +9,7 @@ import { key, stages, types } from './libraryData.ts'
 
 export function nextProof(p: Project) {
   const w = p.workflow
-  if (!w || !p.signed || p.state || p.category !== 'Labels' || !p.sku) return
+  if (!w || !p.signed || p.state || p.category !== 'Labels' || (!p.sku && !p.productId)) return
   const index = types.indexOf(w.workflowType) + 1
   if (index < 1 || index >= types.length) return
   return { type: types[index], label: stages[index] }
@@ -107,6 +107,7 @@ export function advance(
       child.received >= (parent.communicated ?? previous.signed),
     'Proof receipt must follow sign-off and communication to Procurement.',
   )
+  child.productId=previous.productId
   child.workflow!.previousId = previous.id
   parent.workflow!.nextStages = [
     ...(w.nextStages || []),

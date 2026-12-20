@@ -1,3 +1,4 @@
+import {productLabel} from './productMatch.ts'
 import { useState, type FormEvent } from 'react'
 import { day, departments, type Owner, type Project } from './domain'
 import { nextProof } from './progression'
@@ -66,7 +67,7 @@ export function Handoff({
   return (
     <form className="handoff" onSubmit={submit}>
       <h3>
-        {next.label} · {p.sku}
+        {next.label} · {productLabel(p)}
       </h3>
       <small>
         {p.brand} · {p.title} · Qatar time

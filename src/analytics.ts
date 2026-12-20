@@ -1,3 +1,4 @@
+import {productLabel} from './productMatch.ts'
 import { workflowStart } from './domain.ts'
 import { actions, day, hour, stage, type Project, type Gate } from './domain.ts'
 import { turnaround } from './metrics.ts'
@@ -51,7 +52,7 @@ export function record(p: Project, now: number) {
   const dims: Record<Field, string[]> = {
     company: [p.company],
     brand: [p.brand],
-    sku: [p.sku],
+    sku: [productLabel(p)],
     supplier: [p.supplier],
     category: [p.category],
     type: [wm ? types[wm.workflowType] : proofs[0]?.type || ''],

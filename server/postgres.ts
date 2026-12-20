@@ -84,38 +84,77 @@ export function pgRecords(q: Sql) {
         [key(r.name), id, JSON.stringify({ ...r, supplierId: id })],
       )
     } else {
-      await q(
-        'insert into artflow.products(code,body) values($1,$2)' +
-          (existing ? ' on conflict(code) do nothing' : ''),
-        [key(r.sku), JSON.stringify(r)],
+      const [row] = await q(
+        'insert into artflow.products(product_id,code,body) values($1,$2,$3)' +
+          (existing ? ' on conflict(code) do nothing' : '') +
+          ' returning product_id',
+        [
+          r.productId || crypto.randomUUID(),
+          key(r.sku) || null,
+          JSON.stringify(r),
+        ],
       )
-      if (r.supplier) await allocate(r.sku, r.supplier)
+      const id =
+        row?.product_id ??
+        (
+          await q('select product_id from artflow.products where code=$1', [
+            key(r.sku),
+          ])
+        )[0].product_id
+      if (r.supplier) await allocate(id, r.supplier)
+      return id as string
     }
   }
-  async function allocate(sku: string, name: string) {
+  async function allocate(id: string, name: string) {
     await q(
-      'insert into artflow.allocations values($1,$2) on conflict do nothing',
-      [key(sku), key(name)],
+      'insert into artflow.allocations(product_id,name_key) values($1,$2) on conflict do nothing',
+      [id, key(name)],
     )
   }
+  const readProjects =
+    "select body || jsonb_strip_nulls(jsonb_build_object('productId',product_id)) as body from artflow.projects"
   return {
     register,
+    async assignCode(id: string, sku: string) {
+      const rows = await q(
+        "update artflow.products set code=$2, body=jsonb_set(body,'{sku}',to_jsonb($3::text)), synced_at=null where product_id=$1 and code is null returning product_id",
+        [id, key(sku), sku],
+      )
+      if (!rows.length)
+        throw Error('Product already assigned or missing. Refresh the Library.')
+    },
+    async drafts() {
+      return q(
+        'select id,title,updated_at from artflow.workflow_drafts order by updated_at desc',
+      )
+    },
+    async draft(id: string) {
+      return (
+        await q('select body from artflow.workflow_drafts where id=$1', [id])
+      )[0]?.body
+    },
+    async saveDraft(id: string, title: string, body: unknown) {
+      await q(
+        'insert into artflow.workflow_drafts(id,title,body) values($1,$2,$3)',
+        [id, title, JSON.stringify(body)],
+      )
+    },
+    async removeDraft(id: string) {
+      await q('delete from artflow.workflow_drafts where id=$1', [id])
+    },
     registrations: async () =>
       (
         await q(
-          'select body from artflow.products union all select body from artflow.suppliers',
+          "select body || jsonb_build_object('productId',product_id) as body from artflow.products union all select body from artflow.suppliers",
         )
       ).map((r) => r.body as RecordData),
     listProjects: async () =>
-      (
-        await q('select body from artflow.projects order by updated_at desc')
-      ).map((r) => r.body as Project),
+      (await q(readProjects + ' order by updated_at desc')).map(
+        (r) => r.body as Project,
+      ),
     getProject: async (id: string) =>
-      (
-        await q('select body from artflow.projects where id=$1 for update', [
-          id,
-        ])
-      )[0]?.body as Project | undefined,
+      (await q(readProjects + ' where id=$1 for update', [id]))[0]?.body as
+        Project | undefined,
     async saveProject(p: Project) {
       const w = p.workflow
       if (p.supplier)
@@ -129,8 +168,10 @@ export function pgRecords(q: Sql) {
           },
           true,
         )
-      if (p.sku)
-        await register(
+      if (p.productId) {
+        if (p.supplier) await allocate(p.productId, p.supplier)
+      } else if (p.sku)
+        p.productId = await register(
           {
             kind: 'product',
             sku: p.sku,
@@ -146,8 +187,8 @@ export function pgRecords(q: Sql) {
           true,
         )
       await q(
-        'insert into artflow.projects(id,code,name_key,body) values($1,$2,$3,$4) on conflict(id) do update set body=excluded.body,updated_at=now()',
-        [p.id, key(p.sku) || null, key(p.supplier) || null, JSON.stringify(p)],
+        'insert into artflow.projects(id,product_id,name_key,body) values($1,$2,$3,$4) on conflict(id) do update set body=excluded.body,updated_at=now()',
+        [p.id, p.productId || null, key(p.supplier) || null, JSON.stringify(p)],
       )
     },
     async saveFile(id: string, mime: string, content: Buffer) {
@@ -185,15 +226,21 @@ export function pgRecords(q: Sql) {
 export async function postgresStore(url: string) {
   const db = database(url)
   try {
-    await db.query('select code from artflow.products limit 0')
+    await db.query('select product_id from artflow.products limit 0')
   } catch (err) {
     await db.close()
+    if ((err as { code?: string }).code === '42703')
+      throw startupError('DB_PHASE1')
     throw err
   }
   return {
     ...pgRecords(db.query),
     kind: 'postgres' as const,
     transaction: <T>(fn: (tx: ReturnType<typeof pgRecords>) => Promise<T>) =>
-      db.transaction((q) => fn(pgRecords(q))),
+      db.transaction(async (q) => {
+        // Serialize launches, assignments and revisions across serverless instances.
+        await q('select pg_advisory_xact_lock(49071182)')
+        return fn(pgRecords(q))
+      }),
   }
 }

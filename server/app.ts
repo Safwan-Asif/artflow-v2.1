@@ -1,3 +1,4 @@
+import {assignProduct,bindProduct} from './products.ts'
 import { advance } from '../src/progression.ts'
 import {createDailyBrief} from './dailyBrief.ts'
 import {startupError} from './startup.ts'
@@ -67,6 +68,11 @@ type Store = {
   kind: 'sqlite' | 'memory'
   registrations: () => RecordData[]
   register: (r: RecordData) => void
+  assignCode:(id:string,sku:string)=>void
+  drafts:()=>unknown[]
+  draft:(id:string)=>unknown
+  saveDraft:(id:string,title:string,body:unknown)=>void
+  removeDraft:(id:string)=>void
   listProjects: () => Project[]
   getProject: (id: string) => Project | undefined
   saveProject: (p: Project) => void
@@ -93,6 +99,7 @@ async function openStore(dbPath: string): Promise<Store> {
     db.exec(
       'CREATE TABLE IF NOT EXISTS library(id TEXT PRIMARY KEY, body TEXT NOT NULL)',
     )
+    db.exec('create table if not exists workflow_drafts(id text primary key,title text,body text,updated_at text)')
     const listRecords = db.prepare('SELECT body FROM library ORDER BY rowid')
     const insertRecord = db.prepare('INSERT INTO library VALUES (?,?)')
     const saveStmt = db.prepare('INSERT OR REPLACE INTO projects VALUES (?,?)')
@@ -108,6 +115,11 @@ async function openStore(dbPath: string): Promise<Store> {
     )
     return {
       kind: 'sqlite',
+      drafts:()=>db.prepare('select id,title,updated_at from workflow_drafts order by updated_at desc').all(),
+      draft:id=>JSON.parse(String(db.prepare('select body from workflow_drafts where id=?').get(id)?.body||'null')),
+      saveDraft:(id,title,body)=>{db.prepare('insert into workflow_drafts values(?,?,?,?)').run(id,title,JSON.stringify(body),new Date().toISOString())},
+      removeDraft:id=>{db.prepare('delete from workflow_drafts where id=?').run(id)},
+      assignCode:(id,sku)=>{db.prepare("update library set body=json_set(body,'$.sku',?) where id=?").run(sku,id)},
       registrations: () => listRecords.all().map(row => JSON.parse(String(row.body))),
       register: r => { insertRecord.run(recordId(r), JSON.stringify(r)) },
       listProjects: () =>
@@ -156,12 +168,18 @@ async function openStore(dbPath: string): Promise<Store> {
       },
     }
   } catch {
+    const drafts=new Map<string,{id:string;title:string;body:unknown;updated_at:string}>()
     const library:RecordData[]=[]
     const projects = new Map<string, Project>()
     const files = new Map<string, { mime: string; content: Buffer }>()
     const prefsMap = new Map<string, StoredPrefs>()
     return {
       kind: 'memory',
+      drafts:()=>[...drafts.values()].map(({body,...row})=>row),
+      draft:id=>drafts.get(id)?.body,
+      saveDraft:(id,title,body)=>{drafts.set(id,{id,title,body,updated_at:new Date().toISOString()})},
+      removeDraft:id=>{drafts.delete(id)},
+      assignCode:(id,sku)=>{for(const r of library)if(r.kind==='product'&&r.productId===id)r.sku=sku},
       registrations: () => library,
       register: (r) => {
         library.push(r)
@@ -787,12 +805,38 @@ export async function createApp(options: AppOptions = {}) {
 
   const jsonBody = express.json({ limit: '12mb' })
   const parseLargeJson = makeJsonMiddleware(jsonBody)
+  app.use('/api/drafts',(req,res,next)=>res.locals.user.role==='Marketing'?next():res.sendStatus(403))
+  app.get('/api/drafts',async(_req,res)=>res.json(await store.drafts()))
+  app.get('/api/drafts/:id',async(req,res)=>{
+    const row=await store.draft(req.params.id)
+    if(!row)return res.sendStatus(404)
+    res.json(row)
+  })
+  app.delete('/api/drafts/:id',async(req,res)=>{
+    await store.removeDraft(req.params.id)
+    res.sendStatus(204)
+  })
+  app.post('/api/drafts',parseLargeJson,async(req,res)=>{
+    const {form,files}=req.body||{}
+    if (!form || !['title','request','sku','brand','workflowType','company','supplier'].every(k=>typeof form[k]==='string') ||
+        !Array.isArray(form.selectedDepts) || !Array.isArray(form.touched) ||
+        !Array.isArray(files) || files.length>10 || files.some(f=>{
+          if (!f || typeof f.name!=='string'||typeof f.data!=='string') return true
+          const match=/^data:([a-z]+\/[a-z0-9]+);base64,([\w+/=]+)$/.exec(f.data)
+          return !match || !mediaTypes.includes(match[1]) || Buffer.byteLength(match[2],'base64')>5*1024*1024
+        }) || files.reduce((size,f)=>size+Buffer.byteLength(f.data.split(',')[1],'base64'),0)>8*1024*1024)
+      return res.status(400).json({error:'Check draft fields and file sizes.'})
+    const id=randomUUID()
+    await store.saveDraft(id,(form.title||form.sku||form.request||'Untitled').slice(0,120),{form,files})
+    res.json({id})
+  })
   app.post(
     '/api/projects',
     parseLargeJson,
     async (req, res) => {
     try {
       const saved = await store.transaction(async (tx: Tx) => {
+        if(req.body?.kind==='assign-code')return assignProduct(tx,req.body.productId,req.body.sku,res.locals.user.name)
         if (req.body?.kind === 'register') {
           const samples =
             demo && !empty
@@ -803,6 +847,7 @@ export async function createApp(options: AppOptions = {}) {
             [...await tx.listProjects(), ...samples.projects],
           )
           const record = validateRecord(req.body.fields || {}, directory)
+          if(record.kind==='product')record.productId=randomUUID()
           await tx.register(record)
           return record
         }
@@ -818,8 +863,9 @@ export async function createApp(options: AppOptions = {}) {
           requireValid(gate?.evidence, 'Decision attachment missing')
           await storeFile(tx, gate.evidence.id, c.file)
         }
-        if (c.kind === 'create' && p.workflow && p.category === 'Labels') {
-          requireValid(p.sku.trim(), 'Enter an Itemcode for Labels.')
+        if(c.kind==='create'&&!linked){
+          if(c.draftId)requireValid(await tx.draft(c.draftId),'This draft has already been launched or deleted.')
+          await bindProduct(tx,p,c)
         }
         if ((c.kind === 'upload' || c.kind === 'create') && c.file) {
           const id =
@@ -838,6 +884,7 @@ export async function createApp(options: AppOptions = {}) {
         }
         if (linked) await tx.saveProject(linked.parent)
         await tx.saveProject(p)
+        if(c.kind==='create'&&!linked&&c.draftId)await tx.removeDraft(c.draftId)
         return p
       })
       res.json(saved)
@@ -876,15 +923,15 @@ export async function createApp(options: AppOptions = {}) {
         projects,
       )
       const hints: CatalogHints = {
-        companies: collectKnownCompanies(projects),
-        brands: collectKnownBrands(projects),
+        companies: [...new Set([...collectKnownCompanies(projects),...directory.products.map(p=>p.company).filter(Boolean)])],
+        brands: [...new Set([...collectKnownBrands(projects),...directory.products.map(p=>p.brand).filter(Boolean)])],
         suppliers: [
           ...new Set([
             ...collectKnownSuppliers(projects),
             ...directory.suppliers.map((s) => s.name),
           ]),
         ],
-        products: directory.products.map((p) => ({
+        products: directory.products.filter(p=>p.sku).map((p) => ({
           sku: p.sku,
           title: p.title,
           brand: p.brand,

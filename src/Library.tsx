@@ -1,3 +1,5 @@
+import {AssignCode} from './WorkflowTools'
+import {productLabel} from './productMatch'
 import type { Start, Directory } from './libraryData'
 import { useMemo, useState, type FormEvent } from 'react'
 import { motion } from 'motion/react'
@@ -258,14 +260,14 @@ function SupplierDetails({
         return (
           <div className="lib-linked" key={row.id}>
             <button type="button" onClick={() => visit(row.id)}>
-              <b>{row.sku}</b>
+              <b>{productLabel(row)}</b>
               <span className="lib-subject">{row.title}</span>
               <ArrowUpRight size={14} />
             </button>
             <button
               type="button"
               aria-label={
-                (show ? 'Hide timeline for ' : 'View timeline for ') + row.sku
+                (show ? 'Hide timeline for ' : 'View timeline for ') + productLabel(row)
               }
               aria-expanded={show}
               onClick={() =>
@@ -523,7 +525,7 @@ export default function Library({
         (!f.brand || row.brand === f.brand) &&
         search([
           row.title,
-          row.sku,
+          productLabel(row),
           row.company,
           row.brand,
           row.category,
@@ -534,7 +536,7 @@ export default function Library({
           ...names(row),
         ]) &&
         (!f.status ||
-          (f.status === 'With approvals'
+          (f.status === 'Item code pending' ? !row.sku : f.status === 'With approvals'
             ? row.last > 0
             : f.status === 'Multiple suppliers'
               ? names(row).length > 1
@@ -563,7 +565,7 @@ export default function Library({
         (!f.company || p.company === f.company) &&
         (!f.brand || p.brand === f.brand) &&
         (!f.category || p.category === f.category) &&
-        search([row.name, p.sku, p.title, p.brand, p.company, p.category]),
+        search([row.name, productLabel(p), p.title, p.brand, p.company, p.category]),
     )
   }
 
@@ -638,6 +640,7 @@ export default function Library({
           </button>
         </div>
         <div className="lib-head-right">
+          {product && products.some(r=>!r.sku)&&<button className="wf-pending" aria-pressed={f.status==='Item code pending'} onClick={()=>{focusOn('');update({status:f.status==='Item code pending'?'':'Item code pending'})}}>Item code pending · {products.filter(r=>!r.sku).length}</button>}
           {canRegister && (
             <button
               type="button"
@@ -871,6 +874,7 @@ export default function Library({
             product ? 'All SKUs' : 'All suppliers',
             product
               ? [
+                  'Item code pending',
                   'With approvals',
                   'Multiple suppliers',
                   'Active workflows',
@@ -980,7 +984,7 @@ export default function Library({
                 {row.kind === 'product' ? (
                   <>
                     <span className="lib-sku-cell">
-                      <strong>{row.sku}</strong>
+                      <strong className={row.sku?undefined:"wf-pending"}>{productLabel(row)}</strong>
                       <em className="lib-brand-tag">
                         {row.brand || 'Unbranded'}
                       </em>
@@ -1053,6 +1057,7 @@ export default function Library({
               </button>
               {open && (
                 <div className="lib-body">
+                  {canRegister&&row.kind==='product'&&!row.sku&&row.productId&&<AssignCode id={row.productId}/>}
                   {row.kind === 'product' ? (
                     row.journeys.length ? (
                       row.journeys.map((j, i) => (

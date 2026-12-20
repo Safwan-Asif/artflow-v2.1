@@ -1,3 +1,4 @@
+import {WorkflowTools} from './WorkflowTools'
 import { PreviewProvider } from './ProofViewer'
 import { LibraryOverview } from './LibraryOverview'
 import { directoryFor, type RecordData, type Start } from './libraryData'
@@ -1398,6 +1399,7 @@ function App() {
           }}
         />
       ) : data && account ? (
+        <WorkflowTools.Provider value={{headers:buildHeaders,refresh}}>
         <PreviewProvider projects={data.projects} headers={buildHeaders}>
           <Dashboard
             data={data}
@@ -1415,6 +1417,7 @@ function App() {
             warning={warning}
           />
         </PreviewProvider>
+        </WorkflowTools.Provider>
       ) : warning ? (
         <Empty>
           {warning}

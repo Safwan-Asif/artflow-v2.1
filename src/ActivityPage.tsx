@@ -1,3 +1,4 @@
+import {productLabel} from './productMatch.ts'
 import { workflowStart } from './domain.ts'
 import {
   useState,
@@ -295,7 +296,7 @@ function Task({
                 (pending.length > 1
                   ? ' + ' + (pending.length - 1) + ' pending'
                   : '')
-              : p.sku}
+              : productLabel(p)}
           </small>
         </span>
       </button>

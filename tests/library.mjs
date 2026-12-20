@@ -1,8 +1,9 @@
 import { chromium } from 'playwright-core'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+const pin=String(Math.floor(Math.random()*9000)+1000)
 const server = spawn(process.execPath, ['server/index.ts', '--dev'], {
-  env: { ...process.env, HOST: '127.0.0.1', PORT: '5237' },
+  env: { ...process.env, ADMIN_PIN:pin, MARKETING_PIN:pin, ARTFLOW_DB:':memory:', HOST: '127.0.0.1', PORT: '5237' },
   stdio: ['ignore', 'pipe', 'inherit'],
 })
 const browser = await chromium.launch({
@@ -21,6 +22,12 @@ try {
     } catch {}
     await new Promise((r) => setTimeout(r, 150))
   }
+  const login=async role=>{
+    const res=await p.request.post(new URL('/api/auth/login',url).href,{headers:{'X-Artflow':'1'},data:{role,pin}})
+    assert.equal(res.status(),200)
+  }
+  await login('Admin')
+  assert.equal((await p.request.get(new URL('/api/drafts',url).href)).status(),403)
   await p.goto(url)
   const first = (s) => p.locator(s).first()
   const btn = (name) => p.getByRole('button', { name, exact: true })
@@ -36,7 +43,7 @@ try {
   await first('.lib-summary').click()
   await first('.lib-linked').waitFor()
   assert.equal(await p.locator('.lib-form').count(), 0)
-  await p.evaluate(() => (sessionStorage.demoRole = 'Marketing'))
+  await login('Marketing')
   await p.reload()
   await btn('Register SKU').waitFor()
   await p.getByLabel('Search library').fill('FGFCR013')
@@ -84,7 +91,7 @@ try {
   await p.locator('dialog.drawer').waitFor()
   await p.getByLabel('Proof version').selectOption({ index: 1 })
   await p.keyboard.press('Escape')
-  await first('.lib-line button').click()
+  await first('.lib-line .lib-link-btn').click()
   const line = p.locator('.lib-linked').filter({ hasText: 'FGFCR013' }).first()
   await line.getByRole('button', { name: /View timeline for/ }).click()
   assert.equal(await line.locator('.lib-stages button').count(), 4)
@@ -98,10 +105,7 @@ try {
   await first('.lib-back').click()
   assert.equal(await p.getByLabel('Search library').inputValue(), 'FGFCR013')
   await p.locator('.lib-toggle button').last().click()
-  await p
-    .locator('.lib-chips button')
-    .filter({ hasText: 'EYG Printing' })
-    .click()
+  await p.getByLabel('Search library').fill('EYG Printing')
   await first('.lib-summary').click()
   await line.getByRole('button', { name: /View timeline for/ }).click()
   await preview('Library-Suppliers')

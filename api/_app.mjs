@@ -397,8 +397,12 @@ var types = [
 ];
 var key = (s) => s.trim().replace(/\s+/g, " ").toLowerCase();
 var productId = (company, sku) => "sku:" + key(sku);
-var recordId = (r) => r.kind === "product" ? productId(r.company, r.sku) : "supplier:" + key(r.name);
+function officialCode(value) {
+  return !!value.trim() && value.length <= 80 && !/[\u0000-\u001f]/.test(value) && !/^(?:pending|item[ -]?code pending|tbd|n\/?a|unknown|to be assigned|-+)$/i.test(value.trim());
+}
+var recordId = (r) => r.kind === "product" ? r.productId || productId(r.company, r.sku) : "supplier:" + key(r.name);
 function catalog(records, projects) {
+  const codes = /* @__PURE__ */ new Map();
   const products = /* @__PURE__ */ new Map(), suppliers = /* @__PURE__ */ new Map();
   function supplier(name) {
     const id = key(name);
@@ -417,7 +421,8 @@ function catalog(records, projects) {
     return suppliers.get(id);
   }
   function product(data) {
-    const id = recordId(data);
+    const id = data.productId || data.sku && codes.get(key(data.sku)) || recordId(data);
+    if (data.sku) codes.set(key(data.sku), id);
     if (!products.has(id))
       products.set(id, { ...data, id, journeys: [], last: 0 });
     return products.get(id);
@@ -449,10 +454,11 @@ function catalog(records, projects) {
         ...p.items.map((i) => i.versions.at(-1)?.at || 0)
       );
     }
-    if (!p.sku.trim()) continue;
+    if (!p.sku.trim() && !p.productId) continue;
     const w = p.workflow;
     const row = product({
       kind: "product",
+      productId: p.productId,
       sku: p.sku,
       company: p.company,
       brand: p.brand,
@@ -530,8 +536,9 @@ function validateRecord(input, directory) {
   }
   requireValid(input.kind === "product", "Unknown registration type");
   const company = field("company"), sku = field("sku"), supplier = field("supplier", false);
+  requireValid(officialCode(sku), "Enter an official item code.");
   requireValid(
-    !directory.products.some((p) => p.id === productId(company, sku)),
+    !directory.products.some((p) => key(p.sku) === key(sku)),
     "This Itemcode already exists in the Library."
   );
   requireValid(
@@ -689,10 +696,133 @@ function sampleLibrary(now) {
   return { records, projects };
 }
 
+// src/productMatch.ts
+var shortId = (id) => "PRD-" + id.slice(0, 8).toUpperCase();
+var normal = (s) => key(s).replace(/[^\p{L}\p{N}]/gu, "");
+function sameProduct(a, b) {
+  return !!normal(a.title) && normal(a.title) === normal(b.title) && ["company", "brand", "pack", "variant", "packaging"].every(
+    (field) => normal(a[field] || "") === normal(b[field] || "")
+  );
+}
+function activeMatch(projects, product, supplier, type) {
+  return projects.find(
+    (p) => !p.closed && p.state !== "Cancelled" && p.workflow?.workflowType === type && key(p.supplier) === key(supplier) && (product.productId && product.productId === p.productId || product.sku && key(p.sku) === key(product.sku))
+  );
+}
+
+// server/products.ts
+async function bindProduct(tx, p, c) {
+  const w = p.workflow;
+  if (!w || p.category !== "Labels") return;
+  const products = (await tx.registrations()).filter(
+    (r) => r.kind === "product"
+  );
+  const byCode = p.sku ? products.find((r) => key(r.sku) === key(p.sku)) : void 0;
+  let product = c.productId ? products.find((r) => r.productId === c.productId) : byCode;
+  if (c.productId)
+    requireValid(
+      product && key(product.sku) === key(p.sku),
+      "Product changed. Select it again from the Library."
+    );
+  if (c.fields.productMode === "new")
+    requireValid(
+      !product,
+      "Item code already registered. Select the existing product."
+    );
+  if (!product) {
+    requireValid(
+      p.sku || c.fields.productMode === "pending",
+      "Select Item code pending or enter an item code."
+    );
+    if (p.sku)
+      requireValid(
+        officialCode(p.sku),
+        "Enter an official item code or choose Code pending."
+      );
+    if (!p.sku)
+      requireValid(
+        p.company && p.brand && w.packSize,
+        "Enter company, brand and pack size for the pending product."
+      );
+    const fresh = {
+      kind: "product",
+      productId: crypto.randomUUID(),
+      sku: p.sku,
+      title: p.title,
+      company: p.company,
+      brand: p.brand,
+      status: "Active",
+      supplier: "",
+      pack: w.packSize || "",
+      variant: c.fields.variant?.trim().slice(0, 100) || "",
+      category: w.productCategory || "",
+      subcategory: w.subcategory || "",
+      packaging: w.packaging || ""
+    };
+    const duplicate = products.find((r) => sameProduct(fresh, r));
+    requireValid(
+      !duplicate,
+      "Matching product already exists. Select it in the Library or distinguish the variant and packaging."
+    );
+    await tx.register(fresh);
+    product = fresh;
+  }
+  p.productId = product.productId;
+  p.sku = product.sku;
+  const active = activeMatch(
+    await tx.listProjects(),
+    product,
+    p.supplier,
+    w.workflowType
+  );
+  if (active)
+    requireValid(
+      c.fields.confirmActive === active.id,
+      "An active workflow already exists for this product, supplier and stage. Review it before continuing."
+    );
+  if (!p.sku)
+    p.log.push({
+      label: "Item code pending \xB7 " + shortId(product.productId),
+      at: p.registered,
+      recorded: Date.now(),
+      operator: w.initiator || "Marketing"
+    });
+}
+async function assignProduct(tx, id, raw, operator) {
+  const sku = typeof raw === "string" ? raw.trim() : "";
+  requireValid(officialCode(sku), "Enter a valid official item code.");
+  const products = (await tx.registrations()).filter(
+    (r) => r.kind === "product"
+  );
+  const product = products.find((r) => r.productId === id);
+  requireValid(
+    id && product && !product.sku,
+    "Unknown product or code already assigned."
+  );
+  requireValid(
+    !products.some((r) => key(r.sku) === key(sku)),
+    "Item code already registered to another product."
+  );
+  await tx.assignCode(id, sku);
+  const at = Date.now();
+  const linked = (await tx.listProjects()).filter((p) => p.productId === id);
+  for (const p of linked) {
+    p.sku = sku;
+    p.log.push({
+      label: "Item code assigned \xB7 " + sku,
+      at,
+      recorded: at,
+      operator
+    });
+    await tx.saveProject(p);
+  }
+  return { sku, updated: linked.length };
+}
+
 // src/progression.ts
 function nextProof(p) {
   const w = p.workflow;
-  if (!w || !p.signed || p.state || p.category !== "Labels" || !p.sku) return;
+  if (!w || !p.signed || p.state || p.category !== "Labels" || !p.sku && !p.productId) return;
   const index = types.indexOf(w.workflowType) + 1;
   if (index < 1 || index >= types.length) return;
   return { type: types[index], label: stages[index] };
@@ -772,6 +902,7 @@ function advance(previous, c, operator, now = Date.now()) {
     child.received && child.received >= (parent.communicated ?? previous.signed),
     "Proof receipt must follow sign-off and communication to Procurement."
   );
+  child.productId = previous.productId;
   child.workflow.previousId = previous.id;
   parent.workflow.nextStages = [
     ...w.nextStages || [],
@@ -975,6 +1106,7 @@ var messages = {
   DB_CA_CONFIG: "Set ARTFLOW_DATABASE_CA to the complete public Supabase CA certificate in PEM format.",
   DB_TLS_HOST: "The certificate does not match the database hostname. Copy the exact hostname from Supabase Connect.",
   DB_TLS_DATE: "The database certificate is expired or not yet valid. Check the current certificate in Supabase.",
+  DB_PHASE1: "Run the Phase 1 product ID migration in Supabase before using this release.",
   DB_SCHEMA: "The ARTFLOW schema was not found. Check that the URI points to the imported project.",
   DB_ACCESS: "The database role needs access to the ARTFLOW schema and tables.",
   DB_BUSY: "Database connection limit reached. Check pooler capacity and retry.",
@@ -1106,28 +1238,62 @@ function pgRecords(q) {
         [key(r.name), id, JSON.stringify({ ...r, supplierId: id })]
       );
     } else {
-      await q(
-        "insert into artflow.products(code,body) values($1,$2)" + (existing ? " on conflict(code) do nothing" : ""),
-        [key(r.sku), JSON.stringify(r)]
+      const [row] = await q(
+        "insert into artflow.products(product_id,code,body) values($1,$2,$3)" + (existing ? " on conflict(code) do nothing" : "") + " returning product_id",
+        [
+          r.productId || crypto.randomUUID(),
+          key(r.sku) || null,
+          JSON.stringify(r)
+        ]
       );
-      if (r.supplier) await allocate(r.sku, r.supplier);
+      const id = row?.product_id ?? (await q("select product_id from artflow.products where code=$1", [
+        key(r.sku)
+      ]))[0].product_id;
+      if (r.supplier) await allocate(id, r.supplier);
+      return id;
     }
   }
-  async function allocate(sku, name) {
+  async function allocate(id, name) {
     await q(
-      "insert into artflow.allocations values($1,$2) on conflict do nothing",
-      [key(sku), key(name)]
+      "insert into artflow.allocations(product_id,name_key) values($1,$2) on conflict do nothing",
+      [id, key(name)]
     );
   }
+  const readProjects = "select body || jsonb_strip_nulls(jsonb_build_object('productId',product_id)) as body from artflow.projects";
   return {
     register,
+    async assignCode(id, sku) {
+      const rows = await q(
+        "update artflow.products set code=$2, body=jsonb_set(body,'{sku}',to_jsonb($3::text)), synced_at=null where product_id=$1 and code is null returning product_id",
+        [id, key(sku), sku]
+      );
+      if (!rows.length)
+        throw Error("Product already assigned or missing. Refresh the Library.");
+    },
+    async drafts() {
+      return q(
+        "select id,title,updated_at from artflow.workflow_drafts order by updated_at desc"
+      );
+    },
+    async draft(id) {
+      return (await q("select body from artflow.workflow_drafts where id=$1", [id]))[0]?.body;
+    },
+    async saveDraft(id, title, body) {
+      await q(
+        "insert into artflow.workflow_drafts(id,title,body) values($1,$2,$3)",
+        [id, title, JSON.stringify(body)]
+      );
+    },
+    async removeDraft(id) {
+      await q("delete from artflow.workflow_drafts where id=$1", [id]);
+    },
     registrations: async () => (await q(
-      "select body from artflow.products union all select body from artflow.suppliers"
+      "select body || jsonb_build_object('productId',product_id) as body from artflow.products union all select body from artflow.suppliers"
     )).map((r) => r.body),
-    listProjects: async () => (await q("select body from artflow.projects order by updated_at desc")).map((r) => r.body),
-    getProject: async (id) => (await q("select body from artflow.projects where id=$1 for update", [
-      id
-    ]))[0]?.body,
+    listProjects: async () => (await q(readProjects + " order by updated_at desc")).map(
+      (r) => r.body
+    ),
+    getProject: async (id) => (await q(readProjects + " where id=$1 for update", [id]))[0]?.body,
     async saveProject(p) {
       const w = p.workflow;
       if (p.supplier)
@@ -1141,8 +1307,10 @@ function pgRecords(q) {
           },
           true
         );
-      if (p.sku)
-        await register(
+      if (p.productId) {
+        if (p.supplier) await allocate(p.productId, p.supplier);
+      } else if (p.sku)
+        p.productId = await register(
           {
             kind: "product",
             sku: p.sku,
@@ -1158,8 +1326,8 @@ function pgRecords(q) {
           true
         );
       await q(
-        "insert into artflow.projects(id,code,name_key,body) values($1,$2,$3,$4) on conflict(id) do update set body=excluded.body,updated_at=now()",
-        [p.id, key(p.sku) || null, key(p.supplier) || null, JSON.stringify(p)]
+        "insert into artflow.projects(id,product_id,name_key,body) values($1,$2,$3,$4) on conflict(id) do update set body=excluded.body,updated_at=now()",
+        [p.id, p.productId || null, key(p.supplier) || null, JSON.stringify(p)]
       );
     },
     async saveFile(id, mime, content) {
@@ -1189,15 +1357,20 @@ function pgRecords(q) {
 async function postgresStore(url) {
   const db = database(url);
   try {
-    await db.query("select code from artflow.products limit 0");
+    await db.query("select product_id from artflow.products limit 0");
   } catch (err) {
     await db.close();
+    if (err.code === "42703")
+      throw startupError("DB_PHASE1");
     throw err;
   }
   return {
     ...pgRecords(db.query),
     kind: "postgres",
-    transaction: (fn) => db.transaction((q) => fn(pgRecords(q)))
+    transaction: (fn) => db.transaction(async (q) => {
+      await q("select pg_advisory_xact_lock(49071182)");
+      return fn(pgRecords(q));
+    })
   };
 }
 
@@ -1869,11 +2042,11 @@ function heuristicExtractWorkflow(requestText, hints) {
     }
   }
   const lower = text.toLowerCase();
-  const skuEntry = entries.itemcode || entries["sku code"] || entries.sku;
+  const skuEntry = entries.itemcode || entries["item code"] || entries["sku code"] || entries.sku;
   const skuRegex = text.match(
     /\b((?:SKU|ART|WF|QFI|QFM|QB|AR|ZN|FGF[A-Z]*)[-\s]?\d{2,8}|[A-Z]{3,6}\d{3,6})\b/i
   );
-  const sku = (skuEntry || skuRegex?.[1])?.replace(/\s+/g, "-").toUpperCase();
+  const sku = skuEntry ? officialCode(skuEntry) ? skuEntry.toUpperCase() : void 0 : skuRegex?.[1]?.replace(/\s+/g, "-").toUpperCase();
   const companyEntry = entries.company;
   const catalogProduct = sku ? hints.products.find(
     (p) => p.sku.toLowerCase() === sku.toLowerCase() && (!companyEntry || p.company.toLowerCase() === companyEntry.toLowerCase())
@@ -2020,7 +2193,9 @@ Omit keys that are unknown or not stated. Never invent a fake SKU or supplier.`;
     const sanitized = sanitizeExtractedWorkflow(parsed);
     const merged = {
       ...heuristic,
-      ...sanitized
+      ...sanitized,
+      // Product identity must be supported by the request.
+      sku: heuristic.sku || (sanitized.sku && officialCode(sanitized.sku) && requestText.toUpperCase().split(/[^A-Z0-9_./-]+/).includes(sanitized.sku) ? sanitized.sku : void 0)
     };
     return {
       source: "deepseek",
@@ -2050,6 +2225,7 @@ async function openStore(dbPath) {
     db.exec(
       "CREATE TABLE IF NOT EXISTS library(id TEXT PRIMARY KEY, body TEXT NOT NULL)"
     );
+    db.exec("create table if not exists workflow_drafts(id text primary key,title text,body text,updated_at text)");
     const listRecords = db.prepare("SELECT body FROM library ORDER BY rowid");
     const insertRecord = db.prepare("INSERT INTO library VALUES (?,?)");
     const saveStmt = db.prepare("INSERT OR REPLACE INTO projects VALUES (?,?)");
@@ -2065,6 +2241,17 @@ async function openStore(dbPath) {
     );
     return {
       kind: "sqlite",
+      drafts: () => db.prepare("select id,title,updated_at from workflow_drafts order by updated_at desc").all(),
+      draft: (id) => JSON.parse(String(db.prepare("select body from workflow_drafts where id=?").get(id)?.body || "null")),
+      saveDraft: (id, title, body) => {
+        db.prepare("insert into workflow_drafts values(?,?,?,?)").run(id, title, JSON.stringify(body), (/* @__PURE__ */ new Date()).toISOString());
+      },
+      removeDraft: (id) => {
+        db.prepare("delete from workflow_drafts where id=?").run(id);
+      },
+      assignCode: (id, sku) => {
+        db.prepare("update library set body=json_set(body,'$.sku',?) where id=?").run(sku, id);
+      },
       registrations: () => listRecords.all().map((row) => JSON.parse(String(row.body))),
       register: (r) => {
         insertRecord.run(recordId(r), JSON.stringify(r));
@@ -2114,12 +2301,24 @@ async function openStore(dbPath) {
       }
     };
   } catch {
+    const drafts = /* @__PURE__ */ new Map();
     const library = [];
     const projects = /* @__PURE__ */ new Map();
     const files = /* @__PURE__ */ new Map();
     const prefsMap = /* @__PURE__ */ new Map();
     return {
       kind: "memory",
+      drafts: () => [...drafts.values()].map(({ body, ...row }) => row),
+      draft: (id) => drafts.get(id)?.body,
+      saveDraft: (id, title, body) => {
+        drafts.set(id, { id, title, body, updated_at: (/* @__PURE__ */ new Date()).toISOString() });
+      },
+      removeDraft: (id) => {
+        drafts.delete(id);
+      },
+      assignCode: (id, sku) => {
+        for (const r of library) if (r.kind === "product" && r.productId === id) r.sku = sku;
+      },
       registrations: () => library,
       register: (r) => {
         library.push(r);
@@ -2605,12 +2804,36 @@ async function createApp(options = {}) {
   }
   const jsonBody = express.json({ limit: "12mb" });
   const parseLargeJson = makeJsonMiddleware(jsonBody);
+  app.use("/api/drafts", (req, res, next) => res.locals.user.role === "Marketing" ? next() : res.sendStatus(403));
+  app.get("/api/drafts", async (_req, res) => res.json(await store.drafts()));
+  app.get("/api/drafts/:id", async (req, res) => {
+    const row = await store.draft(req.params.id);
+    if (!row) return res.sendStatus(404);
+    res.json(row);
+  });
+  app.delete("/api/drafts/:id", async (req, res) => {
+    await store.removeDraft(req.params.id);
+    res.sendStatus(204);
+  });
+  app.post("/api/drafts", parseLargeJson, async (req, res) => {
+    const { form, files } = req.body || {};
+    if (!form || !["title", "request", "sku", "brand", "workflowType", "company", "supplier"].every((k) => typeof form[k] === "string") || !Array.isArray(form.selectedDepts) || !Array.isArray(form.touched) || !Array.isArray(files) || files.length > 10 || files.some((f) => {
+      if (!f || typeof f.name !== "string" || typeof f.data !== "string") return true;
+      const match = /^data:([a-z]+\/[a-z0-9]+);base64,([\w+/=]+)$/.exec(f.data);
+      return !match || !mediaTypes.includes(match[1]) || Buffer.byteLength(match[2], "base64") > 5 * 1024 * 1024;
+    }) || files.reduce((size, f) => size + Buffer.byteLength(f.data.split(",")[1], "base64"), 0) > 8 * 1024 * 1024)
+      return res.status(400).json({ error: "Check draft fields and file sizes." });
+    const id = randomUUID();
+    await store.saveDraft(id, (form.title || form.sku || form.request || "Untitled").slice(0, 120), { form, files });
+    res.json({ id });
+  });
   app.post(
     "/api/projects",
     parseLargeJson,
     async (req, res) => {
       try {
         const saved = await store.transaction(async (tx) => {
+          if (req.body?.kind === "assign-code") return assignProduct(tx, req.body.productId, req.body.sku, res.locals.user.name);
           if (req.body?.kind === "register") {
             const samples = demo && !empty ? sampleLibrary(Date.now()) : { records: [], projects: [] };
             const directory = catalog(
@@ -2618,6 +2841,7 @@ async function createApp(options = {}) {
               [...await tx.listProjects(), ...samples.projects]
             );
             const record = validateRecord(req.body.fields || {}, directory);
+            if (record.kind === "product") record.productId = randomUUID();
             await tx.register(record);
             return record;
           }
@@ -2631,8 +2855,9 @@ async function createApp(options = {}) {
             requireValid(gate?.evidence, "Decision attachment missing");
             await storeFile(tx, gate.evidence.id, c.file);
           }
-          if (c.kind === "create" && p.workflow && p.category === "Labels") {
-            requireValid(p.sku.trim(), "Enter an Itemcode for Labels.");
+          if (c.kind === "create" && !linked) {
+            if (c.draftId) requireValid(await tx.draft(c.draftId), "This draft has already been launched or deleted.");
+            await bindProduct(tx, p, c);
           }
           if ((c.kind === "upload" || c.kind === "create") && c.file) {
             const id = c.kind === "upload" ? current(p.items[c.item])?.file : p.workflow?.attachmentId;
@@ -2648,6 +2873,7 @@ async function createApp(options = {}) {
           }
           if (linked) await tx.saveProject(linked.parent);
           await tx.saveProject(p);
+          if (c.kind === "create" && !linked && c.draftId) await tx.removeDraft(c.draftId);
           return p;
         });
         res.json(saved);
@@ -2677,15 +2903,15 @@ async function createApp(options = {}) {
         projects
       );
       const hints = {
-        companies: collectKnownCompanies(projects),
-        brands: collectKnownBrands(projects),
+        companies: [.../* @__PURE__ */ new Set([...collectKnownCompanies(projects), ...directory.products.map((p) => p.company).filter(Boolean)])],
+        brands: [.../* @__PURE__ */ new Set([...collectKnownBrands(projects), ...directory.products.map((p) => p.brand).filter(Boolean)])],
         suppliers: [
           .../* @__PURE__ */ new Set([
             ...collectKnownSuppliers(projects),
             ...directory.suppliers.map((s) => s.name)
           ])
         ],
-        products: directory.products.map((p) => ({
+        products: directory.products.filter((p) => p.sku).map((p) => ({
           sku: p.sku,
           title: p.title,
           brand: p.brand,

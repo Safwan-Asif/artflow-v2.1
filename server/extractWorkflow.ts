@@ -1,3 +1,4 @@
+import {officialCode} from '../src/libraryData.ts'
 import type { Owner, PriorityLevel, WorkflowType } from '../src/domain.ts'
 import {
   CHANNEL_OPTIONS,
@@ -218,11 +219,11 @@ export function heuristicExtractWorkflow(
 
   const lower = text.toLowerCase()
 
-  const skuEntry = entries.itemcode || entries['sku code'] || entries.sku
+  const skuEntry = entries.itemcode || entries['item code'] || entries['sku code'] || entries.sku
   const skuRegex = text.match(
     /\b((?:SKU|ART|WF|QFI|QFM|QB|AR|ZN|FGF[A-Z]*)[-\s]?\d{2,8}|[A-Z]{3,6}\d{3,6})\b/i,
   )
-  const sku = (skuEntry || skuRegex?.[1])?.replace(/\s+/g, '-').toUpperCase()
+  const sku = skuEntry ? officialCode(skuEntry) ? skuEntry.toUpperCase() : undefined : skuRegex?.[1]?.replace(/\s+/g, '-').toUpperCase()
 
   const companyEntry = entries.company
   const catalogProduct = sku
@@ -434,6 +435,9 @@ Omit keys that are unknown or not stated. Never invent a fake SKU or supplier.`
     const merged: ExtractedWorkflow = {
       ...heuristic,
       ...sanitized,
+      // Product identity must be supported by the request.
+      sku: heuristic.sku || (sanitized.sku && officialCode(sanitized.sku) &&
+          requestText.toUpperCase().split(/[^A-Z0-9_./-]+/).includes(sanitized.sku) ? sanitized.sku : undefined),
     }
 
     return {

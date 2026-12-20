@@ -48,7 +48,7 @@ export async function syncMaster(
     if (!headers[tab].every((v, i) => rows?.[0]?.[i] === v))
       throw Error('Wrong headers on ' + tabs[tab])
     const existing = new Map(
-      (await q('select body,created_at,synced_at from artflow.' + table)).map(
+      (await q('select body,created_at,synced_at from artflow.' + table + (tab ? '' : ' where code is not null'))).map(
         (r) => [identity(r.body), r],
       ),
     )

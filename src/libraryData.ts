@@ -18,6 +18,7 @@ export const types: WorkflowType[] = [
 export const key = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
 export const productId = (company: string, sku: string) => 'sku:' + key(sku)
 export type Product = {
+  productId?: string
   kind: 'product'
   variant?: string
   segment?: string
@@ -43,8 +44,11 @@ export type Supplier = {
   phone: string
 }
 export type RecordData = Product | Supplier
+export function officialCode(value:string) {
+  return !!value.trim() && value.length<=80 && !/[\u0000-\u001f]/.test(value) && !/^(?:pending|item[ -]?code pending|tbd|n\/?a|unknown|to be assigned|-+)$/i.test(value.trim())
+}
 export const recordId = (r: RecordData) =>
-  r.kind === 'product' ? productId(r.company, r.sku) : 'supplier:' + key(r.name)
+  r.kind === 'product' ? r.productId || productId(r.company, r.sku) : 'supplier:' + key(r.name)
 export type Submission = {
   p: Project
   item: number
@@ -72,6 +76,7 @@ export type SupplierRow = Supplier & {
 }
 
 export function catalog(records: RecordData[], projects: Project[]) {
+  const codes = new Map<string,string>()
   const products = new Map<string, ProductRow>(),
     suppliers = new Map<string, SupplierRow>()
   function supplier(name: string) {
@@ -91,7 +96,8 @@ export function catalog(records: RecordData[], projects: Project[]) {
     return suppliers.get(id)!
   }
   function product(data: Product) {
-    const id = recordId(data)
+    const id = data.productId || (data.sku && codes.get(key(data.sku))) || recordId(data)
+    if(data.sku)codes.set(key(data.sku),id)
     if (!products.has(id))
       products.set(id, { ...data, id, journeys: [], last: 0 })
     return products.get(id)!
@@ -123,10 +129,11 @@ export function catalog(records: RecordData[], projects: Project[]) {
         ...p.items.map((i) => i.versions.at(-1)?.at || 0),
       )
     }
-    if (!p.sku.trim()) continue
+    if (!p.sku.trim() && !p.productId) continue
     const w = p.workflow
     const row = product({
       kind: 'product',
+      productId:p.productId,
       sku: p.sku,
       company: p.company,
       brand: p.brand,
@@ -235,8 +242,9 @@ export function validateRecord(
   const company = field('company'),
     sku = field('sku'),
     supplier = field('supplier', false)
+  requireValid(officialCode(sku),'Enter an official item code.')
   requireValid(
-    !directory.products.some((p) => p.id === productId(company, sku)),
+    !directory.products.some((p) => key(p.sku) === key(sku)),
     'This Itemcode already exists in the Library.',
   )
   requireValid(

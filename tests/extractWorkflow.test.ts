@@ -117,6 +117,7 @@ Please ask Quality and Arabic to check barcode & nutrition table.`
     assert.equal(calledAuth, 'Bearer test-deepseek-key')
     assert.equal(res.source, 'deepseek')
     assert.equal(res.model, 'deepseek-chat')
+    assert.equal(res.extracted.sku,undefined)
     assert.equal(res.extracted.title, 'Zain Corn Oil 5L Updated Label')
     assert.equal(res.extracted.workflowType, 'digital_proof')
     assert.equal(res.extracted.supplier, 'Panda Printing')

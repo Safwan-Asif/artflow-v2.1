@@ -13,6 +13,7 @@ test('PostgreSQL master import, workflow history, duplicate prevention and Sheet
     await db.exec(
       readFileSync('supabase/migrations/202612200001_artflow.sql', 'utf8'),
     )
+    await db.exec(readFileSync('supabase/migrations/202612210001_phase1.sql','utf8'))
     const q: Sql = async (sql, params) =>
       (await db.query<Record<string, any>>(sql, params)).rows
     const store = pgRecords(q)
@@ -79,6 +80,7 @@ test('PostgreSQL master import, workflow history, duplicate prevention and Sheet
     await store.saveProject({
       ...p,
       id: 'second',
+      productId:undefined,
       sku: '00124',
       supplier: 'Next',
     })

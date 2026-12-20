@@ -58,6 +58,7 @@ try {
   }
   page.on('pageerror', (err) => console.error(err.message))
   await page.goto(base + '/new')
+  await button('New code').click()
   await page.locator('#nw-sku').fill('FGOFR077')
   await page.locator('.nw-drop input').setInputFiles(pdf)
   await page.getByRole('tab', { name: /Identify/ }).click()
