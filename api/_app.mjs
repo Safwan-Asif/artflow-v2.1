@@ -250,8 +250,11 @@ function apply(previous, c, operator, now = Date.now()) {
       "artwork",
       v?.correction?.start ?? p.received ?? p.registered
     );
-    const start = time("review", Math.max(at, p.registered));
-    const due = time("due", start + 1, Infinity);
+    const start = time("review", 1, Infinity);
+    requireValid(start >= at, "Review requested cannot be before artwork received.");
+    requireValid(start <= now, "Review requested cannot be in the future (Qatar time).");
+    const due = time("due", 1, Infinity);
+    requireValid(due > start, "Review deadline must be after the review request.");
     if (v?.correction) {
       v.correction.end = at;
       v.correction.status = "Approved";

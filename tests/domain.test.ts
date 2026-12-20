@@ -240,3 +240,59 @@ test('workflow links require HTTPS', () => {
     /HTTPS attachment link/,
   )
 })
+
+test('a historical review uses Qatar event times and retains the later registration and audit times', () => {
+  const registered = Date.parse('2026-12-24T14:54:00+03:00')
+  const recorded = registered + 3 * 60_000
+  const p = apply(
+    undefined,
+    {
+      ...create,
+      fields: {
+        ...create.fields,
+        received: '2026-11-24T14:54:00',
+        deadline: '2026-12-25T14:54:00',
+      },
+    },
+    'Marketing',
+    registered,
+  )
+  const fields = {
+    proof: 'Artwork',
+    artwork: '2026-11-25T16:57:13',
+    review: '2026-11-27T15:57:13',
+    due: '2026-12-26T14:57:13',
+  }
+  const submit = (overrides: Partial<typeof fields> = {}) =>
+    apply(
+      p,
+      {
+        ...upload,
+        revision: p.log.length,
+        fields: { ...fields, ...overrides },
+      },
+      'Marketing',
+      recorded,
+    )
+  const result = submit()
+  assert.equal(result.registered, registered)
+  assert.equal(
+    result.items[0].versions[0].at,
+    Date.parse('2026-11-25T13:57:13Z'),
+  )
+  const requested = Date.parse('2026-11-27T12:57:13Z')
+  assert.equal(actions(result)[0].gate.start, requested)
+  assert.equal(result.log.at(-1)?.at, requested)
+  assert.equal(result.log.at(-1)?.recorded, recorded)
+  assert.equal(
+    actions(submit({ due: '2026-11-28T10:00:00' }))[0].gate.due,
+    Date.parse('2026-11-28T07:00:00Z'),
+  )
+  assert.throws(
+    () => submit({ review: '2026-11-25T16:57:12' }),
+    /before artwork/i,
+  )
+  assert.throws(() => submit({ review: '2026-12-25T12:00:00' }), /future/i)
+  assert.throws(() => submit({ due: fields.review }), /deadline/i)
+  assert.throws(() => submit({ artwork: '2026-11-23T10:00:00' }), /artwork/i)
+})
