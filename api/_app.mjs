@@ -923,6 +923,18 @@ function advance(previous, c, operator, now = Date.now()) {
   return { parent, child };
 }
 
+// server/deepseek.ts
+function deepseekModel() {
+  return process.env.DEEPSEEK_BRIEF_MODEL?.trim() || "deepseek-chat";
+}
+function deepseekOptions(model) {
+  return {
+    model,
+    ...model.startsWith("deepseek-v4") ? { thinking: { type: "disabled" } } : {},
+    response_format: { type: "json_object" }
+  };
+}
+
 // src/metrics.ts
 var dateInput = (ms) => new Date(ms + 3 * hour).toISOString().slice(0, 19);
 var shortDate = new Intl.DateTimeFormat("en-GB", {
@@ -1047,11 +1059,9 @@ async function analyze(facts, key2, model, send) {
         "Content-Type": "application/json"
       },
       body: JSON.stringify({
-        model,
+        ...deepseekOptions(model),
         temperature: 0.2,
         max_tokens: 200,
-        ...model.startsWith("deepseek-v4") ? { thinking: { type: "disabled" } } : {},
-        response_format: { type: "json_object" },
         messages: [
           {
             role: "system",
@@ -1077,7 +1087,7 @@ function createDailyBrief(send = fetch) {
   return async (projects, now) => {
     const facts = briefFacts(projects, now);
     const key2 = process.env.DEEPSEEK_API_KEY?.trim();
-    const model = process.env.DEEPSEEK_BRIEF_MODEL?.trim() || "deepseek-chat";
+    const model = deepseekModel();
     if (!key2 || !facts.pending) return { facts, advice: null };
     const id = JSON.stringify([model, facts]);
     if (!cache || cache.id !== id || cache.until <= now) {
@@ -1380,6 +1390,7 @@ import { mkdirSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import {
+  createHash,
   createHmac,
   randomBytes,
   randomUUID,
@@ -2068,9 +2079,7 @@ function heuristicExtractWorkflow(requestText, hints) {
   const artworkSubtype = subText || isRevision ? isRevision ? "Modify" : "New" : void 0;
   const proofSubtype = subText || isRevision ? isRevision ? "Revision" : "New" : void 0;
   const packEntry = entries["pack size"] || entries.pack;
-  const packRegex = text.match(
-    /\b(\d+(?:\.\d+)?)\s?(ml|ltr|l|kg|gm|g|pcs)\b/i
-  );
+  const packRegex = text.match(/\b(\d+(?:\.\d+)?)\s?(ml|ltr|l|kg|gm|g|pcs)\b/i);
   const packSize = packEntry ? formatPackSize(packEntry) : packRegex ? formatPackSize(`${packRegex[1]}${packRegex[2]}`) : catalogProduct?.pack;
   const brand = entries.brand || matchFromList(text, hints.brands) || catalogProduct?.brand;
   const company = companyEntry || matchFromList(text, hints.companies) || catalogProduct?.company;
@@ -2087,7 +2096,11 @@ function heuristicExtractWorkflow(requestText, hints) {
   );
   let title = entries.description || entries.title || catalogProduct?.title;
   if (!title) {
-    const firstMeaningfulLine = text.split(/\r?\n/).map((l) => l.replace(/^(subject|re|fw|fwd|hi|hello|dear)\s*[:,-]?\s*/i, "").trim()).find((l) => l.length >= 4 && !/^(thanks|regards|best|sincerely)/i.test(l));
+    const firstMeaningfulLine = text.split(/\r?\n/).map(
+      (l) => l.replace(/^(subject|re|fw|fwd|hi|hello|dear)\s*[:,-]?\s*/i, "").trim()
+    ).find(
+      (l) => l.length >= 4 && !/^(thanks|regards|best|sincerely)/i.test(l)
+    );
     if (firstMeaningfulLine) {
       title = firstMeaningfulLine.slice(0, 96);
     }
@@ -2112,18 +2125,40 @@ function heuristicExtractWorkflow(requestText, hints) {
 }
 async function extractWorkflowFromRequest(requestText, hints, options) {
   const apiKey = (options?.apiKey ?? process.env.DEEPSEEK_API_KEY ?? "").trim();
+  const model = deepseekModel();
   const heuristic = heuristicExtractWorkflow(requestText, hints);
-  if (!apiKey) {
+  const tokens = new Set(requestText.toUpperCase().split(/[^A-Z0-9_-]+/));
+  const matches = hints.products.filter((p) => tokens.has(p.sku.toUpperCase()));
+  const lines = requestText.split(/[\n;]+/).map((s) => s.trim()).filter(
+    (s) => /\d(?:[.,]\d+)?\s*(?:ml|l|kg|g|ltr)\b/i.test(s) && /[a-z]{3}/i.test(s.replace(/pack size|sku size/i, ""))
+  );
+  const products = matches.length > 1 ? matches.map((p) => ({
+    sku: p.sku,
+    title: p.title,
+    brand: p.brand,
+    packSize: p.pack,
+    company: p.company
+  })) : lines.length > 1 ? lines.map((line) => ({
+    ...heuristicExtractWorkflow(line, hints),
+    title: line.replace(/^[-•\s]+/, "")
+  })) : void 0;
+  function fallback(diagnostic) {
+    if (apiKey) console.warn("[ARTFLOW extraction]", model, diagnostic);
     return {
       source: "fallback",
-      reason: "missing_api_key",
+      products,
+      model,
+      diagnostic,
+      reason: apiKey ? "upstream_error" : "missing_api_key",
       extracted: heuristic
     };
   }
+  if (!apiKey) return fallback("API key missing on server");
   const fetchFn = options?.fetchImpl ?? fetch;
   const systemPrompt = `You extract structured packaging & artwork workflow requests for Qatar Foods Industries (QFI / ARTFLOW).
 Input may be a messy procurement email, quick rough scribble, WhatsApp paste, or spoken voice transcript.
 Return ONLY a valid JSON object (no markdown fences) using these optional keys:
+- "products": only for multiple distinct products, an array of objects with title, sku, brand, company, packSize, supplier and workflowType where stated. One row per pack size. Keep shared settings at the top level.
 - "title": string (concise product/artwork title, e.g. "Zain Corn Oil 5L Front Label")
 - "sku": string (uppercase SKU/product code if mentioned)
 - "brand": string (brand name, e.g. "AL RAI", "ZAIN", "Zad", "QFM", "QBake", "Dandy", "Al-Maha")
@@ -2146,10 +2181,8 @@ Omit keys that are unknown or not stated. Never invent a fake SKU or supplier.`;
     knownCompanies: hints.companies.slice(0, 15),
     knownBrands: hints.brands.slice(0, 20),
     knownSuppliers: hints.suppliers.slice(0, 20),
-    matchingCatalogSkus: hints.products.filter(
-      (p) => requestText.toLowerCase().includes(p.sku.toLowerCase())
-    ).slice(0, 5),
-    rawRequest: requestText.slice(0, 1e4)
+    matchingCatalogSkus: hints.products.filter((p) => requestText.toLowerCase().includes(p.sku.toLowerCase())).slice(0, 5),
+    rawRequest: requestText.slice(0, 12e3)
   };
   try {
     const response = await fetchFn(
@@ -2161,10 +2194,9 @@ Omit keys that are unknown or not stated. Never invent a fake SKU or supplier.`;
           Authorization: `Bearer ${apiKey}`
         },
         body: JSON.stringify({
-          model: "deepseek-chat",
+          ...deepseekOptions(model),
           temperature: 0.1,
-          max_tokens: 700,
-          response_format: { type: "json_object" },
+          max_tokens: 5e3,
           messages: [
             { role: "system", content: systemPrompt },
             { role: "user", content: JSON.stringify(contextPayload) }
@@ -2174,22 +2206,29 @@ Omit keys that are unknown or not stated. Never invent a fake SKU or supplier.`;
       }
     );
     if (!response.ok) {
-      return {
-        source: "fallback",
-        reason: "upstream_error",
-        extracted: heuristic
+      const label = {
+        400: "request rejected",
+        401: "API key rejected",
+        402: "insufficient balance",
+        403: "access denied",
+        404: "model or endpoint unavailable",
+        422: "invalid request settings",
+        429: "rate limited"
       };
+      return fallback(
+        (label[response.status] || "service error") + " (HTTP " + response.status + ")"
+      );
     }
     const payload = await response.json();
-    const content = payload.choices?.[0]?.message?.content?.trim();
-    if (!content) {
-      return {
-        source: "fallback",
-        reason: "upstream_error",
-        extracted: heuristic
-      };
-    }
-    const parsed = JSON.parse(content);
+    const choice = payload?.choices?.[0];
+    if (choice?.finish_reason === "length")
+      return fallback("response truncated, try fewer products");
+    const content = choice?.message?.content;
+    if (typeof content !== "string" || !content.trim())
+      return fallback("empty response");
+    const parsed = JSON.parse(
+      content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")
+    );
     const sanitized = sanitizeExtractedWorkflow(parsed);
     const merged = {
       ...heuristic,
@@ -2197,17 +2236,30 @@ Omit keys that are unknown or not stated. Never invent a fake SKU or supplier.`;
       // Product identity must be supported by the request.
       sku: heuristic.sku || (sanitized.sku && officialCode(sanitized.sku) && requestText.toUpperCase().split(/[^A-Z0-9_./-]+/).includes(sanitized.sku) ? sanitized.sku : void 0)
     };
+    const suggestions = parsed?.products;
+    const rows = Array.isArray(suggestions) ? suggestions.map((raw) => {
+      const row = sanitizeExtractedWorkflow(raw);
+      if (row.sku && (!officialCode(row.sku) || !tokens.has(row.sku)))
+        delete row.sku;
+      return row;
+    }).filter((r) => r.sku || r.title) : [];
+    if (!rows.length && !Object.keys(sanitized).some(
+      (k) => k !== "sku" || merged.sku === sanitized.sku
+    ))
+      return fallback("no usable fields");
+    const useRows = rows.length > 1 && rows.length >= (products?.length || 0);
+    if (products && !useRows) return fallback("incomplete batch response");
     return {
+      products: useRows ? rows : void 0,
       source: "deepseek",
-      model: "deepseek-chat",
+      model,
       extracted: merged
     };
-  } catch {
-    return {
-      source: "fallback",
-      reason: "upstream_error",
-      extracted: heuristic
-    };
+  } catch (error) {
+    if (error instanceof SyntaxError) return fallback("invalid JSON response");
+    return fallback(
+      error instanceof Error && ["TimeoutError", "AbortError"].includes(error.name) ? "request timed out" : "connection failed"
+    );
   }
 }
 
@@ -2339,8 +2391,19 @@ async function openStore(dbPath) {
         prefsMap.set(accountId, entry);
         return entry;
       },
-      transaction(fn) {
-        return fn(this);
+      async transaction(fn) {
+        const snapshot = structuredClone({ library, projects, files, drafts });
+        try {
+          return await fn(this);
+        } catch (error) {
+          library.splice(0, library.length, ...snapshot.library);
+          for (const k of ["projects", "files", "drafts"]) {
+            const target = { projects, files, drafts }[k];
+            target.clear();
+            for (const [id, value] of snapshot[k]) target.set(id, value);
+          }
+          throw error;
+        }
       }
     };
   }
@@ -2824,7 +2887,7 @@ async function createApp(options = {}) {
     }) || files.reduce((size, f) => size + Buffer.byteLength(f.data.split(",")[1], "base64"), 0) > 8 * 1024 * 1024)
       return res.status(400).json({ error: "Check draft fields and file sizes." });
     const id = randomUUID();
-    await store.saveDraft(id, (form.title || form.sku || form.request || "Untitled").slice(0, 120), { form, files });
+    await store.saveDraft(id, (typeof req.body.title === "string" && req.body.title || form.title || form.sku || form.request || "Untitled").slice(0, 120), { form, files });
     res.json({ id });
   });
   app.post(
@@ -2845,36 +2908,72 @@ async function createApp(options = {}) {
             await tx.register(record);
             return record;
           }
-          const c = req.body;
-          const existing = c.id ? await tx.getProject(c.id) : void 0;
-          if (c.kind === "create" && c.id) requireValid(existing, "Previous stage unavailable");
-          const linked = c.kind === "create" && c.id ? advance(existing, c, res.locals.user.name) : void 0;
-          const p = linked?.child ?? apply(existing, c, res.locals.user.name);
-          if (c.kind === "decision" && c.file) {
-            const gate = current(p.items[c.item ?? 0])?.gates.find((g) => g.owner === c.fields.owner);
-            requireValid(gate?.evidence, "Decision attachment missing");
-            await storeFile(tx, gate.evidence.id, c.file);
+          const envelope = req.body;
+          const batch = envelope.batch;
+          if (!batch) return saveOne(envelope);
+          requireValid(envelope.kind === "create" && /^BAT-[A-F0-9]{16}$/.test(batch.id) && Array.isArray(batch.rows) && batch.rows.length >= 2 && batch.rows.length <= 25, "Select 2\u201325 SKUs for a batch.");
+          const fingerprint = createHash("sha256").update(JSON.stringify(batch.rows)).digest("hex");
+          const previous = (await tx.listProjects()).filter((p) => p.workflow?.batchId === batch.id);
+          if (previous.length) {
+            requireValid(previous.length === batch.rows.length && previous.every((p) => p.workflow?.batchFingerprint === fingerprint), "This batch reference is already in use. Check Spotlight.");
+            return previous[0];
           }
-          if (c.kind === "create" && !linked) {
-            if (c.draftId) requireValid(await tx.draft(c.draftId), "This draft has already been launched or deleted.");
-            await bindProduct(tx, p, c);
-          }
-          if ((c.kind === "upload" || c.kind === "create") && c.file) {
-            const id = c.kind === "upload" ? current(p.items[c.item])?.file : p.workflow?.attachmentId;
-            if (!id) throw new Error("Attachment requires a workflow or proof");
-            let size = await storeFile(tx, id, c.file);
-            if (c.kind === "create") {
-              for (const [i, { id: id2 }] of (p.workflow?.additionalAttachments || []).entries()) {
-                size += await storeFile(tx, id2, c.additionalFiles[i].data);
-              }
-              requireValid(size <= 8 * 1024 * 1024, "Maximum total attachment size is 8 MB");
+          if (envelope.draftId) requireValid(await tx.draft(envelope.draftId), "This draft has already been launched or deleted.");
+          const ids = /* @__PURE__ */ new Set();
+          const created = [];
+          for (const [i, row] of batch.rows.entries()) {
+            try {
+              requireValid(row?.kind === "create" && !row.id && !row.draftId && !row.batch && row.fields?.category === "Labels" && row.meta && ["artwork", "digital_proof", "cromalin", "cylinder_proof"].includes(row.meta.workflowType || ""), "Invalid SKU entry");
+              requireValid(row.fields.brand?.trim() && row.fields.title?.trim() && row.meta.selectedReviewDepts?.length, "Complete the brand, title and review departments");
+              requireValid(row.file || row.meta.attachmentLink || row.meta.workflowType === "artwork" && row.meta.designFirst, "Attach a proof or request Design first");
+              row.meta.referenceCode = "WF-" + batch.id.slice(4) + "-" + String(i + 1).padStart(2, "0");
+              const savedRow = await saveOne(row, batch.id);
+              requireValid(savedRow.productId && !ids.has(savedRow.productId), "Duplicate product");
+              ids.add(savedRow.productId);
+              created.push(savedRow);
+            } catch (error) {
+              if (error instanceof Error && "code" in error) throw error;
+              throw Error("SKU " + (i + 1) + " \xB7 " + (error instanceof Error ? error.message : "Invalid entry"));
             }
-            if (c.thumb) await storeFile(tx, id + "-thumb", c.thumb, true);
           }
-          if (linked) await tx.saveProject(linked.parent);
-          await tx.saveProject(p);
-          if (c.kind === "create" && !linked && c.draftId) await tx.removeDraft(c.draftId);
-          return p;
+          if (envelope.draftId) await tx.removeDraft(envelope.draftId);
+          return created[0];
+          async function saveOne(c, batchId) {
+            const existing = c.id ? await tx.getProject(c.id) : void 0;
+            if (c.kind === "create" && c.id) requireValid(existing, "Previous stage unavailable");
+            const linked = c.kind === "create" && c.id ? advance(existing, c, res.locals.user.name) : void 0;
+            const p = linked?.child ?? apply(existing, c, res.locals.user.name);
+            if (c.kind === "decision" && c.file) {
+              const gate = current(p.items[c.item ?? 0])?.gates.find((g) => g.owner === c.fields.owner);
+              requireValid(gate?.evidence, "Decision attachment missing");
+              await storeFile(tx, gate.evidence.id, c.file);
+            }
+            if (c.kind === "create" && !linked) {
+              if (c.draftId) requireValid(await tx.draft(c.draftId), "This draft has already been launched or deleted.");
+              await bindProduct(tx, p, c);
+              if (batchId && p.workflow) {
+                p.workflow.batchId = batchId;
+                p.workflow.batchFingerprint = fingerprint;
+                p.log.push({ label: "Batch launched \xB7 " + batchId, at: p.registered, recorded: Date.now(), operator: res.locals.user.name });
+              }
+            }
+            if ((c.kind === "upload" || c.kind === "create") && c.file) {
+              const id = c.kind === "upload" ? current(p.items[c.item])?.file : p.workflow?.attachmentId;
+              if (!id) throw new Error("Attachment requires a workflow or proof");
+              let size = await storeFile(tx, id, c.file);
+              if (c.kind === "create") {
+                for (const [i, { id: id2 }] of (p.workflow?.additionalAttachments || []).entries()) {
+                  size += await storeFile(tx, id2, c.additionalFiles[i].data);
+                }
+                requireValid(size <= 8 * 1024 * 1024, "Maximum total attachment size is 8 MB");
+              }
+              if (c.thumb) await storeFile(tx, id + "-thumb", c.thumb, true);
+            }
+            if (linked) await tx.saveProject(linked.parent);
+            await tx.saveProject(p);
+            if (c.kind === "create" && !linked && c.draftId) await tx.removeDraft(c.draftId);
+            return p;
+          }
         });
         res.json(saved);
       } catch (e) {

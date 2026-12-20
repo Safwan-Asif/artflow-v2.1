@@ -70,6 +70,8 @@ export type ApproverInfo = {
   email?: string
 }
 export type WorkflowMeta = {
+  batchId?: string
+  batchFingerprint?: string
   historical?: boolean
   designFirst?: boolean
   previousId?: string
@@ -118,6 +120,7 @@ export type Project = {
 }
 export type Action = { project: Project; gate: Gate; item?: Item }
 export type Command = {
+  batch?: {id:string; rows:Command[]}
   productId?: string
   draftId?: string
   kind: 'create' | 'upload' | 'decision' | 'sign' | 'close'

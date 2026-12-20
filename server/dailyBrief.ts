@@ -1,3 +1,4 @@
+import { deepseekModel, deepseekOptions } from './deepseek.ts'
 import { briefFacts, priorities } from '../src/briefData.ts'
 import type { Project } from '../src/domain.ts'
 
@@ -17,13 +18,9 @@ async function analyze(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model,
+        ...deepseekOptions(model),
         temperature: 0.2,
         max_tokens: 200,
-        ...(model.startsWith('deepseek-v4')
-          ? { thinking: { type: 'disabled' } }
-          : {}),
-        response_format: { type: 'json_object' },
         messages: [
           {
             role: 'system',
@@ -58,7 +55,7 @@ export function createDailyBrief(send: typeof fetch = fetch) {
   return async (projects: Project[], now: number) => {
     const facts = briefFacts(projects, now)
     const key = process.env.DEEPSEEK_API_KEY?.trim()
-    const model = process.env.DEEPSEEK_BRIEF_MODEL?.trim() || 'deepseek-chat'
+    const model = deepseekModel()
     if (!key || !facts.pending) return { facts, advice: null }
     const id = JSON.stringify([model, facts])
     if (!cache || cache.id !== id || cache.until <= now) {

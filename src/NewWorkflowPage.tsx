@@ -1,3 +1,6 @@
+import { BatchPanel } from './BatchPanel'
+import { startBatch, batchCommand, inspectBatch, type Batch } from './batch'
+import type { ExtractedWorkflow } from '../server/extractWorkflow'
 import { officialCode } from './libraryData'
 import {
   activeMatch,
@@ -73,7 +76,8 @@ import './newWorkflow.css'
 
 const DRAFT_KEY = 'artflow_new_workflow_draft_v2'
 
-type DraftState = {
+export type DraftState = {
+  batch?: Batch
   productId?: string
   productMode?: 'existing' | 'pending' | 'new'
   variant?: string
@@ -222,8 +226,10 @@ function AttachmentThumb({ file }: { file: File }) {
 }
 
 export type WorkflowExtractionResult = {
+  products?: ExtractedWorkflow[]
   source: 'deepseek' | 'fallback'
   model?: string
+  diagnostic?: string
   reason?: 'missing_api_key' | 'upstream_error'
   extracted: {
     title?: string
@@ -493,6 +499,47 @@ export function NewWorkflowPage({
           })()
 
       const ext = result.extracted || {}
+      const attribution =
+        result.source === 'deepseek'
+          ? 'DeepSeek · ' + (result.model || 'extracted')
+          : 'Local rules · DeepSeek ' + (result.diagnostic || 'unavailable')
+      if (
+        result.products &&
+        result.products.length > 1 &&
+        category === 'Labels' &&
+        !form.batch
+      ) {
+        const base = {
+          ...form,
+          workflowType: form.touched.includes('workflowType')
+            ? form.workflowType
+            : ext.workflowType || form.workflowType,
+          supplier: form.supplier || ext.supplier || '',
+          priority: ext.priority || form.priority,
+          selectedDepts: ext.selectedDepts?.length
+            ? ext.selectedDepts
+            : form.selectedDepts,
+          remarks: ext.remarks || form.request,
+          proofSubtype: ext.proofSubtype || form.proofSubtype,
+          artworkSubtype: ext.artworkSubtype || form.artworkSubtype,
+          deadlineAt: dateInput(
+            now +
+              (ext.deadlineHours ??
+                prioritySlaHours(ext.priority || form.priority)) *
+                hour,
+          ),
+        }
+        const batch = startBatch(
+          base,
+          directory,
+          media,
+          result.products,
+          attribution,
+        )
+        setForm({ ...base, batch })
+        move(1)
+        return
+      }
       const locked = new Set(form.touched)
       const nextSku = !locked.has('sku') && ext.sku ? ext.sku : form.sku
       if (
@@ -560,8 +607,16 @@ export function NewWorkflowPage({
           next.brand,
           next.workflowType,
           next.title,
-          next,
+          {
+            ...next,
+            touched: [
+              ...next.touched,
+              ...Object.keys(ext),
+              ...(product ? Object.keys(productFields(product)) : []),
+            ],
+          },
         ).next
+        withHistory.touched = next.touched
 
         if (!locked.has('deadlineAt')) {
           const hrs =
@@ -578,15 +633,7 @@ export function NewWorkflowPage({
         return withHistory
       })
 
-      if (result.source === 'deepseek') {
-        setHintNote('Extracted with DeepSeek')
-      } else if (result.reason === 'missing_api_key') {
-        setHintNote(
-          'Extracted locally · set DEEPSEEK_API_KEY in server env for DeepSeek AI',
-        )
-      } else {
-        setHintNote('Extracted locally (DeepSeek unavailable)')
-      }
+      setHintNote(attribution)
       move(1)
     } catch (err) {
       setNotice(
@@ -692,6 +739,7 @@ export function NewWorkflowPage({
   }, [form.brand, knownBrands])
 
   const hasContent =
+    !!form.batch ||
     Boolean(form.request.trim()) ||
     Boolean(form.title.trim()) ||
     Boolean(form.brand.trim()) ||
@@ -711,7 +759,7 @@ export function NewWorkflowPage({
         form.sku.trim() ||
         form.remarks.trim() ||
         form.attachmentLink.trim()
-      if (hasDraftData || media.length) {
+      if (form.batch || hasDraftData || media.length) {
         localStorage.setItem(
           draftKey,
           JSON.stringify({
@@ -922,7 +970,8 @@ export function NewWorkflowPage({
     updateField('missingFiles', undefined, false)
     setMedia(next)
     setFileError('')
-    if (!file) applyFilenameInference(parseFilename(next[0].name, projects))
+    if (!file && !form.batch)
+      applyFilenameInference(parseFilename(next[0].name, projects))
   }
   function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
     acceptFiles(e.target.files)
@@ -1147,6 +1196,38 @@ export function NewWorkflowPage({
     if (step !== 2 || !marketing || busy) return
     setError('')
 
+    if (form.batch) {
+      if (
+        !e.currentTarget.querySelector<HTMLInputElement>('.bt-bottom input')
+          ?.checked
+      ) {
+        setError('Confirm the batch before launching.')
+        return
+      }
+      setBusy(true)
+      try {
+        await save(
+          await batchCommand(
+            form.batch,
+            directory,
+            projects,
+            media,
+            attachment,
+            draftId,
+          ),
+        )
+        localStorage.removeItem(draftKey)
+      } catch (e) {
+        setError(
+          e instanceof Error
+            ? e.message
+            : 'Unable to launch batch. Retry from this draft.',
+        )
+      } finally {
+        setBusy(false)
+      }
+      return
+    }
     const cleanTitle = form.title.trim()
     if (!cleanTitle) {
       setError('Enter a project title to launch.')
@@ -1549,6 +1630,7 @@ export function NewWorkflowPage({
   return (
     <form
       className="nw-page"
+      inert={busy}
       onSubmit={handleSubmit}
       onPaste={handlePaste}
       noValidate
@@ -1567,7 +1649,13 @@ export function NewWorkflowPage({
           aria-label="Project steps"
         >
           {['Capture', 'Identify', 'Review & Launch'].map((label, i) => {
-            const disabled = i === 2 && !readyForReview && step < 2
+            const disabled =
+              busy ||
+              (i === 2 &&
+                (form.batch
+                  ? !inspectBatch(form.batch, directory, projects, media).ready
+                  : !readyForReview) &&
+                step < 2)
             return (
               <button
                 key={label}
@@ -1591,6 +1679,14 @@ export function NewWorkflowPage({
 
         <div className="nw-topbar-right">
           <DraftTools
+            title={
+              form.batch
+                ? 'Batch · ' +
+                  form.batch.rows.length +
+                  ' SKUs · ' +
+                  (form.batch.rows[0].title || form.batch.id)
+                : undefined
+            }
             form={form}
             files={media}
             activeId={draftId}
@@ -1642,6 +1738,7 @@ export function NewWorkflowPage({
               <div className="nw-segmented" role="group" aria-label="Category">
                 {CHANNEL_OPTIONS.map((o) => (
                   <button
+                    disabled={!!form.batch}
                     key={o.label}
                     type="button"
                     aria-pressed={category === o.category}
@@ -1655,6 +1752,7 @@ export function NewWorkflowPage({
               <div className="wf-options">
                 {WORKFLOW_OPTIONS.map((opt) => (
                   <button
+                    disabled={!!form.batch}
                     key={opt.id}
                     type="button"
                     aria-pressed={form.workflowType === opt.id}
@@ -1664,11 +1762,17 @@ export function NewWorkflowPage({
                   </button>
                 ))}
               </div>
-              {category === 'Labels' && itemcodeField}
-              {category === 'Labels' && matched && (
+              {category === 'Labels' && !form.batch && itemcodeField}
+              {category === 'Labels' && !form.batch && matched && (
                 <div className="nw-history-inline">
                   {matched.title} · {matched.journeys.length} supplier journeys
                 </div>
+              )}
+              {form.batch && (
+                <small className="wf-pending">
+                  {form.batch.rows.length} SKUs · Adjust shared settings on
+                  Identify. Attach more files here.
+                </small>
               )}
               <div className="nw-field nw-field-grow">
                 <div className="nw-label-row">
@@ -1689,6 +1793,7 @@ export function NewWorkflowPage({
                     id="capture"
                     rows={5}
                     placeholder="Paste a procurement email, scribble rough notes, or tap Record…"
+                    readOnly={!!form.batch}
                     value={form.request}
                     onChange={(e) => updateField('request', e.target.value)}
                   />
@@ -1712,16 +1817,53 @@ export function NewWorkflowPage({
                 className="nw-ghost-btn"
                 onClick={() => move(1)}
               >
-                Enter manually →
+                {form.batch ? 'Resume batch →' : 'Enter manually →'}
               </button>
-              <button
-                type="button"
-                className="nw-launch-btn"
-                disabled={extracting}
-                onClick={identify}
-              >
-                {extracting ? 'Extracting…' : 'Extract details →'}
-              </button>
+              {form.batch && (
+                <button
+                  type="button"
+                  className="nw-ghost-btn"
+                  onClick={() => {
+                    if (
+                      window.confirm(
+                        'Remove the batch rows and keep the original brief and files?',
+                      )
+                    ) {
+                      updateField('batch', undefined, false)
+                      setDraftId(undefined)
+                    }
+                  }}
+                >
+                  Return to single SKU
+                </button>
+              )}
+              {category === 'Labels' && !form.batch && (
+                <button
+                  className="nw-ghost-btn"
+                  type="button"
+                  disabled={extracting}
+                  onClick={() => {
+                    updateField(
+                      'batch',
+                      startBatch(form, directory, media),
+                      false,
+                    )
+                    move(1)
+                  }}
+                >
+                  + Add another SKU
+                </button>
+              )}
+              {!form.batch && (
+                <button
+                  type="button"
+                  className="nw-launch-btn"
+                  disabled={extracting}
+                  onClick={identify}
+                >
+                  {extracting ? 'Extracting…' : 'Extract details →'}
+                </button>
+              )}
             </div>
           </section>
 
@@ -1867,7 +2009,24 @@ export function NewWorkflowPage({
         </div>
       )}
 
-      {step === 1 && (
+      {step > 0 && form.batch && (
+        <BatchPanel
+          key={step}
+          b={form.batch}
+          dir={directory}
+          files={media}
+          projects={projects}
+          review={step === 2}
+          change={(batch) => {
+            setError('')
+            updateField('batch', batch, false)
+          }}
+          move={move}
+          busy={busy}
+          error={error}
+        />
+      )}
+      {step === 1 && !form.batch && (
         <div className="nw-studio nw-studio-identify">
           <section className="nw-card">
             <div className="nw-card-head">
@@ -2006,8 +2165,20 @@ export function NewWorkflowPage({
               </div>
 
               {hintNote && (
-                <div className="nw-attribution" role="status">
-                  <Check size={14} />
+                <div
+                  className="nw-attribution"
+                  style={
+                    hintNote.startsWith('Local rules')
+                      ? { color: 'var(--pending)' }
+                      : undefined
+                  }
+                  role="status"
+                >
+                  {hintNote.startsWith('Local rules') ? (
+                    <AlertCircle size={14} />
+                  ) : (
+                    <Check size={14} />
+                  )}
                   <span>{hintNote}</span>
                   {undoSnapshot && (
                     <button
@@ -2092,7 +2263,7 @@ export function NewWorkflowPage({
               )}
             </div>
             <div className="nw-card-body">
-              {category === 'Labels' && itemcodeField}
+              {category === 'Labels' && !form.batch && itemcodeField}
               {category === 'Labels' && !matched && suggestions.length > 0 && (
                 <div className="nw-history">
                   <strong>
@@ -2302,7 +2473,7 @@ export function NewWorkflowPage({
         </div>
       )}
 
-      {step === 2 && (
+      {step === 2 && !form.batch && (
         <div className="nw-studio nw-studio-review">
           <section className="nw-card">
             <div className="nw-card-head">

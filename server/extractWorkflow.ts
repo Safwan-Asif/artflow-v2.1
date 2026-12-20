@@ -1,4 +1,5 @@
-import {officialCode} from '../src/libraryData.ts'
+import { deepseekModel, deepseekOptions } from './deepseek.ts'
+import { officialCode } from '../src/libraryData.ts'
 import type { Owner, PriorityLevel, WorkflowType } from '../src/domain.ts'
 import {
   CHANNEL_OPTIONS,
@@ -44,8 +45,10 @@ export type CatalogHints = {
 }
 
 export type ExtractionResult = {
+  products?: ExtractedWorkflow[]
   source: 'deepseek' | 'fallback'
   model?: string
+  diagnostic?: string
   reason?: 'missing_api_key' | 'upstream_error'
   extracted: ExtractedWorkflow
 }
@@ -68,7 +71,10 @@ function cleanStr(v: unknown, maxLen = 200): string | undefined {
 
 function normalizeWorkflowType(v: unknown): WorkflowType | undefined {
   if (typeof v !== 'string') return undefined
-  const s = v.trim().toLowerCase().replace(/[-\s]+/g, '_')
+  const s = v
+    .trim()
+    .toLowerCase()
+    .replace(/[-\s]+/g, '_')
   if (WORKFLOW_TYPES.includes(s as WorkflowType)) return s as WorkflowType
   const matched = WORKFLOW_OPTIONS.find((o) =>
     [o.label, o.short, o.id.replaceAll('_', ' ')].some(
@@ -219,11 +225,19 @@ export function heuristicExtractWorkflow(
 
   const lower = text.toLowerCase()
 
-  const skuEntry = entries.itemcode || entries['item code'] || entries['sku code'] || entries.sku
+  const skuEntry =
+    entries.itemcode ||
+    entries['item code'] ||
+    entries['sku code'] ||
+    entries.sku
   const skuRegex = text.match(
     /\b((?:SKU|ART|WF|QFI|QFM|QB|AR|ZN|FGF[A-Z]*)[-\s]?\d{2,8}|[A-Z]{3,6}\d{3,6})\b/i,
   )
-  const sku = skuEntry ? officialCode(skuEntry) ? skuEntry.toUpperCase() : undefined : skuRegex?.[1]?.replace(/\s+/g, '-').toUpperCase()
+  const sku = skuEntry
+    ? officialCode(skuEntry)
+      ? skuEntry.toUpperCase()
+      : undefined
+    : skuRegex?.[1]?.replace(/\s+/g, '-').toUpperCase()
 
   const companyEntry = entries.company
   const catalogProduct = sku
@@ -257,9 +271,7 @@ export function heuristicExtractWorkflow(
     subText || isRevision ? (isRevision ? 'Revision' : 'New') : undefined
 
   const packEntry = entries['pack size'] || entries.pack
-  const packRegex = text.match(
-    /\b(\d+(?:\.\d+)?)\s?(ml|ltr|l|kg|gm|g|pcs)\b/i,
-  )
+  const packRegex = text.match(/\b(\d+(?:\.\d+)?)\s?(ml|ltr|l|kg|gm|g|pcs)\b/i)
   const packSize = packEntry
     ? formatPackSize(packEntry)
     : packRegex
@@ -281,13 +293,13 @@ export function heuristicExtractWorkflow(
     matchFromList(text, PRODUCT_CATEGORY_PRESETS) ||
     catalogProduct?.category
 
-  const priority = normalizePriority(entries.priority) || (
-    /\burgent\b|\basap\b|\brush\b|\btoday\b|\bemergency\b/.test(lower)
+  const priority =
+    normalizePriority(entries.priority) ||
+    (/\burgent\b|\basap\b|\brush\b|\btoday\b|\bemergency\b/.test(lower)
       ? 'Urgent'
       : /\bhigh\s*priority\b|\bimportant\b|\bsoon\b/.test(lower)
         ? 'High'
-        : undefined
-  )
+        : undefined)
 
   const artworkChannel = normalizeChannel(
     entries.channel || entries.category || text,
@@ -304,8 +316,12 @@ export function heuristicExtractWorkflow(
   if (!title) {
     const firstMeaningfulLine = text
       .split(/\r?\n/)
-      .map((l) => l.replace(/^(subject|re|fw|fwd|hi|hello|dear)\s*[:,-]?\s*/i, '').trim())
-      .find((l) => l.length >= 4 && !/^(thanks|regards|best|sincerely)/i.test(l))
+      .map((l) =>
+        l.replace(/^(subject|re|fw|fwd|hi|hello|dear)\s*[:,-]?\s*/i, '').trim(),
+      )
+      .find(
+        (l) => l.length >= 4 && !/^(thanks|regards|best|sincerely)/i.test(l),
+      )
     if (firstMeaningfulLine) {
       title = firstMeaningfulLine.slice(0, 96)
     }
@@ -339,21 +355,54 @@ export async function extractWorkflowFromRequest(
   },
 ): Promise<ExtractionResult> {
   const apiKey = (options?.apiKey ?? process.env.DEEPSEEK_API_KEY ?? '').trim()
+  const model = deepseekModel()
   const heuristic = heuristicExtractWorkflow(requestText, hints)
 
-  if (!apiKey) {
+  const tokens = new Set(requestText.toUpperCase().split(/[^A-Z0-9_-]+/))
+  const matches = hints.products.filter((p) => tokens.has(p.sku.toUpperCase()))
+  const lines = requestText
+    .split(/[\n;]+/)
+    .map((s) => s.trim())
+    .filter(
+      (s) =>
+        /\d(?:[.,]\d+)?\s*(?:ml|l|kg|g|ltr)\b/i.test(s) &&
+        /[a-z]{3}/i.test(s.replace(/pack size|sku size/i, '')),
+    )
+  const products =
+    matches.length > 1
+      ? matches.map((p) => ({
+          sku: p.sku,
+          title: p.title,
+          brand: p.brand,
+          packSize: p.pack,
+          company: p.company,
+        }))
+      : lines.length > 1
+        ? lines.map((line) => ({
+            ...heuristicExtractWorkflow(line, hints),
+            title: line.replace(/^[-•\s]+/, ''),
+          }))
+        : undefined
+  function fallback(diagnostic: string): ExtractionResult {
+    // Never log the brief, the API key, or raw provider responses.
+    if (apiKey) console.warn('[ARTFLOW extraction]', model, diagnostic)
     return {
       source: 'fallback',
-      reason: 'missing_api_key',
+      products,
+      model,
+      diagnostic,
+      reason: apiKey ? 'upstream_error' : 'missing_api_key',
       extracted: heuristic,
     }
   }
+  if (!apiKey) return fallback('API key missing on server')
 
   const fetchFn = options?.fetchImpl ?? fetch
 
   const systemPrompt = `You extract structured packaging & artwork workflow requests for Qatar Foods Industries (QFI / ARTFLOW).
 Input may be a messy procurement email, quick rough scribble, WhatsApp paste, or spoken voice transcript.
 Return ONLY a valid JSON object (no markdown fences) using these optional keys:
+- "products": only for multiple distinct products, an array of objects with title, sku, brand, company, packSize, supplier and workflowType where stated. One row per pack size. Keep shared settings at the top level.
 - "title": string (concise product/artwork title, e.g. "Zain Corn Oil 5L Front Label")
 - "sku": string (uppercase SKU/product code if mentioned)
 - "brand": string (brand name, e.g. "AL RAI", "ZAIN", "Zad", "QFM", "QBake", "Dandy", "Al-Maha")
@@ -378,11 +427,9 @@ Omit keys that are unknown or not stated. Never invent a fake SKU or supplier.`
     knownBrands: hints.brands.slice(0, 20),
     knownSuppliers: hints.suppliers.slice(0, 20),
     matchingCatalogSkus: hints.products
-      .filter((p) =>
-        requestText.toLowerCase().includes(p.sku.toLowerCase()),
-      )
+      .filter((p) => requestText.toLowerCase().includes(p.sku.toLowerCase()))
       .slice(0, 5),
-    rawRequest: requestText.slice(0, 10000),
+    rawRequest: requestText.slice(0, 12000),
   }
 
   try {
@@ -395,10 +442,9 @@ Omit keys that are unknown or not stated. Never invent a fake SKU or supplier.`
           Authorization: `Bearer ${apiKey}`,
         },
         body: JSON.stringify({
-          model: 'deepseek-chat',
+          ...deepseekOptions(model),
           temperature: 0.1,
-          max_tokens: 700,
-          response_format: { type: 'json_object' },
+          max_tokens: 5000,
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: JSON.stringify(contextPayload) },
@@ -409,26 +455,35 @@ Omit keys that are unknown or not stated. Never invent a fake SKU or supplier.`
     )
 
     if (!response.ok) {
-      return {
-        source: 'fallback',
-        reason: 'upstream_error',
-        extracted: heuristic,
+      const label: Record<number, string> = {
+        400: 'request rejected',
+        401: 'API key rejected',
+        402: 'insufficient balance',
+        403: 'access denied',
+        404: 'model or endpoint unavailable',
+        422: 'invalid request settings',
+        429: 'rate limited',
       }
+      return fallback(
+        (label[response.status] || 'service error') +
+          ' (HTTP ' +
+          response.status +
+          ')',
+      )
     }
-
-    const payload = (await response.json()) as {
-      choices?: { message?: { content?: string } }[]
-    }
-    const content = payload.choices?.[0]?.message?.content?.trim()
-    if (!content) {
-      return {
-        source: 'fallback',
-        reason: 'upstream_error',
-        extracted: heuristic,
-      }
-    }
-
-    const parsed = JSON.parse(content) as unknown
+    const payload = await response.json()
+    const choice = payload?.choices?.[0]
+    if (choice?.finish_reason === 'length')
+      return fallback('response truncated, try fewer products')
+    const content = choice?.message?.content
+    if (typeof content !== 'string' || !content.trim())
+      return fallback('empty response')
+    const parsed = JSON.parse(
+      content
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/, ''),
+    ) as unknown
     const sanitized = sanitizeExtractedWorkflow(parsed)
 
     // Merge sanitized DeepSeek output over deterministic hints only where DeepSeek left blanks
@@ -436,20 +491,51 @@ Omit keys that are unknown or not stated. Never invent a fake SKU or supplier.`
       ...heuristic,
       ...sanitized,
       // Product identity must be supported by the request.
-      sku: heuristic.sku || (sanitized.sku && officialCode(sanitized.sku) &&
-          requestText.toUpperCase().split(/[^A-Z0-9_./-]+/).includes(sanitized.sku) ? sanitized.sku : undefined),
+      sku:
+        heuristic.sku ||
+        (sanitized.sku &&
+        officialCode(sanitized.sku) &&
+        requestText
+          .toUpperCase()
+          .split(/[^A-Z0-9_./-]+/)
+          .includes(sanitized.sku)
+          ? sanitized.sku
+          : undefined),
     }
 
+    const suggestions = (parsed as { products?: unknown } | null)?.products
+    const rows = Array.isArray(suggestions)
+      ? suggestions
+          .map((raw) => {
+            const row = sanitizeExtractedWorkflow(raw)
+            if (row.sku && (!officialCode(row.sku) || !tokens.has(row.sku)))
+              delete row.sku
+            return row
+          })
+          .filter((r) => r.sku || r.title)
+      : []
+    if (
+      !rows.length &&
+      !Object.keys(sanitized).some(
+        (k) => k !== 'sku' || merged.sku === sanitized.sku,
+      )
+    )
+      return fallback('no usable fields')
+    const useRows = rows.length > 1 && rows.length >= (products?.length || 0)
+    if (products && !useRows) return fallback('incomplete batch response')
     return {
+      products: useRows ? rows : undefined,
       source: 'deepseek',
-      model: 'deepseek-chat',
+      model,
       extracted: merged,
     }
-  } catch {
-    return {
-      source: 'fallback',
-      reason: 'upstream_error',
-      extracted: heuristic,
-    }
+  } catch (error) {
+    if (error instanceof SyntaxError) return fallback('invalid JSON response')
+    return fallback(
+      error instanceof Error &&
+        ['TimeoutError', 'AbortError'].includes(error.name)
+        ? 'request timed out'
+        : 'connection failed',
+    )
   }
 }

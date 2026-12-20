@@ -15,6 +15,7 @@ import { mkdirSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import {
+  createHash,
   createHmac,
   randomBytes,
   randomUUID,
@@ -200,7 +201,18 @@ async function openStore(dbPath: string): Promise<Store> {
         prefsMap.set(accountId, entry)
         return entry
       },
-      transaction(fn) { return fn(this as Store) },
+      async transaction(fn) {
+        const snapshot = structuredClone({library,projects,files,drafts})
+        try { return await fn(this as Store) } catch (error) {
+          library.splice(0,library.length,...snapshot.library)
+          for(const k of ['projects','files','drafts'] as const){
+            const target: Map<string,any> = {projects,files,drafts}[k]
+            target.clear()
+            for(const [id,value] of snapshot[k]) target.set(id,value)
+          }
+          throw error
+        }
+      },
     }
   }
 }
@@ -827,7 +839,7 @@ export async function createApp(options: AppOptions = {}) {
         }) || files.reduce((size,f)=>size+Buffer.byteLength(f.data.split(',')[1],'base64'),0)>8*1024*1024)
       return res.status(400).json({error:'Check draft fields and file sizes.'})
     const id=randomUUID()
-    await store.saveDraft(id,(form.title||form.sku||form.request||'Untitled').slice(0,120),{form,files})
+    await store.saveDraft(id,((typeof req.body.title==='string'&&req.body.title)||form.title||form.sku||form.request||'Untitled').slice(0,120),{form,files})
     res.json({id})
   })
   app.post(
@@ -851,7 +863,38 @@ export async function createApp(options: AppOptions = {}) {
           await tx.register(record)
           return record
         }
-        const c: Command = req.body
+        const envelope:Command = req.body
+        const batch=envelope.batch
+        if(!batch)return saveOne(envelope)
+        requireValid(envelope.kind==='create'&&/^BAT-[A-F0-9]{16}$/.test(batch.id)&&Array.isArray(batch.rows)&&batch.rows.length>=2&&batch.rows.length<=25,'Select 2–25 SKUs for a batch.')
+        const fingerprint=createHash('sha256').update(JSON.stringify(batch.rows)).digest('hex')
+        const previous=(await tx.listProjects()).filter(p=>p.workflow?.batchId===batch.id)
+        if(previous.length) {
+          requireValid(previous.length===batch.rows.length&&previous.every(p=>p.workflow?.batchFingerprint===fingerprint),'This batch reference is already in use. Check Spotlight.')
+          return previous[0]
+        }
+        if(envelope.draftId)requireValid(await tx.draft(envelope.draftId),'This draft has already been launched or deleted.')
+        const ids=new Set<string>()
+        const created:Project[]=[]
+        for(const [i,row] of batch.rows.entries()){
+          try {
+            requireValid(row?.kind==='create'&&!row.id&&!row.draftId&&!row.batch&&row.fields?.category==='Labels'&&row.meta&&['artwork','digital_proof','cromalin','cylinder_proof'].includes(row.meta.workflowType||''),'Invalid SKU entry')
+            requireValid(row.fields.brand?.trim()&&row.fields.title?.trim()&&row.meta.selectedReviewDepts?.length,'Complete the brand, title and review departments')
+            requireValid(row.file||row.meta.attachmentLink||(row.meta.workflowType==='artwork'&&row.meta.designFirst),'Attach a proof or request Design first')
+            row.meta.referenceCode='WF-'+batch.id.slice(4)+'-'+String(i+1).padStart(2,'0')
+            const savedRow=await saveOne(row,batch.id)
+            requireValid(savedRow.productId&&!ids.has(savedRow.productId),'Duplicate product')
+            ids.add(savedRow.productId)
+            created.push(savedRow)
+          }catch(error){
+            if(error instanceof Error&&'code' in error)throw error
+            throw Error('SKU '+(i+1)+' · '+(error instanceof Error?error.message:'Invalid entry'))
+          }
+        }
+        if(envelope.draftId)await tx.removeDraft(envelope.draftId)
+        return created[0]
+
+        async function saveOne(c:Command,batchId?:string){
         const existing = c.id ? await tx.getProject(c.id) : undefined
         if (c.kind === 'create' && c.id) requireValid(existing, 'Previous stage unavailable')
         const linked = c.kind === 'create' && c.id
@@ -866,6 +909,11 @@ export async function createApp(options: AppOptions = {}) {
         if(c.kind==='create'&&!linked){
           if(c.draftId)requireValid(await tx.draft(c.draftId),'This draft has already been launched or deleted.')
           await bindProduct(tx,p,c)
+          if(batchId&&p.workflow){
+            p.workflow.batchId=batchId
+            p.workflow.batchFingerprint=fingerprint
+            p.log.push({label:'Batch launched · '+batchId,at:p.registered,recorded:Date.now(),operator:res.locals.user.name})
+          }
         }
         if ((c.kind === 'upload' || c.kind === 'create') && c.file) {
           const id =
@@ -886,6 +934,7 @@ export async function createApp(options: AppOptions = {}) {
         await tx.saveProject(p)
         if(c.kind==='create'&&!linked&&c.draftId)await tx.removeDraft(c.draftId)
         return p
+        }
       })
       res.json(saved)
     } catch (e) {

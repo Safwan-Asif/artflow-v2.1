@@ -209,3 +209,38 @@ Please ask Quality and Arabic to check barcode & nutrition table.`
     }
   })
 })
+
+it('uses the configured Daily Brief model and V4 settings for extraction', async () => {
+  const previous = process.env.DEEPSEEK_BRIEF_MODEL
+  process.env.DEEPSEEK_BRIEF_MODEL = 'deepseek-v4-flash'
+  try {
+    let sent
+    const result = await extractWorkflowFromRequest('Zain oil', hints, {
+      apiKey: 'mock',
+      fetchImpl: async (_, init) => {
+        sent = JSON.parse(String(init?.body))
+        return Response.json({choices:[{message:{content:'{"brand":"Zain"}'}}]})
+      },
+    })
+    assert.equal(result.source, 'deepseek')
+    assert.equal(result.model, 'deepseek-v4-flash')
+    assert.equal((sent as any).model, result.model)
+    assert.deepEqual((sent as any).thinking, {type:'disabled'})
+  } finally {
+    if (previous === undefined) delete process.env.DEEPSEEK_BRIEF_MODEL
+    else process.env.DEEPSEEK_BRIEF_MODEL = previous
+  }
+})
+
+it('flags provider failures and unusable extraction without exposing request data', async () => {
+  for (const [response, why] of [
+    [new Response('private provider message', {status:429}), /rate limited/],
+    [Response.json({choices:[{message:{content:'{}'}}]}), /no usable fields/],
+    [Response.json({choices:[{finish_reason:'length'}]}), /truncated/],
+  ] as const) {
+    const result = await extractWorkflowFromRequest('Zain 5L', hints, {apiKey:'mock',fetchImpl:async()=>response})
+    assert.equal(result.source,'fallback')
+    assert.match(result.diagnostic!,why)
+    assert.doesNotMatch(result.diagnostic!,/private|Zain|mock/)
+  }
+})

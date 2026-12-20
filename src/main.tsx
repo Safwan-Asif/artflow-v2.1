@@ -189,6 +189,7 @@ function Palette({
                 <small>
                   {[
                     p.sku,
+                    p.workflow?.batchId,
                     p.brand,
                     p.category,
                     stage(p),
@@ -1310,6 +1311,7 @@ function App() {
       headers: { ...buildHeaders(), 'Content-Type': 'application/json' },
       body: JSON.stringify(c),
     })
+    if(res.status===413)throw Error('Upload too large for this host. Use proof links and retry.')
     if (!res.ok) throw Error((await res.json()).error || 'Save failed')
     const p: Project = await res.json()
     request.current++

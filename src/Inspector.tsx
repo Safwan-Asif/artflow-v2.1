@@ -208,6 +208,7 @@ export function Inspector({
               <small>
                 {[
                   p.workflow?.referenceCode,
+                  p.workflow?.batchId,
                   p.company,
                   p.brand,
                   p.category,

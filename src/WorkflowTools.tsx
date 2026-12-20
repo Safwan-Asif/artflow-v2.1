@@ -85,7 +85,9 @@ export function DraftTools<
   saveId,
   hasContent,
   activeId,
+  title,
 }: {
+  title?:string
   activeId?: string
   form: T
   files: File[]
@@ -132,7 +134,7 @@ export function DraftTools<
         data: (await attachment(file)).file,
       })),
     )
-    const { id } = await request('', 'POST', { form, files: media })
+    const { id } = await request('', 'POST', { form, files: media,title })
     saveId(id)
     setRows(undefined)
     setMessage('Copy saved for Marketing, including attachments.')
