@@ -43,3 +43,9 @@ Do not rerun the SQL if the artflow schema and products already exist. In Vercel
 - Set `DEMO_MODE` to `0`. A configured PostgreSQL URL takes precedence over demo flags.
 
 Keep secrets out of VITE_ variables and client code. After deployment, sign in as Marketing and verify the Library total and a known Itemcode. A new deployment should retain the same records. The Sheets worker is separate from Vercel. The database remains the attachment store until Drive is connected.
+
+### Database certificate verification
+
+If Vercel reports DB_TLS, download the project's public CA certificate from Supabase Database settings under SSL Configuration. Open the certificate as text. In Vercel Production set `ARTFLOW_DATABASE_CA` to the PEM contents, including the BEGIN CERTIFICATE and END CERTIFICATE lines. Save and redeploy. Use the same setting on the Sheets worker if needed. The setting accepts multiline PEM or escaped newlines. Do not paste a private key, a filename or the database URI into this field.
+
+Use the exact pooler hostname from Supabase Connect. DB_TLS_HOST indicates a hostname mismatch, DB_TLS_DATE a certificate validity problem and DB_CA_CONFIG an invalid CA value. Keep TLS verification enabled.

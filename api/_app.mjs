@@ -5,7 +5,10 @@ var messages = {
   DB_URL: "Check ARTFLOW_DATABASE_URL. Use the full PostgreSQL pooler URI with a URL-encoded password.",
   DB_LOGIN: "Database login failed. Check the pooler username and encoded database password.",
   DB_NETWORK: "Cannot reach PostgreSQL. Check the Supabase pooler host, port and project status.",
-  DB_TLS: "Database certificate verification failed. Check the pooler host and trusted CA.",
+  DB_TLS: "Database certificate verification failed. Check the pooler host and ARTFLOW_DATABASE_CA.",
+  DB_CA_CONFIG: "Set ARTFLOW_DATABASE_CA to the complete public Supabase CA certificate in PEM format.",
+  DB_TLS_HOST: "The certificate does not match the database hostname. Copy the exact hostname from Supabase Connect.",
+  DB_TLS_DATE: "The database certificate is expired or not yet valid. Check the current certificate in Supabase.",
   DB_SCHEMA: "The ARTFLOW schema was not found. Check that the URI points to the imported project.",
   DB_ACCESS: "The database role needs access to the ARTFLOW schema and tables.",
   DB_BUSY: "Database connection limit reached. Check pooler capacity and retry.",
@@ -26,6 +29,9 @@ function safeFailure(err) {
     if (code === "42501") return "DB_ACCESS";
     if (code === "53300" || /max clients reached/i.test(message))
       return "DB_BUSY";
+    if (code === "ERR_TLS_CERT_ALTNAME_INVALID") return "DB_TLS_HOST";
+    if (["CERT_HAS_EXPIRED", "CERT_NOT_YET_VALID"].includes(code))
+      return "DB_TLS_DATE";
     if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/.test(code))
       return "DB_TLS";
     if ([
@@ -63,6 +69,8 @@ function databaseUri(input) {
 }
 
 // server/postgres.ts
+import { X509Certificate } from "node:crypto";
+import tls from "node:tls";
 import { Pool } from "pg";
 
 // src/domain.ts
@@ -709,9 +717,41 @@ function sampleLibrary(now) {
 }
 
 // server/postgres.ts
+function connectionOptions(input, ca = process.env.ARTFLOW_DATABASE_CA) {
+  const connectionString = databaseUri(input);
+  if (!ca?.trim()) return { connectionString };
+  const url = new URL(connectionString);
+  const pem = ca.trim().replace(/(?:\\r)?\\n/g, "\n");
+  const blocks = pem.match(
+    /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g
+  );
+  if (!blocks || blocks.join("").replace(/\s/g, "") !== pem.replace(/\s/g, ""))
+    throw startupError("DB_CA_CONFIG");
+  try {
+    for (const block of blocks) {
+      if (!new X509Certificate(block).ca) throw startupError("DB_CA_CONFIG");
+    }
+  } catch {
+    throw startupError("DB_CA_CONFIG");
+  }
+  for (const param of [
+    "ssl",
+    "sslmode",
+    "sslcert",
+    "sslkey",
+    "sslrootcert",
+    "uselibpqcompat"
+  ])
+    url.searchParams.delete(param);
+  const roots = tls.getCACertificates?.("default") ?? tls.rootCertificates;
+  return {
+    connectionString: url.toString(),
+    ssl: { rejectUnauthorized: true, ca: [...roots, ...blocks] }
+  };
+}
 function database(url) {
   const pool = new Pool({
-    connectionString: databaseUri(url),
+    ...connectionOptions(url),
     max: 3,
     connectionTimeoutMillis: 1e4,
     allowExitOnIdle: true

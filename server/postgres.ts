@@ -1,4 +1,6 @@
-import {databaseUri} from './startup.ts'
+import { databaseUri, startupError } from './startup.ts'
+import { X509Certificate } from 'node:crypto'
+import tls from 'node:tls'
 import { Pool } from 'pg'
 import { key, type RecordData } from '../src/libraryData.ts'
 import type { Project } from '../src/domain.ts'
@@ -8,9 +10,46 @@ export type Sql = (
   sql: string,
   params?: unknown[],
 ) => Promise<Record<string, any>[]>
+// pg parses connectionString last. A URL sslmode would silently replace ssl.ca.
+export function connectionOptions(
+  input: string,
+  ca = process.env.ARTFLOW_DATABASE_CA,
+) {
+  const connectionString = databaseUri(input)
+  if (!ca?.trim()) return { connectionString }
+  const url = new URL(connectionString)
+  const pem = ca.trim().replace(/(?:\\r)?\\n/g, '\n')
+  const blocks = pem.match(
+    /-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g,
+  )
+  if (!blocks || blocks.join('').replace(/\s/g, '') !== pem.replace(/\s/g, ''))
+    throw startupError('DB_CA_CONFIG')
+  try {
+    for (const block of blocks) {
+      if (!new X509Certificate(block).ca) throw startupError('DB_CA_CONFIG')
+    }
+  } catch {
+    throw startupError('DB_CA_CONFIG')
+  }
+  for (const param of [
+    'ssl',
+    'sslmode',
+    'sslcert',
+    'sslkey',
+    'sslrootcert',
+    'uselibpqcompat',
+  ])
+    url.searchParams.delete(param)
+  const roots = tls.getCACertificates?.('default') ?? tls.rootCertificates
+  return {
+    connectionString: url.toString(),
+    ssl: { rejectUnauthorized: true, ca: [...roots, ...blocks] },
+  }
+}
+
 export function database(url: string) {
   const pool = new Pool({
-    connectionString: databaseUri(url),
+    ...connectionOptions(url),
     max: 3,
     connectionTimeoutMillis: 10000,
     allowExitOnIdle: true,
