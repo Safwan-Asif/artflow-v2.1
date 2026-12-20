@@ -1,48 +1,47 @@
-import { BatchPanel } from './BatchPanel'
-import { startBatch, batchCommand, inspectBatch, type Batch } from './batch'
-import type { ExtractedWorkflow } from '../server/extractWorkflow'
-import { officialCode } from './libraryData'
-import {
-  activeMatch,
-  candidates,
-  productLabel,
-  sameProduct,
-} from './productMatch'
-import { DraftTools } from './WorkflowTools'
-import {
-  key,
-  stages,
-  types,
-  type Directory,
-  type Start,
-  type ProductRow,
-} from './libraryData'
 import {
   useEffect,
   useMemo,
   useRef,
   useState,
   type ChangeEvent,
-  type ClipboardEvent,
   type DragEvent,
   type FormEvent,
 } from 'react'
 import {
-  ArrowLeft,
-  Upload,
-  Mic,
-  Square,
-  RotateCcw,
-  Lock,
-  Check,
   AlertCircle,
-  X,
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  ChevronDown,
   FileText,
   Film,
+  Layers,
+  Link2,
+  Lock,
   Music,
+  Package,
   Paperclip,
+  Plus,
+  Search,
+  Sparkles,
+  Store,
+  Upload,
+  X,
 } from 'lucide-react'
 import {
+  batchCommand,
+  entry as makeBatchEntry,
+  fileKey,
+  inspectBatch,
+  suggest as suggestBatchFiles,
+  type Batch,
+  type Entry as BatchEntry,
+  type Settings as BatchSettings,
+} from './batch'
+import type { ExtractedWorkflow } from '../server/extractWorkflow'
+import {
+  hour,
+  mediaTypes,
   type ApproverInfo,
   type Command,
   type Owner,
@@ -50,11 +49,24 @@ import {
   type Project,
   type User,
   type WorkflowType,
-  hour,
 } from './domain'
-import { date, dateInput } from './metrics'
-import { mediaTypes } from './domain'
 import { attachment } from './Forms'
+import {
+  key,
+  officialCode,
+  types,
+  type Directory,
+  type ProductRow,
+  type Start,
+} from './libraryData'
+import { date, dateInput } from './metrics'
+import {
+  activeMatch,
+  candidates,
+  productLabel,
+  sameProduct,
+  shortId,
+} from './productMatch'
 import {
   CHANNEL_OPTIONS,
   DEFAULT_APPROVERS,
@@ -65,16 +77,19 @@ import {
   categoryForChannel,
   collectKnownBrands,
   collectKnownCompanies,
-  getHistoryDefaults,
-  inferBrandFromText,
-  matchTitleHistory,
-  parseFilename,
   prioritySlaHours,
-  type FilenameInference,
 } from './smartDefaults'
+import { DraftTools } from './WorkflowTools'
 import './newWorkflow.css'
 
 const DRAFT_KEY = 'artflow_new_workflow_draft_v2'
+const STEP_LABELS = [
+  'Channel & Type',
+  'Products',
+  'Supplier & Timing',
+  'Files & Brief',
+  'Review & Launch',
+] as const
 
 export type DraftState = {
   batch?: Batch
@@ -111,6 +126,87 @@ export type DraftState = {
   remarks: string
   touched: string[]
 }
+
+export type WorkflowExtractionResult = {
+  products?: ExtractedWorkflow[]
+  source: 'deepseek' | 'fallback'
+  model?: string
+  diagnostic?: string
+  reason?: 'missing_api_key' | 'upstream_error'
+  extracted: {
+    title?: string
+    sku?: string
+    brand?: string
+    company?: string
+    packSize?: string
+    supplier?: string
+    productCategory?: string
+    deliverables?: string
+    workflowType?: WorkflowType
+    artworkSubtype?: 'New' | 'Modify'
+    proofSubtype?: 'New' | 'Revision'
+    artworkChannel?: string
+    priority?: PriorityLevel
+    stageVersion?: string
+    selectedDepts?: Owner[]
+    deadlineHours?: number
+    remarks?: string
+  }
+}
+
+type Props = {
+  directory: Directory
+  start?: Start
+  user: User
+  projects: Project[]
+  now: number
+  back: () => void
+  onSwitchAccount?: () => void
+  extract?: (request: string) => Promise<WorkflowExtractionResult>
+  save: (c: Command) => Promise<void>
+}
+
+type CreateItemMode = 'none' | 'new' | 'pending'
+
+type NewItemDraft = {
+  sku: string
+  title: string
+  brand: string
+  company: string
+  pack: string
+  variant: string
+  packaging: string
+  category: string
+}
+
+const EMPTY_NEW_ITEM: NewItemDraft = {
+  sku: '',
+  title: '',
+  brand: '',
+  company: '',
+  pack: '',
+  variant: '',
+  packaging: '',
+  category: '',
+}
+
+const CHANNEL_ICON = {
+  'Packaging & Labels': Package,
+  'P.O.S.M': Store,
+  Branding: Sparkles,
+  Miscellaneous: Layers,
+} as const
+
+const PRIORITY_OPTIONS: {
+  id: PriorityLevel
+  label: string
+  hours: string
+  desc: string
+}[] = [
+  { id: 'Normal', label: 'Normal', hours: '48h SLA', desc: 'Standard review cycle' },
+  { id: 'High', label: 'High', hours: '24h SLA', desc: 'Priority turnaround' },
+  { id: 'Urgent', label: 'Urgent', hours: '12h SLA', desc: 'Expedited press hold' },
+]
 
 function makeDefaultDraft(now: number): DraftState {
   return {
@@ -169,20 +265,124 @@ function loadDraft(now: number, draftKey: string): DraftState {
   }
 }
 
+function sharedFromForm(form: DraftState): BatchSettings {
+  return {
+    workflowType: form.workflowType,
+    supplier: form.supplier,
+    priority: form.priority,
+    historical: form.historical,
+    receivedAt: form.receivedAt,
+    deadlineAt: form.deadlineAt,
+    reviewAt: form.reviewAt,
+    remarks: form.remarks,
+    selectedDepts: form.selectedDepts,
+    approvers: form.approvers,
+    artworkSubtype: form.artworkSubtype,
+    proofSubtype: form.proofSubtype,
+  }
+}
+
+function formToEntry(form: DraftState, files: File[]): BatchEntry {
+  const isExisting =
+    form.productMode === 'existing' &&
+    Boolean(form.productId || form.sku.trim())
+  const mode: 'existing' | 'new' | 'pending' = isExisting
+    ? 'existing'
+    : form.productMode === 'pending'
+      ? 'pending'
+      : form.productMode === 'new'
+        ? 'new'
+        : form.sku.trim()
+          ? 'new'
+          : 'pending'
+  return {
+    id: crypto.randomUUID(),
+    productId: isExisting ? form.productId : undefined,
+    mode,
+    sku: mode === 'pending' ? '' : form.sku,
+    title: form.title,
+    brand: form.brand,
+    company: form.company,
+    pack: form.packSize,
+    variant: form.variant || '',
+    packaging: form.packaging || '',
+    subcategory: form.subcategory || '',
+    category: form.productCategory,
+    files: files.map(fileKey),
+    link: form.attachmentLink,
+    design: !!form.designFirst,
+    override: {},
+    version: form.touched.includes('stageVersion') ? form.stageVersion : undefined,
+  }
+}
+
+function entryToFormFields(r: BatchEntry): Partial<DraftState> {
+  return {
+    productId: r.productId,
+    productMode: r.mode,
+    sku: r.sku,
+    title: r.title,
+    brand: r.brand,
+    company: r.company,
+    packSize: r.pack,
+    variant: r.variant,
+    packaging: r.packaging,
+    subcategory: r.subcategory,
+    productCategory: r.category,
+    deliverables: r.packaging || r.pack,
+    attachmentLink: r.link,
+    designFirst: r.design,
+  }
+}
+
+function productFields(p: ProductRow): Partial<DraftState> {
+  return {
+    productId: p.productId,
+    productMode: 'existing',
+    variant: p.variant || '',
+    packaging: p.packaging,
+    subcategory: p.subcategory,
+    sku: p.sku,
+    title: p.title,
+    company: p.company,
+    brand: p.brand,
+    packSize: p.pack,
+    productCategory: p.category,
+    deliverables: p.packaging,
+  }
+}
+
+function recommendedVersionFor(
+  p: ProductRow | undefined,
+  supplier: string,
+  workflowType: WorkflowType,
+): string {
+  if (!p) return 'v.1'
+  const stageIdx = types.indexOf(workflowType)
+  const history = (p.journeys || [])
+    .filter(
+      (j) => workflowType === 'artwork' || key(j.supplier) === key(supplier),
+    )
+    .flatMap((j) => j.history)
+  const maxSameStage = Math.max(
+    0,
+    ...history.filter((h) => h.stage === stageIdx).map((h) => h.number),
+  )
+  const maxPrevApproved = Math.max(
+    0,
+    ...(p.journeys || [])
+      .filter((j) => stageIdx === 1 || key(j.supplier) === key(supplier))
+      .flatMap((j) => j.history)
+      .filter((h) => h.approved && h.stage === stageIdx - 1)
+      .map((h) => h.number),
+  )
+  return 'v.' + Math.max(1, maxSameStage + 1, maxPrevApproved)
+}
+
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-}
-
-function fileKindLabel(mime: string, name: string): string {
-  if (mime.startsWith('image/')) return 'Image'
-  if (mime === 'application/pdf' || name.toLowerCase().endsWith('.pdf')) {
-    return 'PDF'
-  }
-  if (mime.startsWith('video/')) return 'Video'
-  if (mime.startsWith('audio/')) return 'Audio'
-  return 'File'
 }
 
 function AttachmentThumb({ file }: { file: File }) {
@@ -213,79 +413,30 @@ function AttachmentThumb({ file }: { file: File }) {
   return (
     <span className="nw-media-icon" aria-hidden="true">
       {file.type === 'application/pdf' ? (
-        <FileText size={17} />
+        <FileText size={16} />
       ) : file.type.startsWith('video/') ? (
-        <Film size={17} />
+        <Film size={16} />
       ) : file.type.startsWith('audio/') ? (
-        <Music size={17} />
+        <Music size={16} />
       ) : (
-        <Paperclip size={17} />
+        <Paperclip size={16} />
       )}
     </span>
   )
 }
 
-export type WorkflowExtractionResult = {
-  products?: ExtractedWorkflow[]
-  source: 'deepseek' | 'fallback'
-  model?: string
-  diagnostic?: string
-  reason?: 'missing_api_key' | 'upstream_error'
-  extracted: {
-    title?: string
-    sku?: string
-    brand?: string
-    company?: string
-    packSize?: string
-    supplier?: string
-    productCategory?: string
-    deliverables?: string
-    workflowType?: WorkflowType
-    artworkSubtype?: 'New' | 'Modify'
-    proofSubtype?: 'New' | 'Revision'
-    artworkChannel?: string
-    priority?: PriorityLevel
-    stageVersion?: string
-    selectedDepts?: Owner[]
-    deadlineHours?: number
-    remarks?: string
-  }
+function isValidHttpsUrl(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed) return true
+  if (!URL.canParse(trimmed)) return false
+  return new URL(trimmed).protocol === 'https:'
 }
 
-type SpeechRecognitionResultItem = {
-  isFinal: boolean
-  0: { transcript: string }
-}
-
-type SpeechRecognitionEventLike = {
-  results: ArrayLike<SpeechRecognitionResultItem>
-}
-
-type SpeechRecognitionErrorEventLike = {
-  error: string
-}
-
-type SpeechRecognitionLike = {
-  continuous: boolean
-  interimResults: boolean
-  lang: string
-  onresult: ((ev: SpeechRecognitionEventLike) => void) | null
-  onerror: ((ev: SpeechRecognitionErrorEventLike) => void) | null
-  onend: (() => void) | null
-  start: () => void
-  stop: () => void
-}
-
-type Props = {
-  directory: Directory
-  start?: Start
-  user: User
-  projects: Project[]
-  now: number
-  back: () => void
-  onSwitchAccount?: () => void
-  extract?: (request: string) => Promise<WorkflowExtractionResult>
-  save: (c: Command) => Promise<void>
+function makeBatchId(): string {
+  return (
+    'BAT-' +
+    crypto.randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()
+  )
 }
 
 export function NewWorkflowPage({
@@ -296,7 +447,6 @@ export function NewWorkflowPage({
   now,
   back,
   onSwitchAccount,
-  extract,
   save,
 }: Props) {
   const marketing = user.role === 'Marketing'
@@ -304,25 +454,10 @@ export function NewWorkflowPage({
     ? DRAFT_KEY +
       JSON.stringify([start.product.id, start.supplier, start.component])
     : DRAFT_KEY
-  function productFields(p: ProductRow) {
-    return {
-      productId: p.productId,
-      productMode: 'existing' as const,
-      variant: p.variant || '',
-      packaging: p.packaging,
-      subcategory: p.subcategory,
-      sku: p.sku,
-      title: p.title,
-      company: p.company,
-      brand: p.brand,
-      packSize: p.pack,
-      productCategory: p.category,
-      deliverables: p.packaging,
-    }
-  }
+
   const [form, setForm] = useState<DraftState>(() => {
     const draft = loadDraft(now, draftKey)
-    if (!start || draft.title || draft.request || draft.sku) return draft
+    if (!start || draft.title || draft.sku || draft.batch) return draft
     const fields = {
       ...productFields(start.product),
       supplier: start.supplier,
@@ -336,434 +471,286 @@ export function NewWorkflowPage({
       ),
     }
   })
-  function findProducts(sku: string) {
-    return sku.trim()
-      ? directory.products.filter((p) => key(p.sku) === key(sku))
-      : []
-  }
 
   const [step, setStep] = useState(0)
   const [media, setMedia] = useState<File[]>([])
-  const file = media[0]
-  const hasArtwork =
-    form.workflowType === 'artwork' && !!(file || form.attachmentLink.trim())
-  const awaitingDesign =
-    form.workflowType === 'artwork' && (!hasArtwork || form.designFirst)
-  const [notice, setNotice] = useState('')
-  const [recording, setRecording] = useState(false)
-  const [extracting, setExtracting] = useState(false)
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null)
-  const baseRequestRef = useRef('')
-  const captureInputRef = useRef<HTMLTextAreaElement>(null)
-
-  function stopRecording() {
-    if (recognitionRef.current) {
-      try {
-        recognitionRef.current.stop()
-      } catch {
-        // ignore stop errors when already inactive
-      }
-      recognitionRef.current = null
-    }
-    setRecording(false)
-  }
-
-  useEffect(() => {
-    return () => {
-      recognitionRef.current?.stop()
-    }
-  }, [])
-
-  function toggleRecording() {
-    if (recording) {
-      stopRecording()
-      setNotice('Voice recording stopped.')
-      return
-    }
-    const win = window as unknown as {
-      SpeechRecognition?: new () => SpeechRecognitionLike
-      webkitSpeechRecognition?: new () => SpeechRecognitionLike
-    }
-    const RecognitionCtor = win.SpeechRecognition || win.webkitSpeechRecognition
-    if (!RecognitionCtor) {
-      setNotice(
-        'Voice recording is unavailable in this browser. Type or paste your request instead.',
-      )
-      captureInputRef.current?.focus()
-      return
-    }
-
-    setNotice('')
-    setError('')
-    baseRequestRef.current = form.request.trimEnd()
-
-    const recognition = new RecognitionCtor()
-    recognition.continuous = true
-    recognition.interimResults = true
-    recognition.lang = navigator.language || 'en-US'
-
-    recognition.onresult = (ev) => {
-      let finalChunk = ''
-      let interimChunk = ''
-      for (let i = 0; i < ev.results.length; i++) {
-        const res = ev.results[i]
-        const transcript = res[0]?.transcript || ''
-        if (res.isFinal) finalChunk += transcript
-        else interimChunk += transcript
-      }
-      const spoken = [finalChunk.trim(), interimChunk.trim()]
-        .filter(Boolean)
-        .join(' ')
-      const prefix = baseRequestRef.current
-      const joined =
-        prefix && spoken ? `${prefix}\n${spoken}` : prefix || spoken
-      updateField('request', joined)
-    }
-
-    recognition.onerror = (ev) => {
-      if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
-        setNotice(
-          'Microphone permission denied. Allow microphone access or type your request.',
-        )
-      } else if (ev.error === 'audio-capture') {
-        setNotice(
-          'No microphone detected. Check your audio input or type your request.',
-        )
-      } else if (ev.error !== 'no-speech' && ev.error !== 'aborted') {
-        setNotice(
-          'Voice recognition interrupted. You can continue typing or record again.',
-        )
-      }
-      recognitionRef.current = null
-      setRecording(false)
-    }
-
-    recognition.onend = () => {
-      recognitionRef.current = null
-      setRecording(false)
-    }
-
-    try {
-      recognition.start()
-      recognitionRef.current = recognition
-      setRecording(true)
-    } catch {
-      recognitionRef.current = null
-      setRecording(false)
-      setNotice(
-        'Could not start voice recording. Type or paste your request instead.',
-      )
-    }
-  }
-
-  function move(n: number) {
-    if (n !== 0) stopRecording()
-    setError('')
-    setStep(n)
-    requestAnimationFrame(() =>
-      document.querySelector('.nw-page')?.scrollIntoView({ block: 'start' }),
-    )
-  }
-
-  async function identify() {
-    stopRecording()
-    const rawText = form.request.trim()
-    if (!rawText) {
-      if (form.title.trim() || form.sku.trim() || file) {
-        move(1)
-        return
-      }
-      setNotice('Paste an email, scribble a note, or tap Record first.')
-      captureInputRef.current?.focus()
-      return
-    }
-
-    setExtracting(true)
-    setNotice('')
-    setError('')
-    try {
-      const result: WorkflowExtractionResult = extract
-        ? await extract(rawText)
-        : await (async () => {
-            const res = await fetch('/api/workflow/extract', {
-              method: 'POST',
-              headers: {
-                'X-Artflow': '1',
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({ request: rawText }),
-            })
-            const body = await res.json().catch(() => ({}))
-            if (!res.ok) throw Error(body.error || 'Extraction failed')
-            return body as WorkflowExtractionResult
-          })()
-
-      const ext = result.extracted || {}
-      const attribution =
-        result.source === 'deepseek'
-          ? 'DeepSeek · ' + (result.model || 'extracted')
-          : 'Local rules · DeepSeek ' + (result.diagnostic || 'unavailable')
-      if (
-        result.products &&
-        result.products.length > 1 &&
-        category === 'Labels' &&
-        !form.batch
-      ) {
-        const base = {
-          ...form,
-          workflowType: form.touched.includes('workflowType')
-            ? form.workflowType
-            : ext.workflowType || form.workflowType,
-          supplier: form.supplier || ext.supplier || '',
-          priority: ext.priority || form.priority,
-          selectedDepts: ext.selectedDepts?.length
-            ? ext.selectedDepts
-            : form.selectedDepts,
-          remarks: ext.remarks || form.request,
-          proofSubtype: ext.proofSubtype || form.proofSubtype,
-          artworkSubtype: ext.artworkSubtype || form.artworkSubtype,
-          deadlineAt: dateInput(
-            now +
-              (ext.deadlineHours ??
-                prioritySlaHours(ext.priority || form.priority)) *
-                hour,
-          ),
-        }
-        const batch = startBatch(
-          base,
-          directory,
-          media,
-          result.products,
-          attribution,
-        )
-        setForm({ ...base, batch })
-        move(1)
-        return
-      }
-      const locked = new Set(form.touched)
-      const nextSku = !locked.has('sku') && ext.sku ? ext.sku : form.sku
-      if (
-        locked.has('sku') &&
-        form.sku &&
-        ext.sku &&
-        key(form.sku) !== key(ext.sku)
-      ) {
-        throw Error(
-          'The request and selected Itemcode differ. Check both before continuing.',
-        )
-      }
-      const libMatches = pending
-        ? []
-        : form.productId
-          ? matches
-          : nextSku
-            ? findProducts(nextSku)
-            : []
-      const product = libMatches.length === 1 ? libMatches[0] : undefined
-
-      setUndoSnapshot(form)
-      setForm((prev) => {
-        const next: DraftState = { ...prev }
-        const applyStr = (field: keyof DraftState, val: string | undefined) => {
-          if (val && !locked.has(field)) {
-            ;(next as Record<string, unknown>)[field] = val
-          }
-        }
-
-        if (!pending && !form.productId)
-          applyStr('sku', ext.sku || product?.sku)
-        if (product && !prev.productId)
-          Object.assign(next, productFields(product))
-        if (!pending && !product && !locked.has('sku') && ext.sku)
-          next.productMode = 'new'
-        applyStr('title', product?.title || ext.title)
-        applyStr('brand', product?.brand || ext.brand)
-        applyStr('company', product?.company || ext.company)
-        applyStr('packSize', product?.pack || ext.packSize)
-        applyStr('productCategory', product?.category || ext.productCategory)
-        applyStr('deliverables', ext.deliverables || product?.packaging)
-        applyStr('supplier', ext.supplier)
-        applyStr('stageVersion', ext.stageVersion)
-        applyStr('artworkChannel', ext.artworkChannel)
-        applyStr('remarks', ext.remarks || rawText)
-
-        if (ext.workflowType && !locked.has('workflowType')) {
-          next.workflowType = ext.workflowType
-        }
-        if (ext.artworkSubtype && !locked.has('artworkSubtype')) {
-          next.artworkSubtype = ext.artworkSubtype
-        }
-        if (ext.proofSubtype && !locked.has('proofSubtype')) {
-          next.proofSubtype = ext.proofSubtype
-        }
-        if (ext.priority && !locked.has('priority')) {
-          next.priority = ext.priority
-        }
-        if (ext.selectedDepts?.length && !locked.has('selectedDepts')) {
-          next.selectedDepts = ext.selectedDepts
-        }
-
-        const withHistory = applyHistoryDefaults(
-          next.brand,
-          next.workflowType,
-          next.title,
-          {
-            ...next,
-            touched: [
-              ...next.touched,
-              ...Object.keys(ext),
-              ...(product ? Object.keys(productFields(product)) : []),
-            ],
-          },
-        ).next
-        withHistory.touched = next.touched
-
-        if (!locked.has('deadlineAt')) {
-          const hrs =
-            ext.deadlineHours ?? prioritySlaHours(withHistory.priority)
-          withHistory.deadlineAt = dateInput(now + hrs * hour)
-        }
-
-        if (ext.supplier && !locked.has('supplier'))
-          withHistory.supplier =
-            knownSuppliers.find((s) => key(s) === key(ext.supplier!)) ||
-            ext.supplier
-        if (ext.selectedDepts?.length && !locked.has('selectedDepts'))
-          withHistory.selectedDepts = ext.selectedDepts
-        return withHistory
-      })
-
-      setHintNote(attribution)
-      move(1)
-    } catch (err) {
-      setNotice(
-        err instanceof Error
-          ? err.message
-          : 'Could not extract request details. Try again or enter manually.',
-      )
-    } finally {
-      setExtracting(false)
-    }
-  }
-  const pending =
-    categoryForChannel(form.artworkChannel) === 'Labels' &&
-    form.productMode === 'pending'
-  const matches = form.productId
-    ? directory.products.filter((p) => p.productId === form.productId)
-    : findProducts(form.sku)
-  const matched = matches.length === 1 ? matches[0] : undefined
-  const supplierHistory = (matched?.journeys || [])
-    .filter(
-      (j) =>
-        form.workflowType === 'artwork' ||
-        key(j.supplier) === key(form.supplier),
-    )
-    .flatMap((j) => j.history)
-    .sort((a, b) => b.at - a.at)
-  const stageIndex = types.indexOf(form.workflowType)
-  const previousVersion = Math.max(
-    0,
-    ...(matched?.journeys || [])
-      .filter((j) => stageIndex === 1 || key(j.supplier) === key(form.supplier))
-      .flatMap((j) => j.history)
-      .filter((h) => h.approved && h.stage === stageIndex - 1)
-      .map((h) => h.number),
-  )
-  const lastVersion = Math.max(
-    0,
-    ...supplierHistory
-      .filter((s) => s.stage === types.indexOf(form.workflowType))
-      .map((s) => s.number),
-  )
-  const description = {
-    title: form.title,
-    brand: form.brand,
-    company: form.company,
-    pack: form.packSize,
-    variant: form.variant,
-    packaging: form.packaging || '',
-  }
-  const duplicate = matched
-    ? undefined
-    : directory.products.find((p) => sameProduct(description, p))
-  const suggestions = matched
-    ? []
-    : duplicate
-      ? [duplicate]
-      : candidates(description, directory.products)
-  const conflict =
-    categoryForChannel(form.artworkChannel) === 'Labels' &&
-    matched &&
-    activeMatch(projects, matched, form.supplier, form.workflowType)
-  const [confirmed, confirm] = useState('')
-  const [lookup, setLookup] = useState('')
   const [draftId, setDraftId] = useState(form.draftId)
-  const [titleFocused, setTitleFocused] = useState(false)
-  const [brandFocused, setBrandFocused] = useState(false)
+  const [confirmed, setConfirmed] = useState('')
+  const [batchConfirmed, setBatchConfirmed] = useState(false)
+
+  // Slide 2 smart lookup & filter state
+  const [lookup, setLookup] = useState('')
+  const [browseOpen, setBrowseOpen] = useState(false)
+  const [filterBrand, setFilterBrand] = useState('')
+  const [filterCategory, setFilterCategory] = useState('')
+  const [createMode, setCreateMode] = useState<CreateItemMode>('none')
+  const [newItem, setNewItem] = useState<NewItemDraft>(EMPTY_NEW_ITEM)
+  const [skuNotice, setSkuNotice] = useState('')
+
+  // Slide 3 custom supplier state
+  const [customSupplierMode, setCustomSupplierMode] = useState(false)
+  const [customSupplierNote, setCustomSupplierNote] = useState('')
+
+  // Slide 4 drag & file errors
   const [dragActive, setDragActive] = useState(false)
-  const [previewUrl, setPreviewUrl] = useState('')
   const [fileError, setFileError] = useState('')
+
+  // Submission state
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [hintNote, setHintNote] = useState<string>('')
-  const [undoSnapshot, setUndoSnapshot] = useState<DraftState | null>(null)
+
   const fileInputRef = useRef<HTMLInputElement>(null)
-  const titleInputRef = useRef<HTMLInputElement>(null)
+  const skuInputRef = useRef<HTMLInputElement>(null)
+  const pageRef = useRef<HTMLFormElement>(null)
 
-  const touchedSet = useMemo(() => new Set(form.touched), [form.touched])
+  const category = categoryForChannel(form.artworkChannel)
+  const isLabels = category === 'Labels'
+  const isBatch = isLabels && !!form.batch && form.batch.rows.length >= 2
 
-  const knownBrands = [
-    ...new Set([
-      ...collectKnownBrands(projects),
-      ...directory.products.map((p) => p.brand).filter(Boolean),
-    ]),
-  ]
-  const knownCompanies = [
-    ...new Set([
-      ...collectKnownCompanies(projects),
-      ...directory.products.map((p) => p.company).filter(Boolean),
-    ]),
-  ]
-  const knownSuppliers = directory.suppliers.map((s) => s.name)
-  const titleMatches = useMemo(
-    () => matchTitleHistory(form.title, projects, 5),
-    [form.title, projects],
+  const hasSingleSelection =
+    isLabels &&
+    !isBatch &&
+    Boolean(
+      form.productId ||
+        (form.productMode === 'existing' && form.sku.trim()) ||
+        (form.productMode === 'new' && form.sku.trim()) ||
+        (form.productMode === 'pending' && form.title.trim()),
+    )
+
+  const pending = isLabels && form.productMode === 'pending'
+
+  const matched = useMemo(() => {
+    if (!isLabels || isBatch) return undefined
+    if (form.productId) {
+      return directory.products.find((p) => p.productId === form.productId)
+    }
+    if (!form.sku.trim()) return undefined
+    const found = directory.products.filter((p) => key(p.sku) === key(form.sku))
+    return found.length === 1 ? found[0] : undefined
+  }, [directory.products, form.productId, form.sku, isBatch, isLabels])
+
+  const selectedEntries = useMemo<BatchEntry[]>(() => {
+    if (isBatch && form.batch) return form.batch.rows
+    if (hasSingleSelection) {
+      return [
+        {
+          id: 'single',
+          productId: matched?.productId || form.productId,
+          mode: pending ? 'pending' : matched ? 'existing' : 'new',
+          sku: matched?.sku || (pending ? '' : form.sku),
+          title: matched?.title || form.title,
+          brand: matched?.brand || form.brand,
+          company: matched?.company || form.company,
+          pack: matched?.pack || form.packSize,
+          variant: matched?.variant || form.variant || '',
+          packaging: matched?.packaging || form.packaging || '',
+          subcategory: matched?.subcategory || form.subcategory || '',
+          category: matched?.category || form.productCategory,
+          files: media.map(fileKey),
+          link: form.attachmentLink,
+          design: !!form.designFirst,
+          override: {},
+        },
+      ]
+    }
+    return []
+  }, [
+    form.attachmentLink,
+    form.brand,
+    form.batch,
+    form.company,
+    form.designFirst,
+    form.packSize,
+    form.productCategory,
+    form.productId,
+    form.sku,
+    form.subcategory,
+    form.title,
+    form.variant,
+    form.packaging,
+    hasSingleSelection,
+    isBatch,
+    matched,
+    media,
+    pending,
+  ])
+
+  const knownBrands = useMemo(
+    () =>
+      [
+        ...new Set([
+          ...collectKnownBrands(projects),
+          ...directory.products.map((p) => p.brand).filter(Boolean),
+        ]),
+      ].sort((a, b) => a.localeCompare(b)),
+    [directory.products, projects],
   )
 
-  const brandMatches = useMemo(() => {
-    const q = form.brand.trim().toLowerCase()
-    const list = q
-      ? knownBrands.filter((b) => b.toLowerCase().includes(q))
-      : knownBrands
-    return list.slice(0, 6)
-  }, [form.brand, knownBrands])
+  const catalogBrands = useMemo(
+    () =>
+      [...new Set(directory.products.map((p) => p.brand).filter(Boolean))].sort(
+        (a, b) => a.localeCompare(b),
+      ),
+    [directory.products],
+  )
 
-  const hasContent =
-    !!form.batch ||
-    Boolean(form.request.trim()) ||
-    Boolean(form.title.trim()) ||
-    Boolean(form.brand.trim()) ||
-    Boolean(form.sku.trim()) ||
-    Boolean(form.remarks.trim()) ||
-    Boolean(form.attachmentLink.trim()) ||
-    Boolean(file)
+  const catalogCategories = useMemo(() => {
+    const scope = filterBrand
+      ? directory.products.filter((p) => p.brand === filterBrand)
+      : directory.products
+    return [...new Set(scope.map((p) => p.category).filter(Boolean))].sort(
+      (a, b) => a.localeCompare(b),
+    )
+  }, [directory.products, filterBrand])
 
-  // Autosave draft quietly (excluding binary file)
+  const browsedProducts = useMemo(() => {
+    if (!browseOpen) return []
+    return directory.products
+      .filter(
+        (p) =>
+          (!filterBrand || p.brand === filterBrand) &&
+          (!filterCategory || p.category === filterCategory),
+      )
+      .slice(0, 40)
+  }, [browseOpen, directory.products, filterBrand, filterCategory])
+
+  const knownCompanies = useMemo(
+    () =>
+      [
+        ...new Set([
+          ...collectKnownCompanies(projects),
+          ...directory.products.map((p) => p.company).filter(Boolean),
+        ]),
+      ].sort((a, b) => a.localeCompare(b)),
+    [directory.products, projects],
+  )
+
+  const sortedSuppliers = useMemo(
+    () =>
+      [...directory.suppliers].sort((a, b) => a.name.localeCompare(b.name)),
+    [directory.suppliers],
+  )
+
+  // Live smart lookup suggestions (Unicode + compact SKU aware)
+  const lookupResults = useMemo(() => {
+    const q = lookup.trim()
+    if (!q) return { exact: undefined as ProductRow | undefined, matches: [] as ProductRow[] }
+    const normQ = key(q)
+    const compactQ = normQ.replace(/[^\p{L}\p{N}]/gu, '')
+    const exact = directory.products.find((p) => {
+      if (!p.sku) return false
+      const pNorm = key(p.sku)
+      const pCompact = pNorm.replace(/[^\p{L}\p{N}]/gu, '')
+      return pNorm === normQ || (compactQ.length >= 3 && pCompact === compactQ)
+    })
+    const tokens = normQ.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+    const partial = directory.products
+      .filter((p) => {
+        if (exact && p.id === exact.id) return false
+        const hay = key(
+          [p.sku, p.title, p.brand, p.pack, p.company, productLabel(p)].join(' '),
+        )
+        const compactHay = hay.replace(/[^\p{L}\p{N}]/gu, '')
+        return (
+          (tokens.length > 0 && tokens.every((t) => hay.includes(t))) ||
+          (compactQ.length >= 3 && compactHay.includes(compactQ))
+        )
+      })
+      .slice(0, exact ? 5 : 6)
+    return { exact, matches: exact ? [exact, ...partial] : partial }
+  }, [directory.products, lookup])
+
+  // Inline fuzzy suggestions for new/pending item form (prevents silent duplicates)
+  const newItemCandidates = useMemo(() => {
+    if (createMode === 'none') return []
+    const desc = {
+      title: newItem.title,
+      brand: newItem.brand,
+      company: newItem.company,
+      pack: newItem.pack,
+      variant: newItem.variant,
+      packaging: newItem.packaging,
+    }
+    const exactDup = directory.products.find((p) => sameProduct(desc, p))
+    if (exactDup) return [exactDup]
+    if (!newItem.title.trim()) return []
+    return candidates(desc, directory.products)
+  }, [createMode, directory.products, newItem])
+
+  // Keep batch.shared synced when shared fields change
+  const syncedBatch = useMemo(() => {
+    if (!isBatch || !form.batch) return undefined
+    return { ...form.batch, shared: sharedFromForm(form) }
+  }, [form, isBatch])
+
+  const batchReport = useMemo(() => {
+    if (!syncedBatch) return undefined
+    return inspectBatch(syncedBatch, directory, projects, media)
+  }, [directory, media, projects, syncedBatch])
+
+  const hasArtwork =
+    form.workflowType === 'artwork' &&
+    !!(media.length || form.attachmentLink.trim())
+  const awaitingDesign =
+    form.workflowType === 'artwork' && (!hasArtwork || !!form.designFirst)
+
+  const conflict = useMemo(() => {
+    if (!isLabels || isBatch || !matched) return undefined
+    return activeMatch(projects, matched, form.supplier, form.workflowType)
+  }, [form.supplier, form.workflowType, isBatch, isLabels, matched, projects])
+
+  const recommendedVersion = useMemo(
+    () => recommendedVersionFor(matched, form.supplier, form.workflowType),
+    [form.supplier, form.workflowType, matched],
+  )
+
+  const effectiveVersion =
+    !form.touched.includes('stageVersion') && form.stageVersion === 'v.1'
+      ? recommendedVersion
+      : form.stageVersion.trim() || 'v.1'
+
+  const reviewers = useMemo(
+    () => [
+      ...new Set<Owner>([
+        ...(awaitingDesign ? (['Design'] as const) : []),
+        ...form.selectedDepts,
+      ]),
+    ],
+    [awaitingDesign, form.selectedDepts],
+  )
+
+  const activeType =
+    WORKFLOW_OPTIONS.find((w) => w.id === form.workflowType) ||
+    WORKFLOW_OPTIONS[0]
+
+  const parsedDueMs = Date.parse(form.deadlineAt + '+03:00')
+  const dueDisplay = Number.isFinite(parsedDueMs)
+    ? date(parsedDueMs, true)
+    : `${prioritySlaHours(form.priority)}h`
+
+  const totalMediaBytes = media.reduce((sum, item) => sum + item.size, 0)
+
+  const hasContent = Boolean(
+    isBatch ||
+      hasSingleSelection ||
+      form.title.trim() ||
+      form.brand.trim() ||
+      form.sku.trim() ||
+      form.remarks.trim() ||
+      form.attachmentLink.trim() ||
+      media.length,
+  )
+
+  // Autosave draft quietly
   useEffect(() => {
     if (!marketing) return
     try {
-      const hasDraftData =
-        form.request.trim() ||
-        form.title.trim() ||
-        form.brand.trim() ||
-        form.sku.trim() ||
-        form.remarks.trim() ||
-        form.attachmentLink.trim()
-      if (form.batch || hasDraftData || media.length) {
+      if (hasContent) {
         localStorage.setItem(
           draftKey,
           JSON.stringify({
             ...form,
+            batch: syncedBatch || form.batch,
             draftId,
             missingFiles: media.length
               ? media.map((f) => f.name)
@@ -776,338 +763,348 @@ export function NewWorkflowPage({
     } catch {
       // Ignore storage quota errors
     }
-  }, [form, marketing, draftKey, draftId, media])
+  }, [draftId, draftKey, form, hasContent, marketing, media, syncedBatch])
 
-  // Manage object URL lifecycle for image previews
-  useEffect(() => {
-    if (!file || !file.type.startsWith('image/')) {
-      setPreviewUrl('')
-      return
-    }
-    const url = URL.createObjectURL(file)
-    setPreviewUrl(url)
-    return () => URL.revokeObjectURL(url)
-  }, [file])
+  // Check if supplier matches known directory entry
+  const selectedSupplierObj = useMemo(
+    () =>
+      directory.suppliers.find(
+        (s) => key(s.name) === key(form.supplier || ''),
+      ),
+    [directory.suppliers, form.supplier],
+  )
 
-  // Focus title on desktop mount for instant typing
   useEffect(() => {
-    if (marketing && window.matchMedia('(min-width: 761px)').matches) {
-      titleInputRef.current?.focus()
+    if (form.supplier && !selectedSupplierObj && sortedSuppliers.length > 0) {
+      setCustomSupplierMode(true)
     }
-  }, [marketing])
+  }, [form.supplier, selectedSupplierObj, sortedSuppliers.length])
 
   function updateField<K extends keyof DraftState>(
-    key: K,
+    field: K,
     value: DraftState[K],
     markTouched = true,
   ) {
     setError('')
     setForm((prev) => {
       const nextTouched =
-        markTouched && !prev.touched.includes(key)
-          ? [...prev.touched, key]
+        markTouched && !prev.touched.includes(field)
+          ? [...prev.touched, field]
           : prev.touched
-      return { ...prev, [key]: value, touched: nextTouched }
-    })
-  }
-
-  function applyHistoryDefaults(
-    brand: string,
-    workflowType: WorkflowType,
-    title: string,
-    currentDraft: DraftState,
-  ): { next: DraftState; appliedCount: number; sourceLabel?: string } {
-    const suggestion = getHistoryDefaults(projects, brand, workflowType, title)
-    const locked = new Set(currentDraft.touched)
-    let appliedCount = 0
-    const next = { ...currentDraft }
-
-    if (
-      !locked.has('company') &&
-      suggestion.company &&
-      suggestion.company !== next.company
-    ) {
-      next.company = suggestion.company
-      appliedCount++
-    }
-    if (
-      !locked.has('supplier') &&
-      suggestion.supplier &&
-      suggestion.supplier !== next.supplier
-    ) {
-      next.supplier = suggestion.supplier
-      appliedCount++
-    }
-    if (
-      !locked.has('artworkChannel') &&
-      suggestion.artworkChannel &&
-      suggestion.artworkChannel !== next.artworkChannel
-    ) {
-      next.artworkChannel = suggestion.artworkChannel
-      appliedCount++
-    }
-    if (
-      !locked.has('productCategory') &&
-      suggestion.productCategory &&
-      suggestion.productCategory !== next.productCategory
-    ) {
-      next.productCategory = suggestion.productCategory
-      appliedCount++
-    }
-    if (
-      !locked.has('priority') &&
-      suggestion.priority &&
-      suggestion.priority !== next.priority
-    ) {
-      next.priority = suggestion.priority
-      if (!locked.has('deadlineAt')) {
-        next.deadlineAt = dateInput(now + suggestion.slaHours * hour)
+      const next: DraftState = { ...prev, [field]: value, touched: nextTouched }
+      if (prev.batch) {
+        next.batch = { ...prev.batch, shared: sharedFromForm(next) }
       }
-      appliedCount++
-    }
-    if (!locked.has('selectedDepts') && suggestion.reviewDepts.length) {
-      next.selectedDepts = suggestion.reviewDepts
-    }
-    if (!locked.has('approvers'))
-      next.approvers = { ...DEFAULT_APPROVERS, ...suggestion.approvers }
-
-    return { next, appliedCount, sourceLabel: suggestion.sourceLabel }
-  }
-
-  function applyFilenameInference(parsed: FilenameInference) {
-    setUndoSnapshot(form)
-    setForm((prev) => {
-      const locked = new Set(prev.touched)
-      let next: DraftState = { ...prev }
-      if (!locked.has('title') && parsed.title) next.title = parsed.title
-      if (!locked.has('workflowType') && parsed.workflowType) {
-        next.workflowType = parsed.workflowType
-      }
-      if (parsed.artworkSubtype && !locked.has('artworkSubtype')) {
-        next.artworkSubtype = parsed.artworkSubtype
-      }
-      if (parsed.proofSubtype && !locked.has('proofSubtype')) {
-        next.proofSubtype = parsed.proofSubtype
-      }
-      if (!locked.has('brand') && parsed.brand) next.brand = parsed.brand
-      if (!locked.has('company') && parsed.company)
-        next.company = parsed.company
-      if (!locked.has('packSize') && parsed.packSize) {
-        next.packSize = parsed.packSize
-      }
-      if (!locked.has('stageVersion') && parsed.stageVersion) {
-        next.stageVersion = parsed.stageVersion
-      }
-      if (!pending && !prev.productId && !locked.has('sku') && parsed.sku) {
-        next.sku = parsed.sku
-        next.productMode = findProducts(parsed.sku).length ? 'existing' : 'new'
-      }
-      if (!locked.has('artworkChannel') && parsed.artworkChannel) {
-        next.artworkChannel = parsed.artworkChannel
-      }
-      if (!locked.has('priority') && parsed.priority) {
-        next.priority = parsed.priority
-        if (!locked.has('deadlineAt')) {
-          next.deadlineAt = dateInput(
-            now + prioritySlaHours(parsed.priority) * hour,
-          )
-        }
-      }
-      const hist = applyHistoryDefaults(
-        next.brand,
-        next.workflowType,
-        next.title,
-        next,
-      )
-      next = hist.next
       return next
     })
+  }
 
-    if (parsed.matchedFrom.length) {
-      setHintNote(
-        `Pre-filled from filename · ${parsed.matchedFrom.join(' · ')}`,
+  function move(nextStep: number) {
+    setError('')
+    setStep(nextStep)
+    requestAnimationFrame(() =>
+      pageRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+    )
+  }
+
+  function addEntryToSelection(nextEntry: BatchEntry) {
+    setSkuNotice('')
+    setError('')
+    setBatchConfirmed(false)
+
+    // Check duplicate against current selection
+    const dup = selectedEntries.some((existing) =>
+      nextEntry.sku && existing.sku
+        ? key(nextEntry.sku) === key(existing.sku)
+        : nextEntry.productId && existing.productId
+          ? nextEntry.productId === existing.productId
+          : sameProduct(nextEntry, existing),
+    )
+    if (dup) {
+      setSkuNotice('This SKU is already added to your workflow.')
+      return false
+    }
+
+    if (selectedEntries.length >= 25) {
+      setSkuNotice('Maximum 25 SKUs per batch.')
+      return false
+    }
+
+    setForm((prev) => {
+      const shared = sharedFromForm(prev)
+      if (selectedEntries.length === 0) {
+        const nextSupplier =
+          !prev.touched.includes('supplier') && nextEntry.productId
+            ? directory.products.find((p) => p.productId === nextEntry.productId)
+                ?.supplier || prev.supplier
+            : prev.supplier
+        return {
+          ...prev,
+          ...entryToFormFields(nextEntry),
+          supplier: nextSupplier,
+          batch: undefined,
+          stageVersion: 'v.1',
+          touched: [
+            ...new Set([
+              ...prev.touched.filter((t) => t !== 'stageVersion'),
+              'title',
+              'brand',
+              'sku',
+            ]),
+          ],
+        }
+      }
+
+      let firstEntry = formToEntry(prev, media)
+      if (!isBatch && firstEntry.mode !== 'pending' && firstEntry.sku.trim()) {
+        const libMatch = directory.products.find((prod) =>
+          firstEntry.productId
+            ? prod.productId === firstEntry.productId
+            : prod.sku && key(prod.sku) === key(firstEntry.sku),
+        )
+        if (libMatch) {
+          firstEntry = {
+            ...firstEntry,
+            mode: 'existing',
+            productId: libMatch.productId,
+            sku: libMatch.sku,
+          }
+        }
+      }
+      const baseRows =
+        isBatch && prev.batch ? prev.batch.rows : [firstEntry]
+      const batch: Batch = {
+        id: prev.batch?.id || makeBatchId(),
+        rows: [...baseRows, nextEntry],
+        shared,
+        source: 'Manual',
+      }
+      return {
+        ...prev,
+        batch: suggestBatchFiles(batch, media),
+      }
+    })
+    return true
+  }
+
+  function removeSelectedEntry(id: string) {
+    setSkuNotice('')
+    setBatchConfirmed(false)
+    setConfirmed('')
+    setError('')
+
+    if (!isBatch || !form.batch) {
+      setForm((prev) => ({
+        ...prev,
+        productId: undefined,
+        productMode: 'existing',
+        sku: '',
+        title: '',
+        brand: '',
+        company: '',
+        packSize: '',
+        variant: '',
+        packaging: '',
+        subcategory: '',
+        productCategory: '',
+        deliverables: '',
+        stageVersion: 'v.1',
+        batch: undefined,
+        touched: prev.touched.filter(
+          (t) =>
+            ![
+              'productId',
+              'sku',
+              'title',
+              'brand',
+              'company',
+              'packSize',
+              'variant',
+              'packaging',
+              'subcategory',
+              'productCategory',
+              'stageVersion',
+            ].includes(t),
+        ),
+      }))
+      return
+    }
+
+    const remaining = form.batch.rows.filter((r) => r.id !== id)
+    if (remaining.length <= 1) {
+      const only = remaining[0]
+      setForm((prev) => ({
+        ...prev,
+        batch: undefined,
+        ...(only ? entryToFormFields(only) : {}),
+      }))
+      return
+    }
+    setForm((prev) =>
+      prev.batch
+        ? { ...prev, batch: { ...prev.batch, rows: remaining } }
+        : prev,
+    )
+  }
+
+  function updateBatchRow(id: string, patch: Partial<BatchEntry>) {
+    setBatchConfirmed(false)
+    setError('')
+    setForm((prev) => {
+      if (!prev.batch) return prev
+      const rows = prev.batch.rows.map((r) =>
+        r.id === id ? { ...r, ...patch } : r,
       )
-    } else {
-      setHintNote('Title cleaned from filename')
+      return { ...prev, batch: { ...prev.batch, rows } }
+    })
+  }
+
+  function updateBatchOverride(
+    id: string,
+    patch: Partial<BatchSettings>,
+  ) {
+    setBatchConfirmed(false)
+    setError('')
+    setForm((prev) => {
+      if (!prev.batch) return prev
+      const rows = prev.batch.rows.map((r) =>
+        r.id === id ? { ...r, override: { ...r.override, ...patch } } : r,
+      )
+      return { ...prev, batch: { ...prev.batch, rows } }
+    })
+  }
+
+  function selectCatalogProduct(p: ProductRow) {
+    const entry = makeBatchEntry(p)
+    const ok = addEntryToSelection(entry)
+    if (ok) {
+      setLookup('')
+      setCreateMode('none')
+      setNewItem(EMPTY_NEW_ITEM)
+      setSkuNotice('')
     }
   }
 
-  async function acceptFiles(list: FileList | null) {
-    if (!list?.length) return
-    if (Array.from(list).some((f) => f.size > 5 * 1024 * 1024)) {
-      setFileError('Use the external proof link for files over 5 MB.')
-      return
-    }
-    const incoming = Array.from(list)
-    const emails = incoming.filter((f) => /\.(msg|eml)$/i.test(f.name))
-    if (emails.length) {
-      try {
-        if (emails.length > 1)
-          throw Error('Choose one email for this workflow.')
-        const { mailText } = await import('./mailIntake')
-        const text = await mailText(emails[0])
-        updateField('request', [form.request, text].filter(Boolean).join('\n'))
-        setNotice(
-          'Email text imported. Review before extraction and attach proof files separately.',
-        )
-        setFileError('')
-      } catch (e) {
-        setFileError(String(e))
+  function openCreateMode(mode: 'new' | 'pending') {
+    setSkuNotice('')
+    setCreateMode(mode)
+    const trimmed = lookup.trim()
+    setNewItem({
+      sku: mode === 'new' ? trimmed : '',
+      title: mode === 'pending' ? trimmed : '',
+      brand: filterBrand || '',
+      company: '',
+      pack: '',
+      variant: '',
+      packaging: '',
+      category: filterCategory || '',
+    })
+  }
+
+  function submitNewItem() {
+    setSkuNotice('')
+    const title = newItem.title.trim()
+    const brand = newItem.brand.trim()
+    const company = newItem.company.trim()
+    const pack = newItem.pack.trim()
+    const sku = newItem.sku.trim()
+
+    if (createMode === 'new') {
+      if (!officialCode(sku)) {
+        setSkuNotice('Enter a valid official SKU code (not Pending/TBD).')
+        return
+      }
+      const existing = directory.products.find(
+        (p) => p.sku && key(p.sku) === key(sku),
+      )
+      if (existing) {
+        setSkuNotice('That SKU code already exists in Library — select it instead.')
         return
       }
     }
-    const added = incoming.filter((f) => !emails.includes(f))
-    if (!added.length) return
-    const next = [...media, ...added]
-    if (
-      next.length > 10 ||
-      next.reduce((n, f) => n + f.size, 0) > 8 * 1024 * 1024 ||
-      next.some((f) => !f.size || !mediaTypes.includes(f.type))
-    ) {
-      setFileError('Choose up to 10 non-empty supported files, 8 MB total.')
+    if (!title || !brand || !company || !pack) {
+      setSkuNotice('Enter product title, brand, company and pack size.')
       return
     }
-    updateField('missingFiles', undefined, false)
-    setMedia(next)
-    setFileError('')
-    if (!file && !form.batch)
-      applyFilenameInference(parseFilename(next[0].name, projects))
-  }
-  function handleFileChange(e: ChangeEvent<HTMLInputElement>) {
-    acceptFiles(e.target.files)
-    e.target.value = ''
-  }
-  function handleDrop(e: DragEvent<HTMLDivElement>) {
-    e.preventDefault()
-    setDragActive(false)
-    acceptFiles(e.dataTransfer.files)
-  }
-  function handlePaste(e: ClipboardEvent<HTMLFormElement>) {
-    if (step === 0) acceptFiles(e.clipboardData.files)
-  }
-  function handleTitleChange(val: string) {
-    setError('')
-    setForm((prev) => {
-      const nextTouched = prev.touched.includes('title')
-        ? prev.touched
-        : [...prev.touched, 'title']
-      let next: DraftState = { ...prev, title: val, touched: nextTouched }
-      if (!prev.touched.includes('brand') && val.trim().length >= 3) {
-        const detectedBrand = inferBrandFromText(val, projects)
-        if (detectedBrand && detectedBrand !== prev.brand) {
-          next.brand = detectedBrand
-          const hist = applyHistoryDefaults(
-            detectedBrand,
-            next.workflowType,
-            val,
-            next,
-          )
-          next = hist.next
-          if (hist.sourceLabel) setHintNote(hist.sourceLabel)
-        }
-      }
-      return next
-    })
-  }
-
-  function pickTitleHistory(p: Project) {
-    setTitleFocused(false)
-    setUndoSnapshot(form)
-    setForm((prev) => {
-      const locked = new Set(prev.touched)
-      const next: DraftState = {
-        ...prev,
-        title: p.title,
-        brand: !locked.has('brand') && p.brand ? p.brand : prev.brand,
-        company: !locked.has('company') && p.company ? p.company : prev.company,
-        supplier:
-          !locked.has('supplier') && p.supplier ? p.supplier : prev.supplier,
-        artworkChannel:
-          !locked.has('artworkChannel') && p.workflow?.artworkChannel
-            ? p.workflow.artworkChannel
-            : prev.artworkChannel,
-        packSize:
-          !locked.has('packSize') && p.workflow?.packSize
-            ? p.workflow.packSize
-            : prev.packSize,
-        productCategory:
-          !locked.has('productCategory') && p.workflow?.productCategory
-            ? p.workflow.productCategory
-            : prev.productCategory,
-        workflowType:
-          !locked.has('workflowType') && p.workflow?.workflowType
-            ? p.workflow.workflowType
-            : prev.workflowType,
-        selectedDepts:
-          !locked.has('selectedDepts') &&
-          p.workflow?.selectedReviewDepts?.length
-            ? p.workflow.selectedReviewDepts.filter((d) =>
-                REVIEWABLE_DEPTS.includes(d),
-              )
-            : prev.selectedDepts,
-        approvers: locked.has('approvers')
-          ? prev.approvers
-          : {
-              ...DEFAULT_APPROVERS,
-              ...(p.workflow?.assignedApprovers || {}),
-            },
-        touched: prev.touched.includes('title')
-          ? prev.touched
-          : [...prev.touched, 'title'],
-      }
-      return next
-    })
-    setHintNote(`Defaults copied from "${p.title}"`)
-  }
-
-  function handleBrandChange(val: string, lock = true) {
-    setError('')
-    setForm((prev) => {
-      const nextTouched =
-        lock && !prev.touched.includes('brand')
-          ? [...prev.touched, 'brand']
-          : prev.touched
-      const base: DraftState = { ...prev, brand: val, touched: nextTouched }
-      const hist = applyHistoryDefaults(
-        val,
-        base.workflowType,
-        base.title,
-        base,
+    const exactDup = directory.products.find((p) =>
+      sameProduct(
+        {
+          title,
+          brand,
+          company,
+          pack,
+          variant: newItem.variant,
+          packaging: newItem.packaging,
+        },
+        p,
+      ),
+    )
+    if (exactDup) {
+      setSkuNotice(
+        `Matches existing Library product (${productLabel(exactDup)}). Select it above instead.`,
       )
-      if (hist.sourceLabel && val.trim().length >= 2) {
-        setHintNote(hist.sourceLabel)
-      }
-      return hist.next
+      return
+    }
+
+    const ok = addEntryToSelection({
+      id: crypto.randomUUID(),
+      mode: createMode === 'new' ? 'new' : 'pending',
+      sku: createMode === 'new' ? sku : '',
+      title,
+      brand,
+      company,
+      pack,
+      variant: newItem.variant.trim(),
+      packaging: newItem.packaging.trim(),
+      subcategory: '',
+      category: newItem.category.trim(),
+      files: [],
+      link: '',
+      design: false,
+      override: {},
     })
+    if (ok) {
+      setCreateMode('none')
+      setLookup('')
+      setNewItem(EMPTY_NEW_ITEM)
+    }
   }
 
-  function selectWorkflowType(nextType: WorkflowType) {
-    setError('')
-    setForm((prev) => {
-      const nextTouched = prev.touched.includes('workflowType')
-        ? prev.touched
-        : [...prev.touched, 'workflowType']
-      const base: DraftState = {
+  function handleLookupChange(val: string) {
+    setLookup(val)
+    setSkuNotice('')
+    setCreateMode('none')
+  }
+
+  function selectChannel(label: string) {
+    const nextCategory = categoryForChannel(label)
+    if (nextCategory !== 'Labels' && isBatch) {
+      setForm((prev) => ({
         ...prev,
-        workflowType: nextType,
-        touched: nextTouched,
-      }
-      return applyHistoryDefaults(base.brand, nextType, base.title, base).next
-    })
+        artworkChannel: label,
+        batch: undefined,
+        touched: [...new Set([...prev.touched, 'artworkChannel'])],
+      }))
+      return
+    }
+    updateField('artworkChannel', label)
   }
 
   function selectPriority(level: PriorityLevel) {
     setError('')
     setForm((prev) => {
-      const nextTouched = Array.from(new Set([...prev.touched, 'priority']))
-      return {
+      const next: DraftState = {
         ...prev,
         priority: level,
         deadlineAt: prev.touched.includes('deadlineAt')
           ? prev.deadlineAt
           : dateInput(now + prioritySlaHours(level) * hour),
-        touched: nextTouched,
+        touched: [...new Set([...prev.touched, 'priority'])],
       }
+      if (prev.batch) {
+        next.batch = { ...prev.batch, shared: sharedFromForm(next) }
+      }
+      return next
     })
   }
 
@@ -1115,100 +1112,239 @@ export function NewWorkflowPage({
     setError('')
     setForm((prev) => {
       const exists = prev.selectedDepts.includes(dept)
+      if (exists && prev.selectedDepts.length === 1) return prev
       const nextDepts = exists
         ? prev.selectedDepts.filter((d) => d !== dept)
         : [...prev.selectedDepts, dept]
-      return {
+      const next: DraftState = {
         ...prev,
         selectedDepts: nextDepts,
-        touched: prev.touched.includes('selectedDepts')
-          ? prev.touched
-          : [...prev.touched, 'selectedDepts'],
+        touched: [...new Set([...prev.touched, 'selectedDepts'])],
+      }
+      if (prev.batch) {
+        next.batch = { ...prev.batch, shared: sharedFromForm(next) }
+      }
+      return next
+    })
+  }
+
+  function acceptFiles(list: FileList | null) {
+    if (!list?.length) return
+    const incoming = Array.from(list)
+    if (incoming.some((f) => f.size > 5 * 1024 * 1024)) {
+      setFileError('Files must be under 5 MB each. Use the external proof link for larger files.')
+      return
+    }
+    const existingKeys = new Set(media.map(fileKey))
+    const deduped = incoming.filter((f) => !existingKeys.has(fileKey(f)))
+    if (!deduped.length) {
+      setFileError('Those files are already attached.')
+      return
+    }
+    const next = [...media, ...deduped]
+    if (
+      next.length > 10 ||
+      next.reduce((n, f) => n + f.size, 0) > 8 * 1024 * 1024 ||
+      next.some((f) => !f.size || !mediaTypes.includes(f.type))
+    ) {
+      setFileError('Attach up to 10 supported files (PDF, images, video, audio), 8 MB total.')
+      return
+    }
+    setFileError('')
+    updateField('missingFiles', undefined, false)
+    setMedia(next)
+    if (isBatch && form.batch) {
+      setForm((prev) =>
+        prev.batch
+          ? { ...prev, batch: suggestBatchFiles(prev.batch, next) }
+          : prev,
+      )
+    }
+  }
+
+  function removeFile(target: File) {
+    const k = fileKey(target)
+    setMedia((prev) => prev.filter((f) => fileKey(f) !== k))
+    setFileError('')
+    if (isBatch && form.batch) {
+      setForm((prev) =>
+        prev.batch
+          ? {
+              ...prev,
+              batch: {
+                ...prev.batch,
+                rows: prev.batch.rows.map((r) => ({
+                  ...r,
+                  files: r.files.filter((fk) => fk !== k),
+                })),
+              },
+            }
+          : prev,
+      )
+    }
+  }
+
+  function assignFileToRow(fk: string, targetRowId: string) {
+    setForm((prev) => {
+      if (!prev.batch) return prev
+      return {
+        ...prev,
+        batch: {
+          ...prev.batch,
+          rows: prev.batch.rows.map((r) => {
+            const without = r.files.filter((x) => x !== fk)
+            return r.id === targetRowId
+              ? { ...r, files: [...without, fk] }
+              : { ...r, files: without }
+          }),
+        },
       }
     })
   }
 
-  function handleUndoInference() {
-    if (!undoSnapshot) return
-    setLookup('')
-    setForm(undoSnapshot)
-    setUndoSnapshot(null)
-    setHintNote('')
-  }
-
-  function handleResetInferred() {
-    setLookup('')
-    confirm('')
-    const fresh = makeDefaultDraft(now)
-    const parsed = file ? parseFilename(file.name, projects) : null
-    if (parsed) {
-      let next: DraftState = {
-        ...fresh,
-        title: parsed.title || '',
-        workflowType: parsed.workflowType || fresh.workflowType,
-        brand: parsed.brand || '',
-        company: parsed.company || '',
-        packSize: parsed.packSize || '',
-        stageVersion: parsed.stageVersion || fresh.stageVersion,
-        sku: parsed.sku || '',
-        productMode:
-          parsed.sku && !findProducts(parsed.sku).length ? 'new' : 'existing',
-        artworkChannel: parsed.artworkChannel || fresh.artworkChannel,
-        priority: parsed.priority || fresh.priority,
-      }
-      next = applyHistoryDefaults(
-        next.brand,
-        next.workflowType,
-        next.title,
-        next,
-      ).next
-      setForm(next)
-      setHintNote(
-        parsed.matchedFrom.length
-          ? `Re-inferred from filename · ${parsed.matchedFrom.join(' · ')}`
-          : 'Reset to smart defaults',
-      )
-    } else {
-      setForm(fresh)
-      setHintNote('')
-    }
-    setUndoSnapshot(null)
+  function handleDrop(e: DragEvent<HTMLDivElement>) {
+    e.preventDefault()
+    setDragActive(false)
+    acceptFiles(e.dataTransfer.files)
   }
 
   function handleDiscard() {
-    stopRecording()
     localStorage.removeItem(draftKey)
     setMedia([])
-    setNotice('')
-    move(0)
+    setLookup('')
+    setCreateMode('none')
+    setNewItem(EMPTY_NEW_ITEM)
+    setFilterBrand('')
+    setFilterCategory('')
+    setBrowseOpen(false)
+    setSkuNotice('')
+    setCustomSupplierMode(false)
+    setCustomSupplierNote('')
     setFileError('')
     setError('')
-    setHintNote('')
-    setUndoSnapshot(null)
+    setConfirmed('')
+    setBatchConfirmed(false)
     setDraftId(undefined)
-    setLookup('')
-    confirm('')
     setForm(makeDefaultDraft(now))
+    move(0)
+  }
+
+  // Step validations
+  function validateStep(index: number): string {
+    if (index === 0) {
+      if (!form.artworkChannel) return 'Choose an artwork channel to continue.'
+      return ''
+    }
+    if (index === 1) {
+      if (isLabels) {
+        if (selectedEntries.length === 0) {
+          return 'Select at least one SKU from Library, or add a new / pending item.'
+        }
+        if (isBatch && form.batch) {
+          for (const r of form.batch.rows) {
+            const label = r.title.trim() || r.sku.trim() || 'Selected SKU'
+            const p = directory.products.find((prod) =>
+              r.productId
+                ? prod.productId === r.productId
+                : !!r.sku && key(prod.sku) === key(r.sku),
+            )
+            if (r.mode === 'existing' && !p) {
+              return `"${label}" was not found in the Library. Remove it and re-select from search.`
+            }
+            if (r.mode === 'new' && p) {
+              return `"${label}" (${r.sku}) already exists in the Library. Remove it and add the existing match.`
+            }
+            if (r.mode === 'new' && !officialCode(r.sku)) {
+              return `"${label}" needs a valid official SKU code.`
+            }
+            if (!r.title.trim()) {
+              return `"${label}" is missing a product title.`
+            }
+            if (!r.brand.trim()) {
+              return `"${label}" is missing a brand.`
+            }
+            if (r.mode !== 'existing' && (!r.company.trim() || !r.pack.trim())) {
+              return `"${label}" is missing company or pack size.`
+            }
+          }
+        }
+        return ''
+      }
+      if (!form.title.trim()) return 'Enter a project title.'
+      if (!form.brand.trim()) return 'Enter or select a brand.'
+      return ''
+    }
+    if (index === 2) {
+      const received = Date.parse(form.receivedAt + '+03:00')
+      const review =
+        form.historical && !awaitingDesign && form.reviewAt
+          ? Date.parse(form.reviewAt + '+03:00')
+          : received
+      if (!Number.isFinite(received) || received > Date.now()) {
+        return 'Received date must be up to now in Qatar time.'
+      }
+      if (
+        !Number.isFinite(review) ||
+        review < received ||
+        review > Date.now() ||
+        !Number.isFinite(parsedDueMs) ||
+        parsedDueMs <= (form.historical ? review : Date.now())
+      ) {
+        return 'Check Qatar timestamps: deadline must be after receipt / now.'
+      }
+      if (!/^v\.[1-9]\d*$/i.test(effectiveVersion)) {
+        return 'Version should look like v.1 or v.2.'
+      }
+      return ''
+    }
+    if (index === 3) {
+      if (isBatch && syncedBatch) {
+        const check = inspectBatch(syncedBatch, directory, projects, media)
+        if (check.unused.size > 0) {
+          return 'Assign every attached file to a SKU or remove unused files.'
+        }
+        const rowMissingProof = check.rows.find((x) =>
+          x.issue.some((msg) =>
+            ['Assign proof or routing', 'Check proof link'].includes(msg),
+          ),
+        )
+        if (rowMissingProof) {
+          return `Assign a file, valid https:// proof link, or Design-first routing for "${rowMissingProof.r.title || rowMissingProof.r.sku}".`
+        }
+        return ''
+      }
+      if (!isValidHttpsUrl(form.attachmentLink)) {
+        return 'External proof link must be a valid URL starting with https://.'
+      }
+      return ''
+    }
+    return ''
+  }
+
+  function handleNext() {
+    const msg = validateStep(step)
+    if (msg) {
+      setError(msg)
+      return
+    }
+    move(Math.min(STEP_LABELS.length - 1, step + 1))
   }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
-    if (step !== 2 || !marketing || busy) return
+    if (step !== 4 || !marketing || busy) return
     setError('')
 
-    if (form.batch) {
-      if (
-        !e.currentTarget.querySelector<HTMLInputElement>('.bt-bottom input')
-          ?.checked
-      ) {
-        setError('Confirm the batch before launching.')
+    if (isBatch && syncedBatch) {
+      if (!batchConfirmed) {
+        setError('Confirm the batch checklist before launching.')
         return
       }
       setBusy(true)
       try {
         await save(
           await batchCommand(
-            form.batch,
+            syncedBatch,
             directory,
             projects,
             media,
@@ -1217,65 +1353,42 @@ export function NewWorkflowPage({
           ),
         )
         localStorage.removeItem(draftKey)
-      } catch (e) {
+      } catch (err) {
         setError(
-          e instanceof Error
-            ? e.message
-            : 'Unable to launch batch. Retry from this draft.',
+          err instanceof Error
+            ? err.message
+            : 'Unable to launch batch. Please review any highlighted rows.',
         )
       } finally {
         setBusy(false)
       }
       return
     }
-    const cleanTitle = form.title.trim()
-    if (!cleanTitle) {
-      setError('Enter a project title to launch.')
-      titleInputRef.current?.focus()
-      return
-    }
-    if (!form.brand.trim()) {
-      setError('Enter or select a brand.')
-      return
-    }
-    if (form.missingFiles?.length && !file) {
-      setError('Return to Capture to restore or remove missing attachments.')
-      return
-    }
-    if (!readyForReview) {
-      setError('Check product details on Identify.')
-      return
-    }
-    if (conflict && confirmed !== conflict.id) {
-      setError('Acknowledge the active workflow before continuing.')
-      return
-    }
-    if (!awaitingDesign && form.selectedDepts.length === 0) {
-      setError('Select at least one review department for this proof.')
-      return
-    }
-    if (reviewers.some((owner) => !form.approvers[owner]?.userName.trim())) {
-      setError(
-        'Enter a name for each selected department under Assign reviewers.',
-      )
-      return
-    }
-    if (form.attachmentLink.trim()) {
-      if (
-        !URL.canParse(form.attachmentLink.trim()) ||
-        new URL(form.attachmentLink.trim()).protocol !== 'https:'
-      ) {
-        setError(
-          'External proof link must start with https://. Edit in Capture.',
-        )
+
+    for (let i = 0; i < 4; i++) {
+      const msg = validateStep(i)
+      if (msg) {
+        setError(msg)
         return
       }
     }
+    if (conflict && confirmed !== conflict.id) {
+      setError('Acknowledge the active workflow before launching.')
+      return
+    }
+    if (!awaitingDesign && form.selectedDepts.length === 0) {
+      setError('Select at least one review department.')
+      return
+    }
+    if (reviewers.some((owner) => !form.approvers[owner]?.userName.trim())) {
+      setError('Enter a name for every assigned reviewer.')
+      return
+    }
 
+    const file = media[0]
     setBusy(true)
     try {
-      const files = file ? await attachment(file) : {}
-      const category = categoryForChannel(form.artworkChannel)
+      const encoded = file ? await attachment(file) : {}
       const assignedApprovers: Partial<Record<Owner, ApproverInfo>> = {}
       if (form.workflowType === 'artwork') {
         assignedApprovers.Design =
@@ -1289,52 +1402,28 @@ export function NewWorkflowPage({
         (form.packSize.trim()
           ? `${form.packSize.trim()} Artwork`
           : 'Master artwork')
-
-      const received = Date.parse(form.receivedAt + '+03:00')
-      const review =
-        form.historical && !awaitingDesign && form.reviewAt
-          ? Date.parse(form.reviewAt + '+03:00')
-          : received
-      if (!Number.isFinite(received) || received > Date.now()) {
-        setError('Choose a received date up to now in Qatar time.')
-        return
+      const remarksParts = [form.remarks.trim()]
+      if (customSupplierMode && customSupplierNote.trim()) {
+        remarksParts.push(`Supplier contact: ${customSupplierNote.trim()}`)
       }
-      if (
-        !Number.isFinite(review) ||
-        review < received ||
-        review > Date.now() ||
-        parsedDueMs <= review
-      ) {
-        setError(
-          'Review must start on or after receipt, no later than now and before the deadline.',
-        )
-        return
-      }
-      if (
-        !Number.isFinite(parsedDueMs) ||
-        (!form.historical && parsedDueMs <= Date.now())
-      ) {
-        setError('Choose a future deadline in Qatar time.')
-        return
-      }
+      const finalRemarks = remarksParts.filter(Boolean).join('\n')
 
       await save({
         kind: 'create',
         draftId,
-        productId: category === 'Labels' ? matched?.productId : undefined,
+        productId: isLabels ? matched?.productId : undefined,
         fields: {
           productMode: pending ? 'pending' : matched ? 'existing' : 'new',
           variant: form.variant || '',
           confirmActive: confirmed,
-          title: cleanTitle,
+          title: form.title.trim(),
           category,
           deliverables,
           company: form.company.trim(),
           brand: form.brand.trim(),
-          sku:
-            category === 'Labels'
-              ? (matched?.sku ?? (pending ? '' : form.sku.trim()))
-              : '',
+          sku: isLabels
+            ? (matched?.sku ?? (pending ? '' : form.sku.trim()))
+            : '',
           subcategory: matched?.subcategory || form.subcategory || '',
           packaging: matched?.packaging || form.packaging || '',
           supplier: form.supplier.trim(),
@@ -1343,12 +1432,11 @@ export function NewWorkflowPage({
           received: form.receivedAt,
           review: form.reviewAt || form.receivedAt,
           deadline: form.deadlineAt,
-          remarks: form.remarks.trim(),
-          urgent:
-            form.priority === 'Urgent' || form.priority === 'High' ? 'on' : '',
+          remarks: finalRemarks,
+          urgent: form.priority === 'Normal' ? '' : 'on',
         },
         owners: form.selectedDepts,
-        ...files,
+        ...encoded,
         additionalFiles: await Promise.all(
           media.slice(1).map(async (f) => ({
             name: f.name,
@@ -1372,64 +1460,48 @@ export function NewWorkflowPage({
           assignedApprovers,
           attachmentFileName: file?.name,
           attachmentLink: form.attachmentLink.trim() || undefined,
-          remarks: form.remarks.trim() || undefined,
+          remarks: finalRemarks || undefined,
           initiator: user.name,
         },
       })
       localStorage.removeItem(draftKey)
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to launch workflow')
+      setError(err instanceof Error ? err.message : 'Unable to launch workflow.')
     } finally {
       setBusy(false)
     }
   }
 
-  const activeType =
-    WORKFLOW_OPTIONS.find((w) => w.id === form.workflowType) ||
-    WORKFLOW_OPTIONS[0]
-  const parsedDueMs = Date.parse(form.deadlineAt + '+03:00')
-  const dueDisplay = Number.isFinite(parsedDueMs)
-    ? date(parsedDueMs, true)
-    : `${prioritySlaHours(form.priority)}h`
-  const routeText = awaitingDesign
-    ? `Design Studio · ${form.approvers.Design?.userName || 'Nazir Abbas'}`
-    : form.selectedDepts.length
-      ? form.selectedDepts.join(', ')
-      : 'Select reviewers'
-  const category = categoryForChannel(form.artworkChannel)
-
-  // Read-only state (Admin / Guest)
+  // Read-only role gate
   if (!marketing) {
     return (
       <div className="nw-page">
-        <div className="nw-topbar">
-          <button type="button" className="nw-back" onClick={back}>
+        <header className="nw-header">
+          <button type="button" className="nw-back-link" onClick={back}>
             <ArrowLeft size={16} />
             <span>Back</span>
           </button>
-          <h2>New Project</h2>
-          <div className="nw-topbar-right" />
-        </div>
+        </header>
         <div className="nw-readonly">
-          <Lock size={26} strokeWidth={1.6} />
+          <Lock size={24} strokeWidth={1.6} />
           <h2>Marketing access required</h2>
           <p>
-            You are currently viewing ARTFLOW in read-only {user.role} mode.
+            You are viewing ARTFLOW in read-only {user.role} mode.
             {user.demo
-              ? ' Sign in with the Marketing PIN to create and launch workflows.'
+              ? ' Sign in with the Marketing PIN to initiate workflows.'
               : ' Ask a Marketing coordinator to launch new artwork requests.'}
           </p>
           <div className="nw-readonly-actions">
             {onSwitchAccount && (
               <button
                 type="button"
-                className="nw-launch-btn"
+                className="nw-btn-primary"
                 onClick={onSwitchAccount}
               >
                 Sign in as Marketing
               </button>
             )}
-            <button type="button" className="nw-ghost-btn" onClick={back}>
+            <button type="button" className="nw-btn-secondary" onClick={back}>
               Back to Home
             </button>
           </div>
@@ -1438,466 +1510,1072 @@ export function NewWorkflowPage({
     )
   }
 
-  const reviewers = [
-    ...new Set<Owner>([
-      ...(awaitingDesign ? ['Design' as const] : []),
-      ...form.selectedDepts,
-    ]),
-  ]
-  const totalMediaBytes = media.reduce((sum, item) => sum + item.size, 0)
-  const missingCode =
-    category === 'Labels' &&
-    !pending &&
-    !matched &&
-    (!officialCode(form.sku) || form.productMode !== 'new')
-  const missingSpecs =
-    category === 'Labels' &&
-    pending &&
-    (!form.packSize.trim() || !form.company.trim())
-  const readyForReview = Boolean(
-    !missingCode &&
-    !missingSpecs &&
-    form.title.trim() &&
-    form.brand.trim() &&
-    !(matched && form.productMode === 'new') &&
-    (category !== 'Labels' || (!duplicate && (!form.productId || matched))),
-  )
-  const recommendedVersion = Math.max(lastVersion + 1, previousVersion)
-  const effectiveVersion =
-    !touchedSet.has('stageVersion') && form.stageVersion === 'v.1'
-      ? 'v.' + recommendedVersion
-      : form.stageVersion.trim() || 'v.1'
-  function chooseProduct(p: ProductRow) {
-    setLookup('')
-    confirm('')
-    setForm((prev) => ({
-      ...prev,
-      ...productFields(p),
-      supplier: prev.touched.includes('supplier')
-        ? prev.supplier
-        : p.supplier || '',
-      stageVersion: 'v.1',
-      touched: [
-        ...new Set([
-          ...prev.touched.filter((k) => k !== 'stageVersion'),
-          ...Object.keys(productFields(p)),
-        ]),
-      ],
-    }))
-  }
-  const itemcodeField = (
-    <div className="nw-field wf-products">
-      {category === 'Labels' && (
-        <div className="wf-options">
-          {(['existing', 'new', 'pending'] as const).map((mode, i) => (
-            <button
-              type="button"
-              key={mode}
-              aria-pressed={(form.productMode || 'existing') === mode}
-              onClick={() => {
-                if ((form.productMode || 'existing') === mode) return
-                setLookup('')
-                confirm('')
-                setForm((prev) => ({
-                  ...prev,
-                  productMode: mode,
-                  productId: undefined,
-                  sku: mode === 'new' && !matched ? lookup : '',
-                  ...(matched
-                    ? {
-                        title: '',
-                        company: '',
-                        brand: '',
-                        variant: '',
-                        packSize: '',
-                        packaging: '',
-                        subcategory: '',
-                        productCategory: '',
-                        supplier: '',
-                        deliverables: '',
-                        stageVersion: 'v.1',
-                      }
-                    : {}),
-                  touched: [
-                    ...prev.touched.filter(
-                      (k) =>
-                        k !== 'sku' &&
-                        (!matched || !(k in productFields(matched))),
-                    ),
-                    ...(mode === 'pending' || (mode === 'new' && lookup)
-                      ? ['sku']
-                      : []),
-                  ],
-                }))
-              }}
-            >
-              {['Existing', 'New code', 'Code pending'][i]}
-            </button>
-          ))}
-        </div>
-      )}
-      {pending ? (
-        <small className="wf-pending">
-          Item code pending · assign later in the project or Library
-        </small>
-      ) : (
-        <>
-          <label htmlFor="nw-sku">
-            {form.productMode === 'new'
-              ? 'New item code'
-              : 'Item code or product name'}
-          </label>
-          <input
-            id="nw-sku"
-            autoComplete="off"
-            placeholder="Search SKU, brand or description"
-            value={lookup || (matched ? productLabel(matched) : form.sku)}
-            onChange={(e) => {
-              const value = e.target.value
-              const found = findProducts(value)[0]
-              if (found && form.productMode !== 'new') {
-                chooseProduct(found)
-                return
-              }
-              setLookup(value)
-              setForm((prev) => ({
-                ...prev,
-                ...(matched && prev.productId
-                  ? {
-                      title: '',
-                      company: '',
-                      brand: '',
-                      packSize: '',
-                      packaging: '',
-                      subcategory: '',
-                      variant: '',
-                      productCategory: '',
-                      deliverables: '',
-                    }
-                  : {}),
-                sku: prev.productMode === 'new' ? value : '',
-                productId: undefined,
-                touched: [
-                  ...prev.touched.filter(
-                    (k) =>
-                      k !== 'sku' &&
-                      (!matched || !(k in productFields(matched))),
-                  ),
-                  ...(value ? ['sku'] : []),
-                ],
-              }))
-            }}
-          />
-          {lookup &&
-            form.productMode !== 'new' &&
-            directory.products
-              .filter((p) =>
-                key(
-                  [p.title, p.brand, p.sku, productLabel(p)].join(' '),
-                ).includes(key(lookup)),
-              )
-              .slice(0, 5)
-              .map((p) => (
-                <button
-                  className="wf-match"
-                  type="button"
-                  key={p.id}
-                  onClick={() => chooseProduct(p)}
-                >
-                  {productLabel(p)} · {p.title} · {p.company}
-                </button>
-              ))}
-          {category === 'Labels' &&
-            lookup &&
-            form.productMode !== 'new' &&
-            !matched && (
-              <small>
-                Select a match or choose New code to register this item.
-              </small>
-            )}
-          {matched && form.productMode === 'new' && (
-            <small className="wf-pending">
-              This code exists.{' '}
-              <button type="button" onClick={() => chooseProduct(matched)}>
-                Use existing product
-              </button>
-            </small>
-          )}
-        </>
-      )}
-    </div>
-  )
+  const batchReady = !batchReport || batchReport.ready
+  const canJumpTo = (idx: number) => idx <= step
+
   return (
     <form
+      ref={pageRef}
       className="nw-page"
       inert={busy}
       onSubmit={handleSubmit}
-      onPaste={handlePaste}
       noValidate
     >
-      <div className="nw-topbar">
-        <div className="nw-title-group">
-          <h2>New Project</h2>
-          <p className="nw-subtitle">
-            Capture a brief, attach proofs and launch
-          </p>
+      {/* Top header */}
+      <header className="nw-header">
+        <div className="nw-header-left">
+          <button
+            type="button"
+            className="nw-back-link"
+            aria-label="Back"
+            title="Back"
+            onClick={back}
+          >
+            <ArrowLeft size={16} />
+          </button>
+          <div className="nw-heading">
+            <h1>Initiate Workflow</h1>
+            <p>
+              {isBatch
+                ? `${selectedEntries.length} SKUs queued · ${form.artworkChannel}`
+                : `${form.artworkChannel} · ${activeType.label}`}
+            </p>
+          </div>
         </div>
 
-        <div
-          className="nw-step-switch"
-          role="tablist"
-          aria-label="Project steps"
-        >
-          {['Capture', 'Identify', 'Review & Launch'].map((label, i) => {
-            const disabled =
-              busy ||
-              (i === 2 &&
-                (form.batch
-                  ? !inspectBatch(form.batch, directory, projects, media).ready
-                  : !readyForReview) &&
-                step < 2)
-            return (
-              <button
-                key={label}
-                type="button"
-                role="tab"
-                aria-selected={step === i}
-                disabled={disabled}
-                className={
-                  step === i ? 'active' : step > i ? 'done' : undefined
-                }
-                onClick={() => {
-                  if (!disabled) move(i)
-                }}
-              >
-                <span className="nw-step-index">0{i + 1}</span>
-                <span>{label}</span>
-              </button>
-            )
-          })}
-        </div>
-
-        <div className="nw-topbar-right">
+        <div className="nw-header-right">
           <DraftTools
             title={
-              form.batch
-                ? 'Batch · ' +
-                  form.batch.rows.length +
-                  ' SKUs · ' +
-                  (form.batch.rows[0].title || form.batch.id)
+              isBatch && form.batch
+                ? `Batch · ${form.batch.rows.length} SKUs · ${form.batch.rows[0]?.title || form.batch.id}`
                 : undefined
             }
             form={form}
             files={media}
             activeId={draftId}
-            hasContent={!!hasContent}
+            hasContent={hasContent}
             saveId={setDraftId}
             restore={(draft, files, id) => {
               setForm({ ...makeDefaultDraft(now), ...draft, draftId: id })
               setMedia(files)
               setDraftId(id)
-              confirm('')
+              setConfirmed('')
+              setBatchConfirmed(false)
               setLookup('')
-              setHintNote('Marketing draft restored')
               move(0)
             }}
           />
           {hasContent && (
-            <>
-              <button
-                type="button"
-                className="nw-text-btn"
-                onClick={handleDiscard}
-              >
-                Discard
-              </button>
-            </>
+            <button
+              type="button"
+              className="nw-btn-text"
+              onClick={handleDiscard}
+            >
+              Discard
+            </button>
           )}
         </div>
-      </div>
+      </header>
 
-      {step === 0 && (
-        <div className="nw-studio nw-studio-capture">
-          <section className="nw-card">
-            <div className="nw-card-head">
-              <div>
-                <h3>Brief &amp; Category</h3>
-                <p>Choose a workflow channel and paste or record your notes.</p>
+      {/* Progress stepper (desktop horizontal + mobile compact bar) */}
+      <nav className="nw-stepper" aria-label="Workflow steps">
+        <ol className="nw-stepper-list">
+          {STEP_LABELS.map((label, i) => {
+            const state = i === step ? 'active' : i < step ? 'done' : 'upcoming'
+            return (
+              <li key={label} className={`nw-step-item is-${state}`}>
+                <button
+                  type="button"
+                  disabled={!canJumpTo(i)}
+                  aria-current={i === step ? 'step' : undefined}
+                  onClick={() => {
+                    if (canJumpTo(i)) move(i)
+                  }}
+                >
+                  <span className="nw-step-num" aria-hidden="true">
+                    {i < step ? <Check size={12} strokeWidth={2.6} /> : i + 1}
+                  </span>
+                  <span className="nw-step-label">{label}</span>
+                </button>
+              </li>
+            )
+          })}
+        </ol>
+
+        <div className="nw-stepper-mobile">
+          <div className="nw-stepper-mobile-meta">
+            <span>
+              Step {step + 1} of {STEP_LABELS.length}
+            </span>
+            <strong>{STEP_LABELS[step]}</strong>
+          </div>
+          <div className="nw-progress-track" aria-hidden="true">
+            <div
+              className="nw-progress-fill"
+              style={{ width: `${((step + 1) / STEP_LABELS.length) * 100}%` }}
+            />
+          </div>
+        </div>
+      </nav>
+
+      {/* Single-elevation active slide */}
+      <section className="nw-sheet" key={step}>
+        {/* SLIDE 1: CHANNEL & TYPE */}
+        {step === 0 && (
+          <div className="nw-slide">
+            <div className="nw-slide-head">
+              <h2>Channel &amp; Workflow Type</h2>
+              <p>Classify the request channel and select how it should be routed.</p>
+            </div>
+
+            <div className="nw-group">
+              <span className="nw-label">Artwork channel</span>
+              <div className="nw-choice-grid nw-choice-grid-4">
+                {CHANNEL_OPTIONS.map((ch) => {
+                  const Icon =
+                    CHANNEL_ICON[ch.label as keyof typeof CHANNEL_ICON] ||
+                    Package
+                  const selected = form.artworkChannel === ch.label
+                  return (
+                    <button
+                      key={ch.label}
+                      type="button"
+                      aria-pressed={selected}
+                      className={`nw-choice-card ${selected ? 'is-selected' : ''}`}
+                      onClick={() => selectChannel(ch.label)}
+                    >
+                      <Icon size={18} strokeWidth={1.7} />
+                      <strong>{ch.label}</strong>
+                      <small>{ch.desc}</small>
+                    </button>
+                  )
+                })}
               </div>
             </div>
-            <div className="nw-card-body">
-              {start && form.sku && (
-                <div className="nw-history-inline">
-                  <strong>{form.sku}</strong>
-                  <span aria-hidden="true">·</span>
-                  <span>{form.title}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{form.supplier || 'Supplier unassigned'}</span>
-                </div>
-              )}
-              <div className="nw-segmented" role="group" aria-label="Category">
-                {CHANNEL_OPTIONS.map((o) => (
-                  <button
-                    disabled={!!form.batch}
-                    key={o.label}
-                    type="button"
-                    aria-pressed={category === o.category}
-                    className={category === o.category ? 'active' : ''}
-                    onClick={() => updateField('artworkChannel', o.label)}
-                  >
-                    {o.category === 'Misc' ? o.label : o.category}
-                  </button>
-                ))}
+
+            <div className="nw-group">
+              <span className="nw-label">Workflow type</span>
+              <div className="nw-choice-grid nw-choice-grid-2">
+                {WORKFLOW_OPTIONS.map((opt) => {
+                  const selected = form.workflowType === opt.id
+                  return (
+                    <div
+                      key={opt.id}
+                      className={`nw-type-card ${selected ? 'is-selected' : ''}`}
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={selected}
+                        className="nw-type-trigger"
+                        onClick={() => updateField('workflowType', opt.id)}
+                      >
+                        <div className="nw-type-head">
+                          <strong>{opt.label}</strong>
+                          <span className="nw-type-check" aria-hidden="true">
+                            {selected && <Check size={13} strokeWidth={2.6} />}
+                          </span>
+                        </div>
+                        <small>{opt.hint}</small>
+                      </button>
+
+                      {selected && opt.id === 'artwork' && (
+                        <div className="nw-subtoggle" role="group" aria-label="Artwork mode">
+                          {(['New', 'Modify'] as const).map((sub) => (
+                            <button
+                              key={sub}
+                              type="button"
+                              aria-pressed={form.artworkSubtype === sub}
+                              onClick={() => updateField('artworkSubtype', sub)}
+                            >
+                              {sub === 'New' ? 'New artwork' : 'Modify artwork'}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {selected && opt.id === 'digital_proof' && (
+                        <div className="nw-subtoggle" role="group" aria-label="Digital proof mode">
+                          {(['New', 'Revision'] as const).map((sub) => (
+                            <button
+                              key={sub}
+                              type="button"
+                              aria-pressed={form.proofSubtype === sub}
+                              onClick={() => updateField('proofSubtype', sub)}
+                            >
+                              {sub === 'New'
+                                ? 'New digital proof'
+                                : 'Re-order / Revision'}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
-              <div className="wf-options">
-                {WORKFLOW_OPTIONS.map((opt) => (
-                  <button
-                    disabled={!!form.batch}
-                    key={opt.id}
-                    type="button"
-                    aria-pressed={form.workflowType === opt.id}
-                    onClick={() => selectWorkflowType(opt.id)}
-                  >
-                    {opt.short}
-                  </button>
-                ))}
-              </div>
-              {category === 'Labels' && !form.batch && itemcodeField}
-              {category === 'Labels' && !form.batch && matched && (
-                <div className="nw-history-inline">
-                  {matched.title} · {matched.journeys.length} supplier journeys
-                </div>
-              )}
-              {form.batch && (
-                <small className="wf-pending">
-                  {form.batch.rows.length} SKUs · Adjust shared settings on
-                  Identify. Attach more files here.
-                </small>
-              )}
-              <div className="nw-field nw-field-grow">
-                <div className="nw-label-row">
-                  <label htmlFor="capture">Request brief</label>
-                  {notice && (
-                    <small className="nw-capture-note" role="status">
-                      {notice}
-                    </small>
+            </div>
+          </div>
+        )}
+
+        {/* SLIDE 2: PRODUCTS / SMART SKU + MULTI-SKU */}
+        {step === 1 && (
+          <div className="nw-slide">
+            <div className="nw-slide-head">
+              <h2>
+                {isLabels
+                  ? 'Select Product SKU(s)'
+                  : `${form.artworkChannel} Details`}
+              </h2>
+              <p>
+                {isLabels
+                  ? 'Search the Library for one SKU, or add up to 25 SKUs to launch together as a batch.'
+                  : 'Enter the title and basic product details for this request.'}
+              </p>
+            </div>
+
+            {isLabels ? (
+              <>
+                {/* Smart single search bar */}
+                <div className="nw-group">
+                  <div className="nw-label-row">
+                    <label htmlFor="nw-sku" className="nw-label">
+                      {selectedEntries.length > 0
+                        ? 'Add another SKU (optional)'
+                        : 'Search by SKU code, name, or brand'}
+                    </label>
+                    <button
+                      type="button"
+                      className="nw-inline-link"
+                      onClick={() => setBrowseOpen((v) => !v)}
+                    >
+                      {browseOpen ? 'Hide Library browser' : 'Browse by Brand & Category'}
+                    </button>
+                  </div>
+
+                  <div className="nw-search-wrap">
+                    <Search size={16} className="nw-search-icon" aria-hidden="true" />
+                    <input
+                      ref={skuInputRef}
+                      id="nw-sku"
+                      type="text"
+                      autoComplete="off"
+                      placeholder="e.g. FGOFR077 or Zain Sunflower Oil 1.8L"
+                      value={lookup}
+                      onChange={(e) => handleLookupChange(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault()
+                          const top = lookupResults.exact || lookupResults.matches[0]
+                          if (top) selectCatalogProduct(top)
+                        }
+                      }}
+                    />
+                    {lookup && (
+                      <button
+                        type="button"
+                        className="nw-search-clear"
+                        aria-label="Clear search"
+                        onClick={() => {
+                          setLookup('')
+                          setCreateMode('none')
+                          setSkuNotice('')
+                        }}
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Dropdown matches */}
+                  {lookup.trim() && createMode === 'none' && (
+                    <div className="nw-suggestions">
+                      {lookupResults.matches.map((p) => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className="nw-suggestion-row"
+                          onClick={() => selectCatalogProduct(p)}
+                        >
+                          <div>
+                            <strong>{p.title}</strong>
+                            <small>
+                              {[productLabel(p), p.brand, p.pack, p.company]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </small>
+                          </div>
+                          <span className="nw-add-hint">
+                            <Plus size={14} /> Add
+                          </span>
+                        </button>
+                      ))}
+
+                      {lookupResults.matches.length === 0 && (
+                        <div className="nw-no-match">
+                          <span>No exact match in Library for “{lookup.trim()}”.</span>
+                        </div>
+                      )}
+
+                      <div className="nw-fallback-actions">
+                        <button
+                          type="button"
+                          className="nw-btn-quiet"
+                          onClick={() => openCreateMode('new')}
+                        >
+                          <Plus size={14} />
+                          <span>Enter new SKU code</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="nw-btn-quiet"
+                          onClick={() => openCreateMode('pending')}
+                        >
+                          <span>Code pending (assign later)</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Quick create actions when search is empty and nothing selected */}
+                  {!lookup.trim() && createMode === 'none' && (
+                    <div className="nw-quick-links">
+                      <span>Not in Library yet?</span>
+                      <button
+                        type="button"
+                        className="nw-inline-link"
+                        onClick={() => openCreateMode('new')}
+                      >
+                        Add new SKU code
+                      </button>
+                      <span aria-hidden="true">·</span>
+                      <button
+                        type="button"
+                        className="nw-inline-link"
+                        onClick={() => openCreateMode('pending')}
+                      >
+                        Code pending
+                      </button>
+                    </div>
                   )}
                 </div>
-                <div
-                  className={
-                    'nw-capture-box' + (recording ? ' is-recording' : '')
-                  }
-                >
-                  <textarea
-                    ref={captureInputRef}
-                    id="capture"
-                    rows={5}
-                    placeholder="Paste a procurement email, scribble rough notes, or tap Record…"
-                    readOnly={!!form.batch}
-                    value={form.request}
-                    onChange={(e) => updateField('request', e.target.value)}
+
+                {/* Optional Brand -> Category cascading browser */}
+                {browseOpen && (
+                  <div className="nw-browser">
+                    <div className="nw-grid-2">
+                      <div className="nw-field">
+                        <label htmlFor="nw-filter-brand">Filter by Brand</label>
+                        <select
+                          id="nw-filter-brand"
+                          value={filterBrand}
+                          onChange={(e) => {
+                            setFilterBrand(e.target.value)
+                            setFilterCategory('')
+                          }}
+                        >
+                          <option value="">All brands ({catalogBrands.length})</option>
+                          {catalogBrands.map((b) => (
+                            <option key={b} value={b}>
+                              {b}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="nw-field">
+                        <label htmlFor="nw-filter-cat">Filter by Category</label>
+                        <select
+                          id="nw-filter-cat"
+                          value={filterCategory}
+                          onChange={(e) => setFilterCategory(e.target.value)}
+                        >
+                          <option value="">All categories</option>
+                          {catalogCategories.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <div className="nw-browser-list">
+                      {browsedProducts.length === 0 ? (
+                        <p className="nw-muted-copy">No products match those filters.</p>
+                      ) : (
+                        browsedProducts.map((p) => {
+                          const already = selectedEntries.some(
+                            (r) => r.productId === p.productId || (r.sku && key(r.sku) === key(p.sku)),
+                          )
+                          return (
+                            <button
+                              key={p.id}
+                              type="button"
+                              disabled={already}
+                              className={`nw-suggestion-row ${already ? 'is-added' : ''}`}
+                              onClick={() => selectCatalogProduct(p)}
+                            >
+                              <div>
+                                <strong>{p.title}</strong>
+                                <small>
+                                  {[productLabel(p), p.brand, p.pack]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </small>
+                              </div>
+                              <span className="nw-add-hint">
+                                {already ? (
+                                  <>
+                                    <Check size={14} /> Added
+                                  </>
+                                ) : (
+                                  <>
+                                    <Plus size={14} /> Add
+                                  </>
+                                )}
+                              </span>
+                            </button>
+                          )
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* Inline New SKU / Code Pending form */}
+                {createMode !== 'none' && (
+                  <div className="nw-inline-form">
+                    <div className="nw-inline-form-head">
+                      <strong>
+                        {createMode === 'new'
+                          ? 'Register new SKU'
+                          : 'Add product (code pending)'}
+                      </strong>
+                      <div className="nw-inline-form-switch">
+                        <button
+                          type="button"
+                          className="nw-inline-link"
+                          onClick={() =>
+                            setCreateMode(createMode === 'new' ? 'pending' : 'new')
+                          }
+                        >
+                          {createMode === 'new'
+                            ? 'Switch to code pending'
+                            : 'Switch to new SKU code'}
+                        </button>
+                        <button
+                          type="button"
+                          className="nw-icon-close"
+                          aria-label="Cancel"
+                          onClick={() => {
+                            setCreateMode('none')
+                            setSkuNotice('')
+                          }}
+                        >
+                          <X size={15} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="nw-grid-2">
+                      {createMode === 'new' && (
+                        <div className="nw-field">
+                          <label htmlFor="nw-new-code">Official SKU code *</label>
+                          <input
+                            id="nw-new-code"
+                            type="text"
+                            placeholder="e.g. FGOFR099"
+                            value={newItem.sku}
+                            onChange={(e) =>
+                              setNewItem((prev) => ({
+                                ...prev,
+                                sku: e.target.value,
+                              }))
+                            }
+                          />
+                        </div>
+                      )}
+                      <div className="nw-field">
+                        <label htmlFor="nw-title">Product title *</label>
+                        <input
+                          id="nw-title"
+                          type="text"
+                          placeholder="e.g. Zain Sunflower Oil"
+                          value={newItem.title}
+                          onChange={(e) =>
+                            setNewItem((prev) => ({
+                              ...prev,
+                              title: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                      <div className="nw-field">
+                        <label htmlFor="nw-brand">Brand *</label>
+                        <input
+                          id="nw-brand"
+                          list="nw-brand-list"
+                          type="text"
+                          placeholder="Select or type brand"
+                          value={newItem.brand}
+                          onChange={(e) =>
+                            setNewItem((prev) => ({
+                              ...prev,
+                              brand: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                      <div className="nw-field">
+                        <label htmlFor="nw-company">Company *</label>
+                        <input
+                          id="nw-company"
+                          list="nw-company-list"
+                          type="text"
+                          placeholder="e.g. QFI, QFM, Zad Holding"
+                          value={newItem.company}
+                          onChange={(e) =>
+                            setNewItem((prev) => ({
+                              ...prev,
+                              company: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                      <div className="nw-field">
+                        <label htmlFor="nw-pack">Pack size *</label>
+                        <input
+                          id="nw-pack"
+                          list="nw-pack-list"
+                          type="text"
+                          placeholder="e.g. 1.8 L"
+                          value={newItem.pack}
+                          onChange={(e) =>
+                            setNewItem((prev) => ({
+                              ...prev,
+                              pack: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                      <div className="nw-field">
+                        <label htmlFor="nw-variant">Variant (optional)</label>
+                        <input
+                          id="nw-variant"
+                          type="text"
+                          placeholder="e.g. Original, Spicy"
+                          value={newItem.variant}
+                          onChange={(e) =>
+                            setNewItem((prev) => ({
+                              ...prev,
+                              variant: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    {newItemCandidates.length > 0 && (
+                      <div className="nw-did-you-mean">
+                        <small>Similar items found in Library:</small>
+                        {newItemCandidates.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className="nw-suggestion-row"
+                            onClick={() => selectCatalogProduct(p)}
+                          >
+                            <div>
+                              <strong>{p.title}</strong>
+                              <small>
+                                {[productLabel(p), p.brand, p.pack]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </small>
+                            </div>
+                            <span className="nw-add-hint">Use existing</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="nw-inline-form-foot">
+                      <button
+                        type="button"
+                        className="nw-btn-secondary"
+                        onClick={() => {
+                          setCreateMode('none')
+                          setSkuNotice('')
+                        }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="nw-btn-primary"
+                        onClick={submitNewItem}
+                      >
+                        Add to workflow
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {skuNotice && (
+                  <p className="nw-inline-alert" role="alert">
+                    <AlertCircle size={14} />
+                    <span>{skuNotice}</span>
+                  </p>
+                )}
+
+                {/* Selected SKU tray (1 = single, 2+ = batch) */}
+                {selectedEntries.length > 0 && (
+                  <div className="nw-selected-list">
+                    <div className="nw-label-row">
+                      <span className="nw-label">
+                        {isBatch
+                          ? `Batch queue · ${selectedEntries.length} SKUs`
+                          : 'Selected product'}
+                      </span>
+                      {isBatch && (
+                        <small className="nw-muted-copy">
+                          Up to 25 SKUs launch together atomically
+                        </small>
+                      )}
+                    </div>
+                    <ul className="nw-rows">
+                      {selectedEntries.map((row) => {
+                        const rowProd = directory.products.find((p) =>
+                          row.productId
+                            ? p.productId === row.productId
+                            : !!row.sku && key(p.sku) === key(row.sku),
+                        )
+                        const rowConflict =
+                          rowProd &&
+                          activeMatch(
+                            projects,
+                            rowProd,
+                            form.supplier,
+                            form.workflowType,
+                          )
+                        const codeLabel =
+                          row.mode === 'pending'
+                            ? 'Code pending'
+                            : row.mode === 'new'
+                              ? `${row.sku} · New`
+                              : row.sku || (row.productId ? shortId(row.productId) : '')
+                        return (
+                          <li key={row.id} className="nw-row-item">
+                            <div className="nw-row-main">
+                              <strong>{row.title}</strong>
+                              <small>
+                                {[codeLabel, row.brand, row.pack, row.company]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </small>
+                              {rowConflict && (
+                                <small className="nw-warn-text">
+                                  Active {activeType.short} exists ·{' '}
+                                  {rowConflict.workflow?.referenceCode}
+                                </small>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              className="nw-icon-close"
+                              aria-label={`Remove ${row.title}`}
+                              onClick={() => removeSelectedEntry(row.id)}
+                            >
+                              <X size={15} />
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </div>
+                )}
+              </>
+            ) : (
+              /* Non-Labels simple form (POSM, Branding, Misc) */
+              <div className="nw-grid-2">
+                <div className="nw-field nw-span-2">
+                  <label htmlFor="nw-title">Project title *</label>
+                  <input
+                    id="nw-title"
+                    type="text"
+                    placeholder="e.g. Ramadan Shelf Wobbler Display"
+                    value={form.title}
+                    onChange={(e) => updateField('title', e.target.value)}
                   />
-                  <button
-                    type="button"
-                    className={
-                      'nw-record-btn' + (recording ? ' is-recording' : '')
+                </div>
+                <div className="nw-field">
+                  <label htmlFor="nw-brand">Brand *</label>
+                  <input
+                    id="nw-brand"
+                    list="nw-brand-list"
+                    type="text"
+                    placeholder="Select or type brand"
+                    value={form.brand}
+                    onChange={(e) => updateField('brand', e.target.value)}
+                  />
+                </div>
+                <div className="nw-field">
+                  <label htmlFor="nw-company">Company</label>
+                  <input
+                    id="nw-company"
+                    list="nw-company-list"
+                    type="text"
+                    placeholder="e.g. Zad Holding"
+                    value={form.company}
+                    onChange={(e) => updateField('company', e.target.value)}
+                  />
+                </div>
+                <div className="nw-field">
+                  <label htmlFor="nw-pack">Size / spec</label>
+                  <input
+                    id="nw-pack"
+                    type="text"
+                    placeholder="e.g. A3 portrait, 120×80 cm"
+                    value={form.packSize}
+                    onChange={(e) => updateField('packSize', e.target.value)}
+                  />
+                </div>
+                <div className="nw-field">
+                  <label htmlFor="nw-prodcat">Product line</label>
+                  <input
+                    id="nw-prodcat"
+                    list="nw-prodcat-list"
+                    type="text"
+                    placeholder="e.g. Retail Display & POSM"
+                    value={form.productCategory}
+                    onChange={(e) =>
+                      updateField('productCategory', e.target.value)
                     }
-                    aria-pressed={recording}
-                    onClick={toggleRecording}
-                  >
-                    {recording ? <Square size={12} /> : <Mic size={14} />}
-                    <span>{recording ? 'Stop' : 'Record'}</span>
-                  </button>
+                  />
                 </div>
               </div>
-            </div>
-            <div className="nw-card-foot">
-              <button
-                type="button"
-                className="nw-ghost-btn"
-                onClick={() => move(1)}
-              >
-                {form.batch ? 'Resume batch →' : 'Enter manually →'}
-              </button>
-              {form.batch && (
-                <button
-                  type="button"
-                  className="nw-ghost-btn"
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        'Remove the batch rows and keep the original brief and files?',
-                      )
-                    ) {
-                      updateField('batch', undefined, false)
-                      setDraftId(undefined)
-                    }
-                  }}
-                >
-                  Return to single SKU
-                </button>
-              )}
-              {category === 'Labels' && !form.batch && (
-                <button
-                  className="nw-ghost-btn"
-                  type="button"
-                  disabled={extracting}
-                  onClick={() => {
-                    updateField(
-                      'batch',
-                      startBatch(form, directory, media),
-                      false,
-                    )
-                    move(1)
-                  }}
-                >
-                  + Add another SKU
-                </button>
-              )}
-              {!form.batch && (
-                <button
-                  type="button"
-                  className="nw-launch-btn"
-                  disabled={extracting}
-                  onClick={identify}
-                >
-                  {extracting ? 'Extracting…' : 'Extract details →'}
-                </button>
-              )}
-            </div>
-          </section>
+            )}
 
-          <section className="nw-card nw-card-attachments">
-            <div className="nw-card-head">
-              <div>
-                <h3>Attachments &amp; Proof Links</h3>
-                <p>Keep artwork proofs, briefs, and external links together.</p>
-              </div>
-              <span className="nw-meta-count nw-tabular">
-                {media.length}/10 · {formatBytes(totalMediaBytes)} / 8 MB
-              </span>
+            <datalist id="nw-brand-list">
+              {knownBrands.map((b) => (
+                <option key={b} value={b} />
+              ))}
+            </datalist>
+            <datalist id="nw-company-list">
+              {knownCompanies.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+            <datalist id="nw-pack-list">
+              {PACK_SIZE_PRESETS.map((p) => (
+                <option key={p} value={p} />
+              ))}
+            </datalist>
+            <datalist id="nw-prodcat-list">
+              {PRODUCT_CATEGORY_PRESETS.map((c) => (
+                <option key={c} value={c} />
+              ))}
+            </datalist>
+          </div>
+        )}
+
+        {/* SLIDE 3: SUPPLIER & PRIORITY */}
+        {step === 2 && (
+          <div className="nw-slide">
+            <div className="nw-slide-head">
+              <h2>Supplier &amp; Timing</h2>
+              <p>
+                {isBatch
+                  ? 'These settings apply to every SKU in the batch. Override individual items below if needed.'
+                  : 'Assign the supplier or printer and set your SLA priority.'}
+              </p>
             </div>
-            <div className="nw-card-body">
+
+            <div className="nw-group">
+              <div className="nw-label-row">
+                <label htmlFor="nw-supplier" className="nw-label">
+                  Supplier / Printer
+                </label>
+                {sortedSuppliers.length > 0 && (
+                  <button
+                    type="button"
+                    className="nw-inline-link"
+                    onClick={() => {
+                      setCustomSupplierMode((v) => !v)
+                      if (!customSupplierMode) updateField('supplier', '')
+                    }}
+                  >
+                    {customSupplierMode
+                      ? 'Choose from directory'
+                      : '+ Add new supplier'}
+                  </button>
+                )}
+              </div>
+
+              {!customSupplierMode && sortedSuppliers.length > 0 ? (
+                <>
+                  <select
+                    id="nw-supplier"
+                    value={selectedSupplierObj?.name || form.supplier}
+                    onChange={(e) => updateField('supplier', e.target.value)}
+                  >
+                    <option value="">Internal / Not assigned yet</option>
+                    {sortedSuppliers.map((s) => (
+                      <option key={s.id} value={s.name}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedSupplierObj &&
+                    (selectedSupplierObj.contact || selectedSupplierObj.email) && (
+                      <small className="nw-muted-copy">
+                        {[selectedSupplierObj.contact, selectedSupplierObj.email]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </small>
+                    )}
+                </>
+              ) : (
+                <div className="nw-grid-2">
+                  <div className="nw-field">
+                    <input
+                      id="nw-supplier"
+                      type="text"
+                      placeholder="New supplier or printer name"
+                      value={form.supplier}
+                      onChange={(e) => updateField('supplier', e.target.value)}
+                    />
+                  </div>
+                  <div className="nw-field">
+                    <input
+                      type="text"
+                      placeholder="Contact name or email (optional)"
+                      value={customSupplierNote}
+                      onChange={(e) => setCustomSupplierNote(e.target.value)}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="nw-group">
+              <span className="nw-label">Priority &amp; SLA</span>
+              <div className="nw-choice-grid nw-choice-grid-3">
+                {PRIORITY_OPTIONS.map((p) => {
+                  const selected = form.priority === p.id
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      aria-pressed={selected}
+                      className={`nw-choice-card ${selected ? 'is-selected' : ''}`}
+                      onClick={() => selectPriority(p.id)}
+                    >
+                      <div className="nw-prio-top">
+                        <strong>{p.label}</strong>
+                        <span className="nw-tabular">{p.hours}</span>
+                      </div>
+                      <small>{p.desc}</small>
+                    </button>
+                  )
+                })}
+              </div>
+              <small className="nw-muted-copy nw-tabular">
+                Target deadline (Qatar AST): {dueDisplay}
+              </small>
+            </div>
+
+            {/* Quiet collapsible timing, historical mode, version */}
+            <details className="nw-disclosure">
+              <summary>
+                <span>Timing, version &amp; historical entry</span>
+                <ChevronDown size={15} />
+              </summary>
+              <div className="nw-disclosure-body">
+                <div className="nw-subtoggle nw-subtoggle-inline">
+                  <button
+                    type="button"
+                    aria-pressed={!form.historical}
+                    onClick={() => updateField('historical', false)}
+                  >
+                    Live workflow
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={!!form.historical}
+                    onClick={() => updateField('historical', true)}
+                  >
+                    Historical entry
+                  </button>
+                </div>
+
+                <div className="nw-grid-2">
+                  <div className="nw-field">
+                    <label htmlFor="nw-received">Received (Qatar)</label>
+                    <input
+                      id="nw-received"
+                      className="nw-tabular"
+                      type="datetime-local"
+                      step="1"
+                      value={form.receivedAt}
+                      onChange={(e) =>
+                        updateField('receivedAt', e.target.value)
+                      }
+                    />
+                  </div>
+                  <div className="nw-field">
+                    <label htmlFor="nw-deadline">Deadline (Qatar)</label>
+                    <input
+                      id="nw-deadline"
+                      className="nw-tabular"
+                      type="datetime-local"
+                      step="1"
+                      value={form.deadlineAt}
+                      onChange={(e) =>
+                        updateField('deadlineAt', e.target.value)
+                      }
+                    />
+                  </div>
+                  {form.historical && !awaitingDesign && (
+                    <div className="nw-field">
+                      <label htmlFor="nw-review-time">
+                        Review requested (Qatar)
+                      </label>
+                      <input
+                        id="nw-review-time"
+                        className="nw-tabular"
+                        type="datetime-local"
+                        step="1"
+                        value={form.reviewAt || form.receivedAt}
+                        onChange={(e) =>
+                          updateField('reviewAt', e.target.value)
+                        }
+                      />
+                    </div>
+                  )}
+                  {!isBatch && (
+                    <div className="nw-field">
+                      <label htmlFor="nw-version">
+                        Stage version (recommended {recommendedVersion})
+                      </label>
+                      <input
+                        id="nw-version"
+                        className="nw-tabular"
+                        type="text"
+                        value={
+                          form.touched.includes('stageVersion')
+                            ? form.stageVersion
+                            : effectiveVersion
+                        }
+                        onChange={(e) =>
+                          updateField('stageVersion', e.target.value)
+                        }
+                      />
+                    </div>
+                  )}
+                  {!isBatch && (
+                    <div className="nw-field nw-span-2">
+                      <label htmlFor="nw-deliverables">Deliverables</label>
+                      <input
+                        id="nw-deliverables"
+                        type="text"
+                        placeholder="e.g. Front & back label, Carton dieline"
+                        value={form.deliverables}
+                        onChange={(e) =>
+                          updateField('deliverables', e.target.value)
+                        }
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            </details>
+
+            {/* Optional per-SKU overrides when batching */}
+            {isBatch && form.batch && (
+              <details className="nw-disclosure">
+                <summary>
+                  <span>Customize per SKU ({form.batch.rows.length} items)</span>
+                  <ChevronDown size={15} />
+                </summary>
+                <div className="nw-disclosure-body">
+                  <ul className="nw-rows">
+                    {form.batch.rows.map((row) => (
+                      <li key={row.id} className="nw-override-row">
+                        <div className="nw-row-main">
+                          <strong>{row.title}</strong>
+                          <small>{row.sku || 'Code pending'}</small>
+                        </div>
+                        <div className="nw-override-controls">
+                          <select
+                            aria-label={`Supplier for ${row.title}`}
+                            value={row.override.supplier ?? ''}
+                            onChange={(e) =>
+                              updateBatchOverride(row.id, {
+                                supplier: e.target.value || undefined,
+                              })
+                            }
+                          >
+                            <option value="">
+                              Default ({form.supplier || 'Internal'})
+                            </option>
+                            {sortedSuppliers.map((s) => (
+                              <option key={s.id} value={s.name}>
+                                {s.name}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            aria-label={`Priority for ${row.title}`}
+                            value={row.override.priority ?? ''}
+                            onChange={(e) =>
+                              updateBatchOverride(row.id, {
+                                priority:
+                                  (e.target.value as PriorityLevel) ||
+                                  undefined,
+                              })
+                            }
+                          >
+                            <option value="">Default ({form.priority})</option>
+                            <option value="Normal">Normal</option>
+                            <option value="High">High</option>
+                            <option value="Urgent">Urgent</option>
+                          </select>
+                          <input
+                            type="text"
+                            className="nw-tabular nw-ver-input"
+                            aria-label={`Version for ${row.title}`}
+                            placeholder="Auto"
+                            value={row.version || ''}
+                            onChange={(e) =>
+                              updateBatchRow(row.id, {
+                                version: e.target.value || undefined,
+                              })
+                            }
+                          />
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </details>
+            )}
+          </div>
+        )}
+
+        {/* SLIDE 4: FILES, LINKS & BRIEF */}
+        {step === 3 && (
+          <div className="nw-slide">
+            <div className="nw-slide-head">
+              <h2>Files, Links &amp; Brief</h2>
+              <p>
+                {form.workflowType === 'artwork'
+                  ? 'Attach reference briefs or leave blank so Design Studio prepares the draft first.'
+                  : 'Attach supplier proof PDFs/images or provide a secure HTTPS proof link.'}
+              </p>
+            </div>
+
+            <div className="nw-group">
               <div
-                className={
-                  'nw-drop ' +
-                  (dragActive ? 'dragging ' : '') +
-                  (file ? 'has-file' : '')
-                }
-                role="button"
-                tabIndex={0}
-                aria-label={
-                  file
-                    ? `Attached file ${file.name}`
-                    : 'Drop or choose artwork file'
-                }
-                onClick={() => fileInputRef.current?.click()}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    fileInputRef.current?.click()
-                  }
-                }}
+                className={`nw-drop ${dragActive ? 'is-drag' : ''}`}
                 onDragOver={(e) => {
                   e.preventDefault()
                   setDragActive(true)
@@ -1909,849 +2587,489 @@ export function NewWorkflowPage({
                   ref={fileInputRef}
                   type="file"
                   multiple
-                  accept={[...mediaTypes, '.eml', '.msg'].join(',')}
-                  hidden
-                  onChange={handleFileChange}
+                  accept={mediaTypes.join(',')}
+                  onChange={(e) => {
+                    acceptFiles(e.target.files)
+                    e.target.value = ''
+                  }}
                 />
-                <div className="nw-drop-empty">
-                  <span className="nw-drop-badge" aria-hidden="true">
-                    <Upload size={18} strokeWidth={1.8} />
-                  </span>
-                  <div>
-                    <strong>Drop files, paste image, or browse</strong>
-                    <span>
-                      PDF, JPG, PNG, WebP, MP4, WebM, MP3, WAV · 5 MB each, 8 MB
-                      total
-                    </span>
-                  </div>
+                <Upload size={20} strokeWidth={1.6} />
+                <div>
+                  <strong>Drop artwork or proof files here</strong>
+                  <small>
+                    PDF, images, video or audio · max 5 MB each, 8 MB total
+                    {media.length
+                      ? ` · ${media.length} selected (${formatBytes(totalMediaBytes)})`
+                      : ''}
+                  </small>
                 </div>
+                <button
+                  type="button"
+                  className="nw-btn-secondary"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  Browse files
+                </button>
               </div>
-
-              {form.missingFiles?.length && !file ? (
-                <div className="wf-warning">
-                  Reattach {form.missingFiles.join(', ')} or resume a saved
-                  Marketing copy.
-                  <button
-                    type="button"
-                    className="wf-link"
-                    onClick={() =>
-                      updateField('missingFiles', undefined, false)
-                    }
-                  >
-                    Continue without files
-                  </button>
-                </div>
-              ) : null}
               {fileError && (
-                <p className="nw-inline-err" role="alert">
+                <p className="nw-inline-alert" role="alert">
                   <AlertCircle size={14} />
                   <span>{fileError}</span>
                 </p>
               )}
+            </div>
 
-              <div className="nw-media-tray">
-                {media.length === 0 ? (
-                  <p className="nw-media-empty">
-                    No files attached yet. Drag proofs above or press Ctrl+V to
-                    paste artwork from your clipboard.
-                  </p>
-                ) : (
-                  <div className="nw-media-list">
-                    {media.map((f, i) => (
-                      <div
-                        className="nw-media-row"
-                        key={`${f.name}-${f.size}-${i}`}
-                      >
+            {/* Attached files list (with 1-tap SKU mapping in batch mode) */}
+            {media.length > 0 && (
+              <div className="nw-group">
+                <span className="nw-label">
+                  Attached files ({media.length})
+                </span>
+                <ul className="nw-rows">
+                  {media.map((f) => {
+                    const fk = fileKey(f)
+                    const assignedRow =
+                      isBatch && form.batch
+                        ? form.batch.rows.find((r) => r.files.includes(fk))
+                        : undefined
+                    return (
+                      <li key={fk} className="nw-media-row">
                         <AttachmentThumb file={f} />
-                        <div className="nw-media-meta">
+                        <div className="nw-row-main">
                           <strong>{f.name}</strong>
-                          <span className="nw-tabular">
-                            {fileKindLabel(f.type, f.name)} ·{' '}
+                          <small className="nw-tabular">
                             {formatBytes(f.size)}
-                          </span>
+                          </small>
                         </div>
+                        {isBatch && form.batch && (
+                          <select
+                            className="nw-file-map"
+                            aria-label={`Assign ${f.name} to SKU`}
+                            value={assignedRow?.id || ''}
+                            onChange={(e) =>
+                              assignFileToRow(fk, e.target.value)
+                            }
+                          >
+                            <option value="">Assign to SKU…</option>
+                            {form.batch.rows.map((r) => (
+                              <option key={r.id} value={r.id}>
+                                {r.sku ? `${r.sku} · ${r.title}` : r.title}
+                              </option>
+                            ))}
+                          </select>
+                        )}
                         <button
                           type="button"
-                          className="nw-icon-clear"
+                          className="nw-icon-close"
                           aria-label={`Remove ${f.name}`}
-                          onClick={() => {
-                            setMedia(media.filter((_, j) => j !== i))
-                            setFileError('')
-                          }}
+                          onClick={() => removeFile(f)}
                         >
                           <X size={15} />
                         </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-            <div className="nw-card-foot nw-card-foot-stack">
-              <div className="nw-field">
-                <label htmlFor="nw-link">External proof link (HTTPS)</label>
-                <input
-                  id="nw-link"
-                  type="url"
-                  placeholder="https://drive.google.com/…"
-                  value={form.attachmentLink}
-                  onChange={(e) =>
-                    updateField('attachmentLink', e.target.value)
-                  }
-                />
-              </div>
-              <small className="nw-field-hint">
-                Drop .eml or .msg to import text. Save a copy to resume with
-                files on another device.
-              </small>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {step > 0 && form.batch && (
-        <BatchPanel
-          key={step}
-          b={form.batch}
-          dir={directory}
-          files={media}
-          projects={projects}
-          review={step === 2}
-          change={(batch) => {
-            setError('')
-            updateField('batch', batch, false)
-          }}
-          move={move}
-          busy={busy}
-          error={error}
-        />
-      )}
-      {step === 1 && !form.batch && (
-        <div className="nw-studio nw-studio-identify">
-          <section className="nw-card">
-            <div className="nw-card-head">
-              <div>
-                <h3>Project Identity</h3>
-                <p>
-                  {!readyForReview
-                    ? 'Required: ' +
-                      [
-                        missingCode &&
-                          'Select a product, New code or Code pending',
-                        matched &&
-                          form.productMode === 'new' &&
-                          'Use the existing product',
-                        missingSpecs && 'Company and pack size',
-                        duplicate && 'Resolve Library match',
-                        !form.title.trim() && 'Title',
-                        !form.brand.trim() && 'Brand',
-                      ]
-                        .filter(Boolean)
-                        .join(' and ')
-                    : 'Confirm core title, workflow path, and brand.'}
-                </p>
-              </div>
-            </div>
-            <div className="nw-card-body">
-              <div className="nw-field">
-                <label htmlFor="nw-title">Title</label>
-                <div className="nw-combo">
-                  <input
-                    ref={titleInputRef}
-                    id="nw-title"
-                    type="text"
-                    autoComplete="off"
-                    placeholder="e.g. Al Rai Corn Oil 1.8L Front Label"
-                    value={form.title}
-                    onChange={(e) => handleTitleChange(e.target.value)}
-                    onFocus={() => setTitleFocused(true)}
-                    onBlur={() => setTimeout(() => setTitleFocused(false), 140)}
-                  />
-                  {titleFocused && titleMatches.length > 0 && (
-                    <div className="nw-dropdown" role="listbox">
-                      {titleMatches.map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          className="nw-option"
-                          onMouseDown={(e) => {
-                            e.preventDefault()
-                            pickTitleHistory(p)
-                          }}
-                        >
-                          <strong>{p.title}</strong>
-                          <span>
-                            {[p.brand, p.category, p.sku]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="nw-field">
-                <span className="nw-label" id="nw-type-label">
-                  Workflow type
-                </span>
-                <div
-                  className="nw-segmented"
-                  role="radiogroup"
-                  aria-labelledby="nw-type-label"
-                >
-                  {WORKFLOW_OPTIONS.map((opt) => {
-                    const active = form.workflowType === opt.id
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        role="radio"
-                        aria-checked={active}
-                        className={active ? 'active' : ''}
-                        onClick={() => selectWorkflowType(opt.id)}
-                      >
-                        {opt.short}
-                      </button>
+                      </li>
                     )
                   })}
-                </div>
-                <span className="nw-field-hint">
-                  {activeType.hint} ·{' '}
-                  {hasArtwork && !awaitingDesign
-                    ? 'Starts department review'
-                    : activeType.routeLabel}
-                </span>
+                </ul>
               </div>
+            )}
 
-              <div className="nw-field">
-                <label htmlFor="nw-brand">Brand</label>
-                <div className="nw-combo">
+            {/* Single-SKU link & design-first option */}
+            {!isBatch ? (
+              <div className="nw-group">
+                <label htmlFor="nw-proof-link" className="nw-label">
+                  External proof link (optional)
+                </label>
+                <div className="nw-search-wrap">
+                  <Link2 size={15} className="nw-search-icon" aria-hidden="true" />
                   <input
-                    id="nw-brand"
-                    type="text"
-                    autoComplete="off"
-                    placeholder="Select or type brand (e.g. AL RAI, ZAIN)"
-                    value={form.brand}
-                    onChange={(e) => handleBrandChange(e.target.value, true)}
-                    onFocus={() => setBrandFocused(true)}
-                    onBlur={() => setTimeout(() => setBrandFocused(false), 140)}
-                  />
-                  {brandFocused && brandMatches.length > 0 && (
-                    <div className="nw-dropdown" role="listbox">
-                      {brandMatches.map((b) => (
-                        <button
-                          key={b}
-                          type="button"
-                          className="nw-option"
-                          onMouseDown={(e) => {
-                            e.preventDefault()
-                            handleBrandChange(b, true)
-                            setBrandFocused(false)
-                          }}
-                        >
-                          <strong>{b}</strong>
-                          <span>
-                            {projects.find(
-                              (p) => p.brand.toLowerCase() === b.toLowerCase(),
-                            )?.company || 'Preset brand'}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {hintNote && (
-                <div
-                  className="nw-attribution"
-                  style={
-                    hintNote.startsWith('Local rules')
-                      ? { color: 'var(--pending)' }
-                      : undefined
-                  }
-                  role="status"
-                >
-                  {hintNote.startsWith('Local rules') ? (
-                    <AlertCircle size={14} />
-                  ) : (
-                    <Check size={14} />
-                  )}
-                  <span>{hintNote}</span>
-                  {undoSnapshot && (
-                    <button
-                      type="button"
-                      className="nw-inline-link"
-                      onClick={handleUndoInference}
-                    >
-                      Undo
-                    </button>
-                  )}
-                </div>
-              )}
-
-              <div className="nw-grid-2">
-                <div className="nw-field">
-                  <label htmlFor="nw-channel">Channel</label>
-                  <select
-                    id="nw-channel"
-                    value={form.artworkChannel}
+                    id="nw-proof-link"
+                    type="url"
+                    placeholder="https://drive.google.com/..."
+                    value={form.attachmentLink}
                     onChange={(e) =>
-                      updateField('artworkChannel', e.target.value)
-                    }
-                  >
-                    {CHANNEL_OPTIONS.map((c) => (
-                      <option key={c.label} value={c.label}>
-                        {c.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="nw-field">
-                  <label htmlFor="submission">Submission type</label>
-                  {form.workflowType === 'artwork' ? (
-                    <select
-                      id="submission"
-                      value={form.artworkSubtype}
-                      onChange={(e) =>
-                        updateField(
-                          'artworkSubtype',
-                          e.target.value as DraftState['artworkSubtype'],
-                        )
-                      }
-                    >
-                      <option>New</option>
-                      <option>Modify</option>
-                    </select>
-                  ) : (
-                    <select
-                      id="submission"
-                      value={form.proofSubtype}
-                      onChange={(e) =>
-                        updateField(
-                          'proofSubtype',
-                          e.target.value as DraftState['proofSubtype'],
-                        )
-                      }
-                    >
-                      <option>New</option>
-                      <option>Revision</option>
-                    </select>
-                  )}
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section className="nw-card">
-            <div className="nw-card-head">
-              <div>
-                <h3>Production Specs &amp; Supplier</h3>
-                <p>SKU, pack size, supplier, and deliverable details.</p>
-              </div>
-              {touchedSet.size > 0 && (
-                <button
-                  type="button"
-                  className="nw-reset-btn"
-                  onClick={handleResetInferred}
-                >
-                  <RotateCcw size={13} />
-                  <span>Reset</span>
-                </button>
-              )}
-            </div>
-            <div className="nw-card-body">
-              {category === 'Labels' && !form.batch && itemcodeField}
-              {category === 'Labels' && !matched && suggestions.length > 0 && (
-                <div className="nw-history">
-                  <strong>
-                    {duplicate
-                      ? 'Matching product exists · select it to continue'
-                      : 'Possible Library matches'}
-                  </strong>
-                  {suggestions.map((p) => (
-                    <button
-                      type="button"
-                      className="wf-match"
-                      key={p.id}
-                      onClick={() => chooseProduct(p)}
-                    >
-                      {productLabel(p)} · {p.title} · {p.pack}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {(form.sku || matched) && (
-                <div className="nw-history">
-                  <div className="nw-history-top">
-                    {matched ? (
-                      <>
-                        <strong>
-                          Library match · {matched.company} · {matched.title}
-                        </strong>
-                        <button
-                          type="button"
-                          className="nw-inline-link"
-                          onClick={() =>
-                            setForm({ ...form, ...productFields(matched) })
-                          }
-                        >
-                          Use product details
-                        </button>
-                      </>
-                    ) : matches.length > 1 ? (
-                      <span>Select a company to match this SKU</span>
-                    ) : (
-                      <span>New Itemcode · Registered on launch</span>
-                    )}
-                  </div>
-                  {form.supplier && (
-                    <p>
-                      {form.supplier} ·{' '}
-                      {supplierHistory.length
-                        ? 'Recent submissions'
-                        : 'No previous submissions for this SKU'}
-                    </p>
-                  )}
-                  {supplierHistory.slice(0, 3).map((s) => (
-                    <p key={s.p.id + '-' + s.item}>
-                      {stages[s.stage]} · V{s.number} · {date(s.at)} ·{' '}
-                      {s.status}
-                    </p>
-                  ))}
-                  {recommendedVersion > 1 && (
-                    <button
-                      type="button"
-                      className="nw-inline-link"
-                      onClick={() =>
-                        updateField('stageVersion', 'v.' + recommendedVersion)
-                      }
-                    >
-                      Use next version · v.{recommendedVersion}
-                    </button>
-                  )}
-                </div>
-              )}
-
-              <div className="nw-grid-2">
-                <div className="nw-field">
-                  <label htmlFor="nw-company">Company</label>
-                  <input
-                    id="nw-company"
-                    list="nw-company-list"
-                    placeholder="e.g. Zad Holding"
-                    value={form.company}
-                    onChange={(e) => updateField('company', e.target.value)}
-                  />
-                  <datalist id="nw-company-list">
-                    {knownCompanies.map((c) => (
-                      <option key={c} value={c} />
-                    ))}
-                  </datalist>
-                </div>
-                <div className="nw-field">
-                  <label htmlFor="nw-prodcat">Product line</label>
-                  <input
-                    id="nw-prodcat"
-                    list="nw-prodcat-list"
-                    placeholder="e.g. Cooking Oil"
-                    value={form.productCategory}
-                    onChange={(e) =>
-                      updateField('productCategory', e.target.value)
-                    }
-                  />
-                  <datalist id="nw-prodcat-list">
-                    {PRODUCT_CATEGORY_PRESETS.map((c) => (
-                      <option key={c} value={c} />
-                    ))}
-                  </datalist>
-                </div>
-              </div>
-
-              <div className="nw-grid-2">
-                <div className="nw-field">
-                  <label htmlFor="nw-pack">Pack size</label>
-                  <input
-                    id="nw-pack"
-                    list="nw-pack-list"
-                    placeholder="e.g. 500 ml"
-                    value={form.packSize}
-                    onChange={(e) => updateField('packSize', e.target.value)}
-                  />
-                  <datalist id="nw-pack-list">
-                    {PACK_SIZE_PRESETS.map((s) => (
-                      <option key={s} value={s} />
-                    ))}
-                  </datalist>
-                </div>
-                <div className="nw-field">
-                  <label htmlFor="nw-version">Version</label>
-                  <input
-                    id="nw-version"
-                    className="nw-tabular"
-                    placeholder="v.1"
-                    value={effectiveVersion}
-                    onChange={(e) =>
-                      updateField('stageVersion', e.target.value)
+                      updateField('attachmentLink', e.target.value)
                     }
                   />
                 </div>
-              </div>
-
-              {category === 'Labels' && (
-                <div className="nw-grid-3">
-                  {(['subcategory', 'variant', 'packaging'] as const).map(
-                    (k) => (
-                      <div className="nw-field" key={k}>
-                        <label htmlFor={'nw-' + k}>
-                          {k === 'packaging'
-                            ? 'Packaging type'
-                            : k === 'variant'
-                              ? 'Variant'
-                              : 'Subcategory'}
-                        </label>
-                        <input
-                          id={'nw-' + k}
-                          value={form[k] || ''}
-                          readOnly={!!matched?.[k]}
-                          onChange={(e) => updateField(k, e.target.value)}
-                        />
-                      </div>
-                    ),
-                  )}
-                </div>
-              )}
-              <div className="nw-grid-2">
-                <div className="nw-field">
-                  <label htmlFor="nw-supplier">Supplier</label>
-                  <input
-                    id="nw-supplier"
-                    list="nw-supplier-list"
-                    placeholder="Optional"
-                    value={form.supplier}
-                    onChange={(e) => updateField('supplier', e.target.value)}
-                  />
-                  <datalist id="nw-supplier-list">
-                    {knownSuppliers.map((s) => (
-                      <option key={s} value={s} />
-                    ))}
-                  </datalist>
-                </div>
-                <div className="nw-field">
-                  <label htmlFor="nw-deliverables">Deliverables</label>
-                  <input
-                    id="nw-deliverables"
-                    placeholder="Default: Master artwork"
-                    value={form.deliverables}
-                    onChange={(e) =>
-                      updateField('deliverables', e.target.value)
-                    }
-                  />
-                </div>
-              </div>
-            </div>
-            <div className="nw-card-foot">
-              <button
-                type="button"
-                className="nw-ghost-btn"
-                onClick={() => move(0)}
-              >
-                ← Back
-              </button>
-              <button
-                type="button"
-                className="nw-launch-btn"
-                disabled={!readyForReview}
-                onClick={() => move(2)}
-              >
-                Continue →
-              </button>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {step === 2 && !form.batch && (
-        <div className="nw-studio nw-studio-review">
-          <section className="nw-card">
-            <div className="nw-card-head">
-              <div>
-                <h3>Schedule, Reviewers &amp; Notes</h3>
-                <p>Set SLA urgency, target deadline, and review departments.</p>
-              </div>
-            </div>
-            <div className="nw-card-body">
-              <div className="nw-field">
-                <span className="nw-label">Workflow timing · Qatar</span>
-                <div
-                  className="nw-segmented"
-                  style={{ gridTemplateColumns: '1fr 1fr' }}
-                >
-                  {[false, true].map((historical) => (
-                    <button
-                      key={String(historical)}
-                      type="button"
-                      className={
-                        !!form.historical === historical ? 'active' : ''
-                      }
-                      aria-pressed={!!form.historical === historical}
-                      onClick={() => updateField('historical', historical)}
-                    >
-                      {historical ? 'Historical' : 'Live'}
-                    </button>
-                  ))}
-                </div>
-                {hasArtwork && (
-                  <label>
+                {form.workflowType === 'artwork' && hasArtwork && (
+                  <label className="nw-check-row">
                     <input
                       type="checkbox"
                       checked={!!form.designFirst}
                       onChange={(e) =>
                         updateField('designFirst', e.target.checked)
                       }
-                    />{' '}
-                    Attachment is a brief only · wait for Design
+                    />
+                    <span>
+                      Attachment is brief / reference only — route to Design
+                      Studio first
+                    </span>
                   </label>
                 )}
-                <small>
-                  {awaitingDesign
-                    ? 'Review starts when Design supplies the artwork.'
-                    : form.historical
-                      ? 'Enter the original review dates, including past deadlines.'
-                      : 'Selected departments will start review on launch.'}
-                </small>
               </div>
-              <div className="nw-field">
-                <span className="nw-label">Priority &amp; SLA</span>
-                <div className="nw-segmented nw-segmented-3">
-                  {(['Normal', 'High', 'Urgent'] as PriorityLevel[]).map(
-                    (lvl) => (
-                      <button
-                        key={lvl}
-                        type="button"
-                        aria-pressed={form.priority === lvl}
-                        className={form.priority === lvl ? 'active' : ''}
-                        onClick={() => selectPriority(lvl)}
-                      >
-                        {lvl} · {prioritySlaHours(lvl)}h
-                      </button>
-                    ),
-                  )}
+            ) : (
+              /* Batch per-SKU proof status / link / design-first */
+              form.batch && (
+                <div className="nw-group">
+                  <span className="nw-label">SKU proof assignment</span>
+                  <ul className="nw-rows">
+                    {form.batch.rows.map((r) => {
+                      const effectiveType =
+                        r.override.workflowType || form.workflowType
+                      const hasMappedFile = r.files.length > 0
+                      return (
+                        <li key={r.id} className="nw-batch-proof-row">
+                          <div className="nw-row-main">
+                            <strong>{r.title}</strong>
+                            <small>
+                              {[
+                                r.sku || 'Code pending',
+                                hasMappedFile
+                                  ? `${r.files.length} file${r.files.length === 1 ? '' : 's'} matched`
+                                  : r.link
+                                    ? 'Link attached'
+                                    : r.design && effectiveType === 'artwork'
+                                      ? 'Design prepares first'
+                                      : 'Needs file, link, or Design-first',
+                              ].join(' · ')}
+                            </small>
+                          </div>
+                          <div className="nw-batch-proof-controls">
+                            <input
+                              type="url"
+                              placeholder="https:// proof link"
+                              aria-label={`Proof link for ${r.title}`}
+                              value={r.link}
+                              onChange={(e) =>
+                                updateBatchRow(r.id, { link: e.target.value })
+                              }
+                            />
+                            {effectiveType === 'artwork' && (
+                              <label className="nw-check-inline">
+                                <input
+                                  type="checkbox"
+                                  checked={r.design}
+                                  onChange={(e) =>
+                                    updateBatchRow(r.id, {
+                                      design: e.target.checked,
+                                    })
+                                  }
+                                />
+                                <span>Design first</span>
+                              </label>
+                            )}
+                          </div>
+                        </li>
+                      )
+                    })}
+                  </ul>
                 </div>
+              )
+            )}
+
+            <div className="nw-group">
+              <label htmlFor="nw-remarks" className="nw-label">
+                Brief &amp; instructions (optional)
+              </label>
+              <textarea
+                id="nw-remarks"
+                rows={4}
+                placeholder="Pantone references, barcode updates, Arabic panel corrections, or supplier notes…"
+                value={form.remarks}
+                onChange={(e) => updateField('remarks', e.target.value)}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* SLIDE 5: REVIEW GATES & LAUNCH */}
+        {step === 4 && (
+          <div className="nw-slide">
+            <div className="nw-slide-head">
+              <h2>Review Gates &amp; Launch</h2>
+              <p>
+                {awaitingDesign
+                  ? `Routes to Design Studio (${form.approvers.Design?.userName || 'Nazir Abbas'}) first, then fans out to selected departments.`
+                  : `Starts parallel review immediately across ${form.selectedDepts.length} selected department${form.selectedDepts.length === 1 ? '' : 's'}.`}
+              </p>
+            </div>
+
+            <div className="nw-group">
+              <span className="nw-label">
+                {awaitingDesign
+                  ? 'Review departments (after Design upload)'
+                  : 'Parallel review departments'}
+              </span>
+              <div className="nw-dept-grid">
+                {REVIEWABLE_DEPTS.map((dept) => {
+                  const active = form.selectedDepts.includes(dept)
+                  return (
+                    <button
+                      key={dept}
+                      type="button"
+                      aria-pressed={active}
+                      className={`nw-dept-btn ${active ? 'is-selected' : ''}`}
+                      onClick={() => toggleDept(dept)}
+                    >
+                      <strong>{dept}</strong>
+                      <small>{form.approvers[dept]?.userName || 'Unassigned'}</small>
+                    </button>
+                  )
+                })}
               </div>
 
-              <div className="nw-grid-2">
-                <div className="nw-field">
-                  <label htmlFor="nw-received">Received</label>
-                  <input
-                    id="nw-received"
-                    className="nw-tabular"
-                    type="datetime-local"
-                    step="1"
-                    value={form.receivedAt}
-                    onChange={(e) => updateField('receivedAt', e.target.value)}
-                  />
-                </div>
-                <div className="nw-field">
-                  <label htmlFor="nw-deadline">Deadline</label>
-                  <input
-                    id="nw-deadline"
-                    className="nw-tabular"
-                    type="datetime-local"
-                    step="1"
-                    value={form.deadlineAt}
-                    onChange={(e) => updateField('deadlineAt', e.target.value)}
-                  />
-                </div>
-              </div>
-
-              {form.historical && !awaitingDesign && (
-                <div className="nw-field">
-                  <label htmlFor="nw-review-time">Review requested</label>
-                  <input
-                    id="nw-review-time"
-                    type="datetime-local"
-                    step="1"
-                    value={form.reviewAt || form.receivedAt}
-                    onChange={(e) => updateField('reviewAt', e.target.value)}
-                  />
-                </div>
-              )}
-              <div className="nw-field">
-                <span className="nw-label">
-                  {awaitingDesign
-                    ? 'Review departments (after Design upload)'
-                    : 'Parallel review departments'}
-                </span>
-                <div className="nw-dept-grid">
-                  {REVIEWABLE_DEPTS.map((dept) => {
-                    const active = form.selectedDepts.includes(dept)
-                    return (
-                      <button
-                        key={dept}
-                        type="button"
-                        aria-pressed={active}
-                        className={active ? 'active' : ''}
-                        onClick={() => toggleDept(dept)}
-                      >
-                        <span>{dept}</span>
-                        <small>{form.approvers[dept]?.userName}</small>
-                      </button>
-                    )
-                  })}
-                </div>
-              </div>
-
-              <details className="wf-reviewers">
+              <details className="nw-disclosure nw-disclosure-compact">
                 <summary>
-                  Assign reviewers · {reviewers.length} departments
+                  <span>Edit assigned reviewers ({reviewers.length})</span>
+                  <ChevronDown size={15} />
                 </summary>
-                <div className="nw-grid-2">
+                <div className="nw-disclosure-body nw-grid-2">
                   {reviewers.map((owner) => (
-                    <label key={owner}>
-                      {owner} reviewer
+                    <div className="nw-field" key={owner}>
+                      <label htmlFor={`nw-rev-${owner}`}>{owner}</label>
                       <input
+                        id={`nw-rev-${owner}`}
+                        type="text"
                         value={form.approvers[owner]?.userName || ''}
                         onChange={(e) =>
                           updateField('approvers', {
                             ...form.approvers,
-                            [owner]: { userName: e.target.value },
+                            [owner]: {
+                              ...(form.approvers[owner] ||
+                                DEFAULT_APPROVERS[owner]),
+                              userName: e.target.value,
+                            },
                           })
                         }
                       />
-                    </label>
+                    </div>
                   ))}
                 </div>
               </details>
-              <div className="nw-field nw-field-grow">
-                <label htmlFor="nw-remarks">Brief / notes</label>
-                <textarea
-                  id="nw-remarks"
-                  rows={2}
-                  placeholder="Pantone check, barcode update, Arabic panel notes..."
-                  value={form.remarks}
-                  onChange={(e) => updateField('remarks', e.target.value)}
-                />
-              </div>
             </div>
-          </section>
 
-          <section className="nw-card nw-summary-card">
-            <div className="nw-summary-preview">
-              {previewUrl ? (
-                <img
-                  src={previewUrl}
-                  alt={file?.name || 'Attached proof'}
-                  referrerPolicy="no-referrer"
-                />
-              ) : (
-                <div className="nw-summary-fallback">
-                  <Paperclip size={22} strokeWidth={1.6} />
-                  <span>
-                    {media.length
-                      ? `${media.length} ${media.length === 1 ? 'file' : 'files'} ready to attach`
-                      : 'No visual artwork preview attached'}
-                  </span>
-                </div>
-              )}
-            </div>
-            <div className="nw-card-body">
-              <div className="nw-summary-title">
-                <h3>{form.title.trim() || 'Untitled project'}</h3>
-                <p>
-                  {[
-                    matched
-                      ? productLabel(matched)
-                      : pending
-                        ? 'Item code pending'
-                        : form.sku.trim(),
-                    form.brand.trim(),
-                    category,
-                    activeType.short,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </p>
+            {/* Clean receipt / summary */}
+            <div className="nw-receipt">
+              <div className="nw-receipt-head">
+                <strong>
+                  {isBatch
+                    ? `Batch Summary · ${selectedEntries.length} SKUs`
+                    : form.title.trim() || 'Workflow Summary'}
+                </strong>
+                <span className="nw-tabular">
+                  {isBatch && form.batch ? form.batch.id : effectiveVersion}
+                </span>
               </div>
-              {conflict && (
-                <label className="wf-warning">
-                  An active {activeType.short} workflow exists ·{' '}
-                  {conflict.workflow?.referenceCode}
-                  <span>
-                    <input
-                      type="checkbox"
-                      checked={confirmed === conflict.id}
-                      onChange={(e) =>
-                        confirm(e.target.checked ? conflict.id : '')
-                      }
-                    />{' '}
-                    Launch another independent workflow
-                  </span>
-                </label>
-              )}
-              <dl className="nw-facts">
-                <div>
-                  <dt>Route</dt>
-                  <dd>{routeText}</dd>
-                </div>
-                <div>
-                  <dt>Due (Qatar)</dt>
-                  <dd className="nw-tabular">{dueDisplay}</dd>
-                </div>
-                <div>
-                  <dt>Version</dt>
-                  <dd className="nw-tabular">{effectiveVersion}</dd>
-                </div>
-                {form.supplier.trim() && (
-                  <div>
-                    <dt>Supplier</dt>
-                    <dd>{form.supplier.trim()}</dd>
-                  </div>
-                )}
-                <div>
-                  <dt>Attachments</dt>
-                  <dd>
-                    {media.length
-                      ? media.map((f) => f.name).join(', ')
-                      : 'None'}
-                  </dd>
-                </div>
-                {form.attachmentLink.trim() && (
-                  <div>
-                    <dt>Proof link</dt>
-                    <dd>{form.attachmentLink.trim()}</dd>
-                  </div>
-                )}
-              </dl>
-              {error && (
-                <p className="nw-summary-err" role="alert">
-                  <AlertCircle size={15} />
-                  <span>{error}</span>
-                </p>
+
+              {!isBatch ? (
+                <>
+                  <dl className="nw-facts">
+                    <div>
+                      <dt>Channel</dt>
+                      <dd>{form.artworkChannel}</dd>
+                    </div>
+                    <div>
+                      <dt>Type</dt>
+                      <dd>
+                        {activeType.label}
+                        {form.workflowType === 'artwork'
+                          ? ` · ${form.artworkSubtype}`
+                          : form.workflowType === 'digital_proof'
+                            ? ` · ${form.proofSubtype}`
+                            : ''}
+                      </dd>
+                    </div>
+                    {isLabels && (
+                      <div>
+                        <dt>SKU</dt>
+                        <dd className="nw-tabular">
+                          {matched
+                            ? productLabel(matched)
+                            : pending
+                              ? 'Code pending (assign later)'
+                              : `${form.sku} · New`}
+                        </dd>
+                      </div>
+                    )}
+                    <div>
+                      <dt>Brand / Pack</dt>
+                      <dd>
+                        {[form.brand, form.packSize, form.company]
+                          .filter(Boolean)
+                          .join(' · ') || '—'}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Supplier</dt>
+                      <dd>{form.supplier.trim() || 'Internal / Unassigned'}</dd>
+                    </div>
+                    <div>
+                      <dt>Priority &amp; Due</dt>
+                      <dd className="nw-tabular">
+                        {form.priority} · {dueDisplay} AST
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Attachments</dt>
+                      <dd>
+                        {media.length
+                          ? media.map((f) => f.name).join(', ')
+                          : form.attachmentLink.trim() || 'None'}
+                      </dd>
+                    </div>
+                    {form.remarks.trim() && (
+                      <div className="nw-fact-full">
+                        <dt>Brief</dt>
+                        <dd>{form.remarks.trim()}</dd>
+                      </div>
+                    )}
+                  </dl>
+
+                  {conflict && (
+                    <label className="nw-warn-box">
+                      <input
+                        type="checkbox"
+                        checked={confirmed === conflict.id}
+                        onChange={(e) =>
+                          setConfirmed(e.target.checked ? conflict.id : '')
+                        }
+                      />
+                      <span>
+                        An active {activeType.short} workflow exists (
+                        {conflict.workflow?.referenceCode}). Launch another
+                        independent workflow.
+                      </span>
+                    </label>
+                  )}
+                </>
+              ) : (
+                batchReport && (
+                  <>
+                    <ul className="nw-rows nw-receipt-rows">
+                      {batchReport.rows.map(({ r, s, conflict: rc, version, issue }) => {
+                        const visibleIssues = issue.filter(
+                          (x) => x !== 'Active workflow',
+                        )
+                        return (
+                          <li key={r.id} className="nw-receipt-row">
+                            <div className="nw-row-main">
+                              <strong>{r.title}</strong>
+                              <small className="nw-tabular">
+                                {[
+                                  r.mode === 'pending'
+                                    ? 'Code pending'
+                                    : r.sku || '—',
+                                  s.supplier || 'Internal',
+                                  s.priority,
+                                  version,
+                                  r.files.length
+                                    ? `${r.files.length} file${r.files.length === 1 ? '' : 's'}`
+                                    : r.link
+                                      ? 'Proof link'
+                                      : r.design
+                                        ? 'Design first'
+                                        : 'No proof',
+                                ].join(' · ')}
+                              </small>
+                              {visibleIssues.length > 0 && (
+                                <small className="nw-bad-text">
+                                  {visibleIssues.join(' · ')}
+                                </small>
+                              )}
+                              {rc && (
+                                <label className="nw-check-inline nw-warn-text">
+                                  <input
+                                    type="checkbox"
+                                    checked={r.confirm === rc.id}
+                                    onChange={(e) =>
+                                      updateBatchRow(r.id, {
+                                        confirm: e.target.checked
+                                          ? rc.id
+                                          : undefined,
+                                      })
+                                    }
+                                  />
+                                  <span>
+                                    Active {rc.workflow?.referenceCode} — launch
+                                    independently
+                                  </span>
+                                </label>
+                              )}
+                            </div>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                    <label className="bt-bottom nw-check-row">
+                      <input
+                        type="checkbox"
+                        checked={batchConfirmed}
+                        onChange={(e) => setBatchConfirmed(e.target.checked)}
+                      />
+                      <span>
+                        Confirm launching {batchReport.rows.length} independent
+                        workflows atomically under {form.batch?.id}
+                      </span>
+                    </label>
+                  </>
+                )
               )}
             </div>
-            <div className="nw-card-foot">
-              <button
-                type="button"
-                disabled={busy}
-                className="nw-ghost-btn"
-                onClick={() => move(1)}
-              >
-                ← Back
-              </button>
-              <button
-                type="submit"
-                className="nw-launch-btn"
-                disabled={busy || (!!conflict && confirmed !== conflict.id)}
-              >
-                {busy ? 'Launching…' : 'Launch workflow'}
-              </button>
-            </div>
-          </section>
-        </div>
-      )}
+          </div>
+        )}
+
+        {/* Inline slide error */}
+        {error && (
+          <p className="nw-error" role="alert">
+            <AlertCircle size={15} />
+            <span>{error}</span>
+          </p>
+        )}
+
+        {/* Natural unpinned bottom action row */}
+        <footer className="nw-footer">
+          <button
+            type="button"
+            className="nw-btn-secondary"
+            disabled={busy}
+            onClick={() => (step === 0 ? back() : move(step - 1))}
+          >
+            <ArrowLeft size={15} />
+            <span>{step === 0 ? 'Cancel' : 'Back'}</span>
+          </button>
+
+          {step < STEP_LABELS.length - 1 ? (
+            <button
+              type="button"
+              className="nw-btn-primary"
+              onClick={handleNext}
+            >
+              <span>Continue</span>
+              <ArrowRight size={15} />
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="nw-btn-primary"
+              disabled={
+                busy ||
+                (isBatch
+                  ? !batchReady || !batchConfirmed
+                  : !!conflict && confirmed !== conflict.id)
+              }
+            >
+              <span>
+                {busy
+                  ? 'Launching…'
+                  : isBatch
+                    ? `Launch ${selectedEntries.length} workflows`
+                    : 'Launch workflow'}
+              </span>
+              {!busy && <Check size={15} strokeWidth={2.5} />}
+            </button>
+          )}
+        </footer>
+      </section>
     </form>
   )
 }

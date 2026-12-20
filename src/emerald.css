@@ -3904,19 +3904,20 @@ aside nav a.nav-create.selected:not(.sb-create) {
 }
 @media (min-width: 900px) and (min-height: 640px) {
   .workspace-new {
-    height: 100dvh;
-    max-height: 100dvh;
-    overflow: hidden;
+    min-height: 100dvh;
+    height: auto;
+    overflow: visible;
     display: flex;
     flex-direction: column;
   }
   .workspace-new > .top {
     flex: none;
+    padding-bottom: 6px;
   }
   .workspace-new > main {
-    flex: 1 1 0;
+    flex: 1 0 auto;
     min-height: 0;
-    overflow: hidden;
+    overflow: visible;
     display: flex;
     flex-direction: column;
   }

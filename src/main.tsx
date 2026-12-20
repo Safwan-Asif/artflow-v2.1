@@ -362,7 +362,7 @@ function Dashboard({
       close()
     }
     const key = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      if ((e.ctrlKey || e.metaKey) && e.key?.toLowerCase() === 'k') {
         e.preventDefault()
         show('search')
       }
@@ -382,7 +382,7 @@ function Dashboard({
         e.metaKey ||
         e.altKey ||
         e.shiftKey ||
-        e.key.toLowerCase() !== 'n'
+        e.key?.toLowerCase() !== 'n'
       )
         return
       const target = e.target as HTMLElement | null
