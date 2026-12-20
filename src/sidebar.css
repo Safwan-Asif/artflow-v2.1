@@ -528,6 +528,8 @@ aside.sb-rail footer .acct-menu-wrap.is-collapsed button.acct-sidebar-card:hover
 .sb-urgent-flyout {
   position: fixed;
   width: min(300px, calc(100vw - 96px));
+  box-sizing: border-box;
+  overflow: hidden;
   z-index: 8800;
   border-radius: 16px;
   padding: 6px;
@@ -551,6 +553,8 @@ aside.sb-rail footer .acct-menu-wrap.is-collapsed button.acct-sidebar-card:hover
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
   padding: 9px 10px 8px;
   border-bottom: 1px solid rgba(148, 200, 172, 0.16);
 }
@@ -567,6 +571,7 @@ aside.sb-rail footer .acct-menu-wrap.is-collapsed button.acct-sidebar-card:hover
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   color: var(--text-secondary);
+  flex-shrink: 0;
 }
 .sb-flyout-head span.overdue {
   color: var(--rejected);
@@ -584,14 +589,21 @@ aside.sb-rail footer .acct-menu-wrap.is-collapsed button.acct-sidebar-card:hover
   flex-direction: column;
   gap: 2px;
   padding: 4px 0;
+  width: 100%;
+  min-width: 0;
 }
 .sb-flyout-item {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: hidden;
   padding: 9px 10px;
   border-radius: 10px;
   text-align: left;
   display: flex;
   flex-direction: column;
+  align-items: stretch;
   gap: 3px;
   color: var(--text-primary);
   background: transparent;
@@ -607,14 +619,17 @@ aside.sb-rail footer .acct-menu-wrap.is-collapsed button.acct-sidebar-card:hover
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  width: 100%;
+  min-width: 0;
 }
 .sb-flyout-item-top strong {
+  flex: 1 1 0;
+  min-width: 0;
   font-size: 13px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  min-width: 0;
 }
 .sb-flyout-time {
   display: inline-flex;
@@ -631,6 +646,9 @@ aside.sb-rail footer .acct-menu-wrap.is-collapsed button.acct-sidebar-card:hover
   color: var(--rejected);
 }
 .sb-flyout-item small {
+  display: block;
+  width: 100%;
+  min-width: 0;
   font-size: 11.5px;
   color: var(--muted);
   overflow: hidden;

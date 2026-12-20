@@ -1,0 +1,2167 @@
+/* ==========================================================================
+   Project Details · Full iOS-Vibe Emerald Theme (Desktop + Mobile)
+   Matches ARTFLOW's dark emerald night & light botanical token parity.
+   ========================================================================== */
+
+dialog.pd-dialog {
+  width: min(1240px, 95vw);
+  max-width: none;
+  height: min(88dvh, 860px);
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 26px;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, #ffffff 10%);
+  background: color-mix(in srgb, var(--surface) 88%, var(--canvas) 12%);
+  color: var(--text-primary);
+  box-shadow:
+    0 32px 96px rgba(0, 12, 8, 0.56),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  backdrop-filter: blur(28px) saturate(1.45);
+  -webkit-backdrop-filter: blur(28px) saturate(1.45);
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', var(--font-sans);
+  animation: pdSheetIn 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+:root[data-theme='light'] dialog.pd-dialog {
+  background: color-mix(in srgb, var(--surface) 92%, #ffffff 8%);
+  border-color: color-mix(in srgb, var(--border) 85%, #ffffff 15%);
+  box-shadow:
+    0 28px 80px rgba(6, 45, 32, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+dialog.pd-dialog::backdrop {
+  background: rgba(2, 14, 10, 0.62);
+  backdrop-filter: blur(10px) saturate(1.1);
+  -webkit-backdrop-filter: blur(10px) saturate(1.1);
+}
+
+:root[data-theme='light'] dialog.pd-dialog::backdrop {
+  background: rgba(6, 36, 26, 0.28);
+}
+
+@keyframes pdSheetIn {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.pd-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+  background:
+    radial-gradient(900px 320px at 8% -10%, color-mix(in srgb, var(--accent-primary) 7%, transparent), transparent 65%),
+    radial-gradient(700px 280px at 95% 0%, color-mix(in srgb, var(--arctic-blue) 6%, transparent), transparent 60%);
+}
+
+.pd-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Override global dialog header / section defaults from style.css */
+dialog.pd-dialog header.pd-topbar {
+  position: static;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 14px 24px 10px;
+  background: transparent;
+  border: 0;
+  flex-shrink: 0;
+}
+
+dialog.pd-dialog section.pd-panel {
+  padding: 0;
+  margin: 0;
+  overflow-wrap: break-word;
+}
+
+.pd-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: color-mix(in srgb, var(--surface-elevated) 72%, transparent);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.14s ease, color 0.14s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pd-close-btn:hover {
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+}
+
+.pd-close-btn:active {
+  transform: scale(0.92);
+}
+
+.pd-dialog :is(button, a, select, input, textarea):focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 2px;
+}
+
+/* Title, status badge & metadata */
+.pd-head {
+  padding: 2px 24px 12px;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.pd-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-width: 0;
+}
+
+.pd-head-row h1 {
+  margin: 0;
+  font-size: clamp(20px, 2vw, 26px);
+  font-weight: 700;
+  letter-spacing: -0.028em;
+  line-height: 1.18;
+  color: var(--text-primary);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pd-status {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+
+.pd-status.is-active {
+  color: var(--pending);
+  background: color-mix(in srgb, var(--pending) 14%, transparent);
+  border-color: color-mix(in srgb, var(--pending) 34%, transparent);
+}
+
+.pd-status.is-approval {
+  color: var(--approved);
+  background: color-mix(in srgb, var(--approved) 14%, transparent);
+  border-color: color-mix(in srgb, var(--approved) 34%, transparent);
+}
+
+.pd-status.is-decline {
+  color: var(--rejected);
+  background: color-mix(in srgb, var(--rejected) 14%, transparent);
+  border-color: color-mix(in srgb, var(--rejected) 34%, transparent);
+}
+
+.pd-status.is-muted {
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--surface-elevated) 75%, transparent);
+  border-color: color-mix(in srgb, var(--border) 60%, transparent);
+}
+
+.pd-meta-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 5px;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.pd-deliverable-switch {
+  display: inline-flex;
+  gap: 4px;
+  margin-top: 10px;
+  padding: 3px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--board) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.pd-deliverable-switch button {
+  padding: 5px 12px;
+  border-radius: 9px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+
+.pd-deliverable-switch button[aria-pressed='true'] {
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+/* Connected packaging production tracker */
+.pd-tracker {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  margin: 0 24px 14px;
+  padding: 10px 16px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 58%, transparent);
+  flex-shrink: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.pd-tracker::-webkit-scrollbar {
+  display: none;
+}
+
+.pd-tracker-step {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: max-content;
+}
+
+.pd-tracker-step:first-child {
+  flex: 0 0 auto;
+}
+
+.pd-tracker-line {
+  flex: 1 1 28px;
+  min-width: 24px;
+  height: 2px;
+  margin: 0 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+.pd-tracker-line.is-done {
+  background: var(--approved);
+}
+
+.pd-node-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.pd-node-btn:not(.is-static):hover {
+  background: color-mix(in srgb, var(--surface-elevated) 85%, transparent);
+  color: var(--text-primary);
+}
+
+.pd-node-btn.is-static {
+  cursor: default;
+}
+
+.pd-node-dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: transform 0.15s ease, box-shadow 0.2s ease;
+}
+
+.pd-node-dot.is-done {
+  background: var(--approved);
+  color: #052619;
+}
+
+:root[data-theme='light'] .pd-node-dot.is-done {
+  color: #ffffff;
+}
+
+.pd-node-dot.is-current {
+  background: color-mix(in srgb, var(--pending) 20%, transparent);
+  border: 2px solid var(--pending);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--pending) 16%, transparent);
+}
+
+.pd-node-core {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--pending);
+}
+
+.pd-node-dot.is-upcoming {
+  border: 1.5px solid color-mix(in srgb, var(--border) 95%, transparent);
+  background: transparent;
+}
+
+.pd-node-label.is-done {
+  color: var(--text-primary);
+}
+
+.pd-node-label.is-current {
+  color: var(--pending);
+  font-weight: 650;
+}
+
+.pd-node-label.is-upcoming {
+  color: var(--inactive);
+}
+
+/* Main aligned 2-column desktop layout */
+.pd-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(370px, 0.88fr);
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  padding: 0 24px 22px;
+}
+
+.pd-body.is-guest-layout {
+  grid-template-columns: minmax(280px, 0.72fr) minmax(360px, 1.28fr);
+}
+
+/* Left column: Artwork Viewer */
+.pd-viewer {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+  background: color-mix(in srgb, var(--board) 90%, #000000 10%);
+  overflow: hidden;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+:root[data-theme='light'] .pd-viewer {
+  background: color-mix(in srgb, var(--tile) 85%, #eaf1e8 15%);
+}
+
+.pd-viewer.is-fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  border-radius: 0;
+  border: 0;
+  background: var(--board);
+}
+
+.pd-viewer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+  background: color-mix(in srgb, var(--panel) 72%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  flex-shrink: 0;
+  z-index: 2;
+}
+
+.pd-viewer-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.pd-viewer-stage {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.pd-ver-select {
+  appearance: auto;
+  padding: 4px 10px;
+  min-height: 30px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  background: color-mix(in srgb, var(--surface-elevated) 84%, transparent);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pd-readonly-tag {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 999px;
+  color: var(--pending);
+  background: color-mix(in srgb, var(--pending) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pending) 30%, transparent);
+  white-space: nowrap;
+}
+
+.pd-viewer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pd-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
+  background: color-mix(in srgb, var(--surface-elevated) 68%, transparent);
+  color: var(--text-secondary);
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+
+.pd-icon-btn:hover {
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+}
+
+.pd-icon-btn:active {
+  transform: scale(0.92);
+}
+
+.pd-viewport {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 20px 72px;
+  overscroll-behavior: contain;
+}
+
+.pd-canvas {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-origin: center center;
+  max-width: none;
+  transition: transform 0.16s ease, width 0.16s ease;
+  margin: auto;
+}
+
+.pd-canvas img {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  border-radius: 12px;
+  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.36);
+  user-select: none;
+}
+
+:root[data-theme='light'] .pd-canvas img {
+  box-shadow: 0 14px 36px rgba(6, 45, 32, 0.14);
+}
+
+.pd-viewer-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+  padding: 32px;
+  color: var(--text-secondary);
+  max-width: 280px;
+}
+
+.pd-viewer-empty strong {
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.pd-viewer-empty small {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--inactive);
+}
+
+.pd-shimmer {
+  width: min(260px, 70vw);
+  height: 180px;
+  border-radius: 16px;
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--surface-elevated) 55%, transparent) 25%,
+    color-mix(in srgb, var(--surface-elevated) 95%, transparent) 50%,
+    color-mix(in srgb, var(--surface-elevated) 55%, transparent) 75%
+  );
+  background-size: 200% 100%;
+  animation: pdShimmer 1.3s ease-in-out infinite;
+}
+
+@keyframes pdShimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+
+/* Floating frosted iOS bottom pill for zoom & PDF pages */
+.pd-viewer-controls {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  z-index: 3;
+}
+
+.pd-pill-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, rgba(255, 255, 255, 0.14));
+  background: color-mix(in srgb, var(--panel) 78%, transparent);
+  backdrop-filter: blur(22px) saturate(1.5);
+  -webkit-backdrop-filter: blur(22px) saturate(1.5);
+  box-shadow: 0 10px 28px rgba(0, 12, 8, 0.34);
+}
+
+:root[data-theme='light'] .pd-pill-group {
+  background: rgba(252, 253, 249, 0.84);
+  box-shadow: 0 8px 24px rgba(6, 45, 32, 0.14);
+}
+
+.pd-pill-group button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, opacity 0.14s ease;
+}
+
+.pd-pill-group button:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--surface-elevated) 88%, transparent);
+}
+
+.pd-pill-group button:disabled {
+  opacity: 0.34;
+  cursor: not-allowed;
+}
+
+.pd-pill-group > span {
+  padding: 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.pd-zoom-readout {
+  min-width: 48px !important;
+  color: var(--text-primary);
+}
+
+/* Guest read-only replacement card */
+.pd-guest-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 24px;
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  min-height: 0;
+  overflow: auto;
+}
+
+.pd-guest-eyebrow {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--inactive);
+}
+
+.pd-guest-card > strong {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--text-primary);
+}
+
+.pd-guest-facts {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  background: color-mix(in srgb, var(--tile) 72%, transparent);
+  overflow: hidden;
+}
+
+.pd-guest-facts > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 42%, transparent);
+}
+
+.pd-guest-facts > div:last-child {
+  border-bottom: 0;
+}
+
+.pd-guest-facts dt {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.pd-guest-facts dd {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-align: right;
+}
+
+.pd-guest-card > small {
+  margin-top: auto;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--inactive);
+}
+
+/* Right column: Information Panel */
+.pd-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border-radius: 22px;
+  border: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+  backdrop-filter: blur(22px) saturate(1.3);
+  -webkit-backdrop-filter: blur(22px) saturate(1.3);
+  overflow: hidden;
+}
+
+.pd-seg-wrap {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  padding: 12px 14px;
+  background: color-mix(in srgb, var(--panel) 86%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 46%, transparent);
+  flex-shrink: 0;
+}
+
+/* Authentic iOS Segmented Control */
+.pd-segmented {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 3px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--board) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 52%, transparent);
+}
+
+:root[data-theme='light'] .pd-segmented {
+  background: color-mix(in srgb, var(--tray) 90%, transparent);
+}
+
+.pd-segmented button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  cursor: pointer;
+  transition: color 0.16s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pd-segmented button.is-active {
+  color: var(--text-primary);
+}
+
+.pd-seg-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface-elevated) 96%, #ffffff 4%);
+  border: 1px solid color-mix(in srgb, var(--border) 55%, rgba(255, 255, 255, 0.12));
+  box-shadow:
+    0 2px 10px rgba(0, 12, 8, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  z-index: 0;
+}
+
+:root[data-theme='light'] .pd-seg-pill {
+  background: #ffffff;
+  border-color: rgba(6, 45, 32, 0.08);
+  box-shadow: 0 2px 8px rgba(6, 45, 32, 0.1);
+}
+
+.pd-seg-text {
+  position: relative;
+  z-index: 1;
+  white-space: nowrap;
+}
+
+.pd-panel-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 16px;
+  overscroll-behavior: contain;
+}
+
+.pd-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pd-toast {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--approved);
+  background: color-mix(in srgb, var(--approved) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--approved) 30%, transparent);
+}
+
+/* Approvals progress */
+.pd-progress-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--tile) 80%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.pd-progress-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13.5px;
+  color: var(--text-secondary);
+}
+
+.pd-progress-head strong {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.pd-progress-track {
+  height: 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border) 48%, transparent);
+  overflow: hidden;
+}
+
+.pd-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--approved), var(--accent-primary));
+  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pd-history-banner {
+  padding: 9px 14px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--pending);
+  background: color-mix(in srgb, var(--pending) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pending) 28%, transparent);
+}
+
+.pd-empty-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 20px 16px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--tile) 65%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--border) 75%, transparent);
+  text-align: center;
+}
+
+.pd-empty-inline strong {
+  font-size: 14px;
+  color: var(--text-primary);
+}
+
+.pd-empty-inline small {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+/* iOS grouped department list */
+.pd-dept-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--border) 58%, transparent);
+  background: color-mix(in srgb, var(--tile) 76%, transparent);
+  overflow: hidden;
+}
+
+.pd-dept-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 42%, transparent);
+}
+
+.pd-dept-item:last-child {
+  border-bottom: 0;
+}
+
+.pd-dept-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pd-dept-id {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pd-dept-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pd-dept-copy strong {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+.pd-dept-copy small {
+  font-size: 12px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pd-dept-status {
+  flex-shrink: 0;
+}
+
+.pd-wait {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.pd-wait.is-late {
+  color: var(--rejected);
+}
+
+.pd-decision-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.pd-decision-label.is-approval {
+  color: var(--approved);
+}
+
+.pd-decision-label.is-decline {
+  color: var(--rejected);
+}
+
+.pd-decision-label.is-muted {
+  color: var(--inactive);
+}
+
+.pd-dept-note {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--board) 52%, transparent);
+}
+
+.pd-evidence-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--supplier);
+  text-decoration: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--supplier) 12%, transparent);
+}
+
+.pd-evidence-link:hover {
+  text-decoration: underline;
+}
+
+/* 3-position iOS Approve · Pending · Decline segmented control */
+.pd-tri-seg {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--board) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+}
+
+:root[data-theme='light'] .pd-tri-seg {
+  background: color-mix(in srgb, var(--tray) 88%, transparent);
+}
+
+.pd-tri-seg button {
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pd-tri-seg button:hover {
+  color: var(--text-primary);
+}
+
+.pd-tri-seg button.is-pending {
+  background: color-mix(in srgb, var(--surface-elevated) 92%, transparent);
+  color: var(--text-primary);
+  box-shadow: 0 1px 6px rgba(0, 12, 8, 0.22);
+}
+
+:root[data-theme='light'] .pd-tri-seg button.is-pending {
+  background: #ffffff;
+  box-shadow: 0 1px 5px rgba(6, 45, 32, 0.1);
+}
+
+.pd-tri-seg button.is-approve {
+  background: color-mix(in srgb, var(--approved) 22%, var(--surface-elevated));
+  color: var(--approved);
+  box-shadow: 0 1px 8px color-mix(in srgb, var(--approved) 22%, transparent);
+}
+
+.pd-tri-seg button.is-decline {
+  background: color-mix(in srgb, var(--rejected) 22%, var(--surface-elevated));
+  color: var(--rejected);
+  box-shadow: 0 1px 8px color-mix(in srgb, var(--rejected) 22%, transparent);
+}
+
+/* Inline Decision Form */
+.pd-decision-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--surface-elevated) 72%, var(--board));
+  border: 1px solid color-mix(in srgb, var(--border) 68%, transparent);
+}
+
+.pd-decision-form.is-approve {
+  border-color: color-mix(in srgb, var(--approved) 40%, var(--border));
+}
+
+.pd-decision-form.is-decline {
+  border-color: color-mix(in srgb, var(--rejected) 42%, var(--border));
+}
+
+.pd-df-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+
+.pd-df-head strong {
+  color: var(--text-primary);
+}
+
+.pd-df-head span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.pd-df-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pd-df-grid-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.pd-df-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pd-df-field > span {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.pd-df-field input,
+.pd-df-field select,
+.pd-df-field textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-family: inherit;
+  box-sizing: border-box;
+}
+
+.pd-df-field textarea {
+  resize: vertical;
+  min-height: 58px;
+}
+
+.pd-df-attach {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px dashed color-mix(in srgb, var(--border) 82%, transparent);
+  background: color-mix(in srgb, var(--board) 40%, transparent);
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.pd-df-attach span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pd-df-attach input[type='file'] {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.pd-df-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--pending);
+}
+
+.pd-df-error {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--rejected);
+}
+
+.pd-df-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.pd-btn-ghost,
+.pd-btn-confirm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 650;
+  cursor: pointer;
+  text-decoration: none;
+  transition: transform 0.14s ease, opacity 0.14s ease, background 0.14s ease;
+}
+
+.pd-btn-ghost {
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.pd-btn-ghost:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--surface-elevated) 60%, transparent);
+}
+
+.pd-btn-confirm {
+  border: 0;
+  color: var(--on);
+  background: var(--accent-primary);
+}
+
+.pd-btn-confirm.is-approve {
+  background: var(--approved);
+  color: #052619;
+}
+
+:root[data-theme='light'] .pd-btn-confirm.is-approve {
+  color: #ffffff;
+}
+
+.pd-btn-confirm.is-decline {
+  background: var(--rejected);
+  color: #290905;
+}
+
+:root[data-theme='light'] .pd-btn-confirm.is-decline {
+  color: #ffffff;
+}
+
+.pd-btn-confirm:disabled,
+.pd-btn-ghost:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+/* Inline contextual workflow actions */
+.pd-inline-workflows {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pd-action-box {
+  padding: 14px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--tile) 76%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 58%, transparent);
+}
+
+.pd-action-box form {
+  margin: 0;
+}
+
+/* Admin & Guest Overview */
+.pd-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pd-kpi {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 4px;
+  padding: 14px 8px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--tile) 80%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.pd-kpi strong {
+  font-size: clamp(20px, 1.8vw, 24px);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
+  line-height: 1.1;
+}
+
+.pd-kpi span {
+  font-size: 11.5px;
+  font-weight: 550;
+  color: var(--text-secondary);
+}
+
+.pd-focus-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  border-radius: 18px;
+  background: linear-gradient(
+    145deg,
+    color-mix(in srgb, var(--surface-elevated) 90%, transparent),
+    color-mix(in srgb, var(--tile) 84%, transparent)
+  );
+  border: 1px solid color-mix(in srgb, var(--border) 66%, transparent);
+}
+
+.pd-focus-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pd-focus-top strong {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.pd-focus-card p {
+  margin: 0;
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+
+.pd-focus-card small {
+  font-size: 12.5px;
+  color: var(--pending);
+  font-weight: 600;
+}
+
+.pd-block-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+
+.pd-overdue-block,
+.pd-notes-block {
+  display: flex;
+  flex-direction: column;
+}
+
+.pd-overdue-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 42%, transparent);
+}
+
+.pd-overdue-row:last-child {
+  border-bottom: 0;
+}
+
+.pd-overdue-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pd-overdue-row strong {
+  font-size: 13.5px;
+  color: var(--text-primary);
+}
+
+.pd-overdue-row small {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.pd-notes-block p {
+  margin: 0;
+  padding: 13px 14px;
+  border-radius: 16px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--tile) 76%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+/* Timeline Tab (All roles) */
+.pd-tl-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--tile) 76%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+}
+
+.pd-tl-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 42%, transparent);
+}
+
+.pd-tl-head strong {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.pd-tl-head span {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.pd-tl-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pd-tl-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pd-tl-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.pd-tl-meta strong {
+  color: var(--text-primary);
+  font-weight: 650;
+}
+
+.pd-tl-status {
+  font-size: 11.5px;
+  font-weight: 650;
+}
+
+.pd-tl-status.is-approval {
+  color: var(--approved);
+}
+.pd-tl-status.is-decline {
+  color: var(--rejected);
+}
+.pd-tl-status.is-active {
+  color: var(--pending);
+}
+.pd-tl-status.is-muted {
+  color: var(--inactive);
+}
+
+.pd-tl-dur {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.pd-tl-track {
+  position: relative;
+  height: 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--border) 40%, transparent);
+  overflow: hidden;
+}
+
+.pd-tl-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+}
+
+.pd-tl-bar.is-approval {
+  background: var(--approved);
+}
+.pd-tl-bar.is-decline {
+  background: var(--rejected);
+}
+.pd-tl-bar.is-active {
+  background: var(--pending);
+}
+.pd-tl-bar.is-muted {
+  background: var(--inactive);
+}
+
+.pd-tl-times {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 11px;
+  color: var(--inactive);
+}
+
+/* Activity Tab (All roles) */
+.pd-activity-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--tile) 76%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  overflow: hidden;
+}
+
+.pd-activity-list li {
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 42%, transparent);
+}
+
+.pd-activity-list li:last-child {
+  border-bottom: 0;
+}
+
+.pd-activity-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.pd-activity-row:hover {
+  background: color-mix(in srgb, var(--surface-elevated) 46%, transparent);
+}
+
+.pd-act-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  margin-top: 5px;
+  flex-shrink: 0;
+}
+
+.pd-act-dot.is-approval {
+  background: var(--approved);
+}
+.pd-act-dot.is-decline {
+  background: var(--rejected);
+}
+.pd-act-dot.is-revision {
+  background: var(--pending);
+}
+.pd-act-dot.is-upload {
+  background: var(--supplier);
+}
+.pd-act-dot.is-neutral {
+  background: var(--inactive);
+}
+
+.pd-act-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.pd-act-title {
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.38;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.pd-act-sub {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.pd-act-tag.is-approval {
+  color: var(--approved);
+  font-weight: 650;
+}
+.pd-act-tag.is-decline {
+  color: var(--rejected);
+  font-weight: 650;
+}
+.pd-act-tag.is-revision {
+  color: var(--pending);
+  font-weight: 650;
+}
+.pd-act-tag.is-upload {
+  color: var(--supplier);
+  font-weight: 650;
+}
+.pd-act-tag.is-neutral {
+  color: var(--inactive);
+  font-weight: 600;
+}
+
+.pd-act-exact {
+  font-size: 11px;
+  color: var(--inactive);
+  margin-top: 2px;
+}
+
+.pd-act-time {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  color: var(--inactive);
+  white-space: nowrap;
+  margin-top: 2px;
+}
+
+/* ==========================================================================
+   Mobile full-screen vertical sheet (320px, 390px, 430px, <= 760px)
+   ========================================================================== */
+@media (max-width: 760px) {
+  dialog.pd-dialog {
+    width: 100vw;
+    height: 100dvh;
+    border-radius: 0;
+    border: 0;
+    margin: 0;
+  }
+
+  .pd-shell {
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  dialog.pd-dialog header.pd-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    padding: 10px 14px 8px;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    backdrop-filter: blur(22px) saturate(1.4);
+    -webkit-backdrop-filter: blur(22px) saturate(1.4);
+    border-bottom: 1px solid color-mix(in srgb, var(--border) 42%, transparent);
+  }
+
+  .pd-close-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .pd-head {
+    padding: 10px 14px 10px;
+  }
+
+  .pd-head-row {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .pd-head-row h1 {
+    font-size: 20px;
+  }
+
+  .pd-meta-line {
+    font-size: 12px;
+  }
+
+  .pd-tracker {
+    margin: 0 14px 12px;
+    padding: 8px 10px;
+  }
+
+  .pd-tracker-line {
+    min-width: 14px;
+    margin: 0 6px;
+  }
+
+  .pd-node-btn {
+    min-height: 44px;
+    padding: 4px 6px;
+    font-size: 12px;
+  }
+
+  .pd-body,
+  .pd-body.is-guest-layout {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 0 14px 28px;
+    flex: none;
+    overflow: visible;
+  }
+
+  .pd-viewer {
+    min-height: 280px;
+    max-height: 52dvh;
+    flex-shrink: 0;
+  }
+
+  .pd-viewer.is-fullscreen {
+    max-height: none;
+    height: 100dvh;
+  }
+
+  .pd-icon-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .pd-ver-select {
+    min-height: 36px;
+  }
+
+  .pd-viewport {
+    padding: 12px 12px 68px;
+  }
+
+  .pd-pill-group button {
+    min-width: 44px;
+    height: 44px;
+  }
+
+  .pd-panel {
+    overflow: visible;
+  }
+
+  .pd-seg-wrap {
+    position: sticky;
+    top: 63px;
+    z-index: 6;
+    padding: 10px 12px;
+  }
+
+  .pd-segmented button {
+    min-height: 44px;
+    font-size: 13px;
+  }
+
+  .pd-panel-scroll {
+    overflow: visible;
+    padding: 12px;
+  }
+
+  .pd-tri-seg button {
+    min-height: 44px;
+  }
+
+  .pd-btn-ghost,
+  .pd-btn-confirm {
+    min-height: 44px;
+  }
+
+  .pd-df-grid,
+  .pd-df-grid-3 {
+    grid-template-columns: 1fr;
+  }
+
+  .pd-kpi-grid {
+    gap: 6px;
+  }
+
+  .pd-kpi {
+    padding: 12px 4px;
+  }
+
+  .pd-kpi strong {
+    font-size: 17px;
+  }
+
+  .pd-activity-row {
+    min-height: 44px;
+  }
+}
+
+.pd-topbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   Right-side Inspector Drawer (uses exact same iOS-vibe Emerald interface)
+   ========================================================================== */
+dialog.pd-dialog.is-drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(100vw, 420px);
+  max-width: 100vw;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  border-radius: 0;
+  border: 0;
+  border-left: 1px solid color-mix(in srgb, var(--border) 78%, #ffffff 8%);
+  overflow: hidden;
+  animation: pdDrawerIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 20;
+}
+
+@media (min-width: 1260px) {
+  dialog.pd-dialog.is-drawer {
+    width: var(--inspector);
+  }
+}
+
+@keyframes pdDrawerIn {
+  from {
+    opacity: 0.7;
+    transform: translateX(26px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+dialog.pd-dialog.is-drawer::backdrop {
+  background: rgba(2, 14, 10, 0.42);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+@media (min-width: 1260px) {
+  dialog.pd-dialog.is-drawer::backdrop {
+    background: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+dialog.pd-dialog.is-drawer .pd-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+dialog.pd-dialog.is-drawer .pd-shell::-webkit-scrollbar {
+  display: none;
+}
+
+dialog.pd-dialog.is-drawer header.pd-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  padding: 10px 14px 8px;
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(22px) saturate(1.4);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 38%, transparent);
+}
+
+dialog.pd-dialog.is-drawer header.pd-topbar .pd-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: color-mix(in srgb, var(--surface-elevated) 72%, transparent);
+  color: var(--text-secondary);
+  box-shadow: none;
+}
+
+dialog.pd-dialog.is-drawer header.pd-topbar .pd-close-btn:hover {
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+}
+
+dialog.pd-dialog.is-drawer > .pd-shell > .pd-head {
+  padding: 10px 14px 8px;
+}
+
+dialog.pd-dialog.is-drawer .pd-head-row {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+}
+
+dialog.pd-dialog.is-drawer .pd-head-row h1 {
+  font-size: 16px;
+  line-height: 1.22;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+dialog.pd-dialog.is-drawer .pd-status {
+  padding: 3px 9px;
+  font-size: 11px;
+}
+
+dialog.pd-dialog.is-drawer .pd-meta-line {
+  margin-top: 2px;
+  font-size: 11.5px;
+}
+
+dialog.pd-dialog.is-drawer .pd-body,
+dialog.pd-dialog.is-drawer .pd-body.is-guest-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  flex: 1;
+  min-height: 0;
+  padding: 0 14px 14px;
+  overflow: visible;
+}
+
+/* Full image visible inside drawer viewer with zero scrolling */
+dialog.pd-dialog.is-drawer .pd-viewer {
+  flex: 0 0 auto;
+  height: clamp(200px, 34dvh, 300px);
+  min-height: 0;
+  border-radius: 16px;
+  cursor: zoom-in;
+}
+
+dialog.pd-dialog.is-drawer .pd-viewer.is-fullscreen {
+  height: 100dvh;
+  max-height: none;
+  border-radius: 0;
+  cursor: default;
+}
+
+dialog.pd-dialog.is-drawer .pd-viewer-bar {
+  padding: 6px 8px;
+  background: color-mix(in srgb, var(--panel) 64%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 38%, transparent);
+}
+
+dialog.pd-dialog.is-drawer .pd-viewer-stage {
+  font-size: 11.5px;
+}
+
+dialog.pd-dialog.is-drawer .pd-ver-select {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+dialog.pd-dialog.is-drawer .pd-icon-btn {
+  width: 26px;
+  height: 26px;
+}
+
+dialog.pd-dialog.is-drawer .pd-viewport {
+  padding: 8px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+dialog.pd-dialog.is-drawer .pd-viewer.is-fullscreen .pd-viewport {
+  overflow: auto;
+  padding: 20px 20px 72px;
+}
+
+dialog.pd-dialog.is-drawer .pd-viewer:not(.is-fullscreen) .pd-canvas {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  transform: none !important;
+}
+
+dialog.pd-dialog.is-drawer .pd-viewer:not(.is-fullscreen) .pd-canvas img {
+  max-width: 100%;
+  max-height: 100%;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  border-radius: 10px;
+  box-shadow: none;
+}
+
+dialog.pd-dialog.is-drawer .pd-guest-card {
+  padding: 12px 14px;
+  gap: 8px;
+  border-radius: 16px;
+}
+
+dialog.pd-dialog.is-drawer .pd-panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  border-radius: 16px;
+}
+
+dialog.pd-dialog.is-drawer .pd-seg-wrap {
+  position: sticky;
+  top: 49px;
+  z-index: 6;
+  padding: 7px 8px;
+  border-radius: 16px 16px 0 0;
+}
+
+dialog.pd-dialog.is-drawer .pd-segmented button {
+  min-height: 30px;
+  font-size: 12px;
+  padding: 4px 6px;
+}
+
+dialog.pd-dialog.is-drawer .pd-panel-scroll {
+  overflow: visible;
+  padding: 10px;
+}
+
+dialog.pd-dialog.is-drawer .pd-section {
+  gap: 8px;
+}
+
+/* Streamlined slim progress header in drawer (no bulky outer card) */
+dialog.pd-dialog.is-drawer .pd-progress-block {
+  padding: 2px 2px 4px;
+  gap: 5px;
+  border: 0;
+  background: transparent;
+  border-radius: 0;
+}
+
+dialog.pd-dialog.is-drawer .pd-progress-head {
+  font-size: 11.5px;
+}
+
+dialog.pd-dialog.is-drawer .pd-progress-head strong {
+  font-size: 12px;
+}
+
+dialog.pd-dialog.is-drawer .pd-progress-track {
+  height: 5px;
+}
+
+/* Compact 1-line KPI strip in drawer */
+dialog.pd-dialog.is-drawer .pd-kpi-grid {
+  gap: 6px;
+}
+
+dialog.pd-dialog.is-drawer .pd-kpi {
+  padding: 8px 4px;
+  border-radius: 12px;
+  gap: 2px;
+}
+
+dialog.pd-dialog.is-drawer .pd-kpi strong {
+  font-size: 16px;
+}
+
+dialog.pd-dialog.is-drawer .pd-kpi span {
+  font-size: 10.5px;
+}
+
+dialog.pd-dialog.is-drawer .pd-focus-card {
+  padding: 10px 12px;
+  gap: 3px;
+  border-radius: 14px;
+}
+
+dialog.pd-dialog.is-drawer .pd-focus-top strong {
+  font-size: 13px;
+}
+
+dialog.pd-dialog.is-drawer .pd-focus-card p {
+  font-size: 12px;
+}
+
+dialog.pd-dialog.is-drawer .pd-dept-list {
+  border-radius: 14px;
+}
+
+dialog.pd-dialog.is-drawer .pd-dept-item {
+  padding: 8px 10px;
+  gap: 6px;
+}
+
+dialog.pd-dialog.is-drawer .pd-dept-copy strong {
+  font-size: 12.5px;
+}
+
+dialog.pd-dialog.is-drawer .pd-dept-copy small {
+  font-size: 11px;
+}
+
+dialog.pd-dialog.is-drawer .pd-tri-seg {
+  padding: 2px;
+  border-radius: 10px;
+}
+
+dialog.pd-dialog.is-drawer .pd-tri-seg button {
+  min-height: 29px;
+  font-size: 11.5px;
+  padding: 3px 6px;
+}
+
+dialog.pd-dialog.is-drawer .pd-df-grid,
+dialog.pd-dialog.is-drawer .pd-df-grid-3 {
+  grid-template-columns: 1fr;
+}
+
+dialog.pd-dialog.is-drawer .pd-action-box {
+  padding: 10px;
+  border-radius: 14px;
+}
+
+@media (max-width: 760px) {
+  dialog.pd-dialog.is-drawer {
+    width: 100vw;
+    border-left: 0;
+  }
+
+  dialog.pd-dialog.is-drawer header.pd-topbar {
+    padding: 10px 14px 8px;
+  }
+
+  dialog.pd-dialog.is-drawer header.pd-topbar .pd-close-btn {
+    width: 44px;
+    min-width: 44px;
+    height: 44px;
+  }
+
+  dialog.pd-dialog.is-drawer .pd-seg-wrap {
+    top: 63px;
+  }
+
+  dialog.pd-dialog.is-drawer .pd-segmented button,
+  dialog.pd-dialog.is-drawer .pd-tri-seg button {
+    min-height: 44px;
+  }
+}
+
+/* Reduced motion */
+@media (prefers-reduced-motion: reduce) {
+  dialog.pd-dialog,
+  .pd-canvas,
+  .pd-progress-fill,
+  .pd-close-btn,
+  .pd-icon-btn,
+  .pd-shimmer {
+    animation: none !important;
+    transition: none !important;
+  }
+}

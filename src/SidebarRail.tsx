@@ -444,7 +444,7 @@ export function SidebarRail({
                       }}
                     >
                       <div className="sb-flyout-item-top">
-                        <strong>{row.p.title}</strong>
+                        <strong title={row.p.title}>{row.p.title}</strong>
                         <span className="sb-flyout-time">
                           {isOver ? (
                             <AlertCircle size={12} />

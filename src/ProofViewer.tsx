@@ -26,9 +26,16 @@ type Preview = {
 }
 const PreviewContext = createContext<{
   projects: Map<string, Project>
+  headers: () => Record<string, string>
   load: Cache
   open: (v: Preview) => void
 } | null>(null)
+export function usePreviewHeaders() {
+  return useContext(PreviewContext)!.headers
+}
+export function usePreviewOpen() {
+  return useContext(PreviewContext)!.open
+}
 export function PreviewProvider({
   projects,
   headers,
@@ -41,8 +48,13 @@ export function PreviewProvider({
   const [preview, open] = useState<Preview>()
   const load = useMemo(() => previewCache(headers), [headers])
   const context = useMemo(
-    () => ({ projects: new Map(projects.map((p) => [p.id, p])), load, open }),
-    [projects, load],
+    () => ({
+      projects: new Map(projects.map((p) => [p.id, p])),
+      headers,
+      load,
+      open,
+    }),
+    [projects, headers, load],
   )
   return (
     <PreviewContext.Provider value={context}>
@@ -78,10 +90,12 @@ export function Artwork({
   project,
   proof,
   hero = false,
+  zoomable = true,
 }: {
   project: Project
   proof?: Proof
   hero?: boolean
+  zoomable?: boolean
 }) {
   const context = useContext(PreviewContext)!
   const sources = previewSources(project, proof, context.projects)
@@ -92,6 +106,7 @@ export function Artwork({
       project={project}
       proof={proof}
       hero={hero}
+      zoomable={zoomable}
       signature={signature}
     />
   )
@@ -100,11 +115,13 @@ function Thumbnail({
   project,
   proof,
   hero,
+  zoomable,
   signature,
 }: {
   project: Project
   proof?: Proof
   hero: boolean
+  zoomable: boolean
   signature: string
 }) {
   const { load, open } = useContext(PreviewContext)!
@@ -174,7 +191,7 @@ function Thumbnail({
             <Badge name={project.category} />
           </div>
         )}
-        {ready && (
+        {zoomable && ready && (
           <button
             className="art-open"
             type="button"
@@ -207,7 +224,7 @@ function Thumbnail({
           </span>
         )}
       </div>
-      {hero && ready && (
+      {hero && zoomable && ready && (
         <div className="proofTools">
           <button
             type="button"

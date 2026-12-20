@@ -31,6 +31,7 @@ import {
   type User,
   type Command,
   type Project,
+  type Gate,
 } from '../src/domain.ts'
 import { examples } from './examples.ts'
 import {
@@ -772,22 +773,86 @@ export async function createApp(options: AppOptions = {}) {
     res.json(await dailyBrief(projects, Date.now()))
   })
 
-  app.get('/api/projects', async (_req, res) => {
-    if (store.kind === 'postgres' && res.locals.user.role === 'Guest') {
-      return res.json({user:res.locals.user,library:[],libraryDemo:true,projects:examples(Date.now()),logo:false,now:Date.now()})
+  function sanitizeProjectForGuest(p: Project): Project {
+    const cleanGate = (g: Gate): Gate => ({
+      owner: g.owner,
+      start: g.start,
+      due: g.due,
+      status: g.status,
+      end: g.end,
+    })
+    return {
+      ...p,
+      items: p.items.map((item) => ({
+        name: item.name,
+        versions: item.versions.map((v) => ({
+          sample: v.sample,
+          type: v.type,
+          at: v.at,
+          gates: v.gates.map(cleanGate),
+          correction: v.correction ? cleanGate(v.correction) : undefined,
+        })),
+      })),
+      log: p.log.map((entry) => ({
+        label: entry.label.split(' · ')[0] || entry.label,
+        at: entry.at,
+        recorded: entry.recorded,
+        operator: '',
+        item: entry.item,
+        version: entry.version,
+      })),
+      workflow: p.workflow
+        ? {
+            workflowType: p.workflow.workflowType,
+            artworkSubtype: p.workflow.artworkSubtype,
+            proofSubtype: p.workflow.proofSubtype,
+            priority: p.workflow.priority,
+            packSize: p.workflow.packSize,
+            stageVersion: p.workflow.stageVersion,
+            subcategory: p.workflow.subcategory,
+            packaging: p.workflow.packaging,
+            productCategory: p.workflow.productCategory,
+            artworkChannel: p.workflow.artworkChannel,
+            subStatus: p.workflow.subStatus,
+            referenceCode: p.workflow.referenceCode,
+            selectedReviewDepts: p.workflow.selectedReviewDepts,
+            historical: p.workflow.historical,
+            designFirst: p.workflow.designFirst,
+            previousId: p.workflow.previousId,
+            nextStages: p.workflow.nextStages,
+          }
+        : undefined,
     }
+  }
+
+  app.get('/api/projects', async (_req, res) => {
+    const isGuest = res.locals.user.role === 'Guest'
+    if (store.kind === 'postgres' && isGuest) {
+      return res.json({
+        user: res.locals.user,
+        library: [],
+        libraryDemo: true,
+        projects: examples(Date.now()).map(sanitizeProjectForGuest),
+        logo: false,
+        now: Date.now(),
+      })
+    }
+    const rawProjects = await store.listProjects()
     res.json({
       user: res.locals.user,
-      library: await store.registrations(),
-      temporaryStorage: Boolean(process.env.VERCEL && !demo && store.kind !== "postgres"),
+      library: isGuest ? [] : await store.registrations(),
+      temporaryStorage: Boolean(
+        process.env.VERCEL && !demo && store.kind !== 'postgres',
+      ),
       libraryDemo: demo && !empty,
-      projects: await store.listProjects(),
+      projects: isGuest ? rawProjects.map(sanitizeProjectForGuest) : rawProjects,
       logo: existsSync('dist/qfi.png') || existsSync('public/qfi.png'),
       now: Date.now(),
     })
   })
 
   app.get('/api/files/:id', async (req, res) => {
+    if (res.locals.user.role === 'Guest') return res.sendStatus(403)
     const file = await store.getFile(req.params.id)
     if (!file) return res.sendStatus(404)
     res

@@ -681,6 +681,7 @@ function Dashboard({
       <Inspector
         key={`${selected.id}:${initialProof?.item ?? ''}:${initialProof?.version ?? ''}`}
         p={selected}
+        projects={projects}
         full={!inspector}
         initialProof={initialProof}
         suppliers={data.library.filter(r=>r.kind==='supplier').map(r=>r.name)}

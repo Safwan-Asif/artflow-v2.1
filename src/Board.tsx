@@ -136,7 +136,7 @@ const Card = memo(function Card({
         }}
       >
         <div className="row">
-          <Artwork project={p} proof={v} />
+          <Artwork project={p} proof={v} zoomable={false} />
           <button type="button" className="identity" aria-label={'Inspect '+p.title}>
             <strong>{p.title}</strong>
             <small className="sku">
@@ -326,7 +326,7 @@ const ListRow = memo(function ListRow({
       onDoubleClick={() => open(p, true)}
     >
       <div className="row cell-project">
-        <Artwork project={p} proof={v} />
+        <Artwork project={p} proof={v} zoomable={false} />
         <button type="button" className="identity" aria-label={'Inspect '+p.title}>
           <strong>{p.title}</strong>
           <small>

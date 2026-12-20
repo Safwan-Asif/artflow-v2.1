@@ -1,0 +1,1596 @@
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react'
+import { motion, AnimatePresence } from 'motion/react'
+import {
+  AlertCircle,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Clock3,
+  Download,
+  ExternalLink,
+  FileText,
+  ImageOff,
+  Maximize2,
+  Minimize2,
+  Minus,
+  Paperclip,
+  Plus,
+  X,
+} from 'lucide-react'
+import {
+  actions,
+  current,
+  day,
+  departments,
+  displayVersion,
+  hour,
+  stage,
+  workflowStart,
+  type Gate,
+  type Owner,
+  type Project,
+  type Proof,
+  type User,
+  type WorkflowType,
+} from './domain'
+import { date, dateInput, duration } from './metrics'
+import { attachment, Workflow, type Save } from './Forms'
+import { Handoff } from './Handoff'
+import { AssignCode } from './WorkflowTools'
+import { SamplePack, samplePack } from './SamplePack'
+import { usePreviewHeaders } from './ProofViewer'
+import { pdfPage } from './pdfPreview'
+import { Badge } from './ui'
+import './projectDetails.css'
+
+type TabId = 'approvals' | 'overview' | 'timeline' | 'activity'
+
+const PACKAGING_STAGES: { id: WorkflowType; label: string }[] = [
+  { id: 'artwork', label: 'Artwork' },
+  { id: 'digital_proof', label: 'Digital Proof' },
+  { id: 'cromalin', label: 'Cromalin' },
+  { id: 'cylinder_proof', label: 'Cylinder Proof' },
+]
+
+function padVersion(n: number): string {
+  return 'V.' + String(n).padStart(2, '0')
+}
+
+function relativeTime(at: number, now: number): string {
+  const diff = Math.max(0, now - at)
+  if (diff < 60_000) return 'just now'
+  if (diff < hour) return `${Math.floor(diff / 60_000)}m ago`
+  if (diff < day) return `${Math.floor(diff / hour)}h ago`
+  const days = Math.floor(diff / day)
+  if (days < 30) return `${days}d ago`
+  return date(at, true)
+}
+
+function eventTone(label: string): {
+  tone: 'approval' | 'decline' | 'revision' | 'upload' | 'neutral'
+  tag: string
+} {
+  const lower = label.toLowerCase()
+  if (/reject|declin/.test(lower)) return { tone: 'decline', tag: 'Declined' }
+  if (/revis|rework|correct/.test(lower))
+    return { tone: 'revision', tag: 'Revision' }
+  if (/approv|sign-off|closed/.test(lower))
+    return { tone: 'approval', tag: 'Approved' }
+  if (/upload|proof|submitted|started/.test(lower))
+    return { tone: 'upload', tag: 'Uploaded' }
+  return { tone: 'neutral', tag: 'Update' }
+}
+
+function stageToneClass(s: string): string {
+  if (s === 'Rework') return 'is-decline'
+  if (s === 'Sign-off' || s === 'Closed') return 'is-approval'
+  if (s === 'In review') return 'is-active'
+  if (s === 'On hold') return 'is-muted'
+  return 'is-muted'
+}
+
+type StageNode = {
+  id: WorkflowType
+  label: string
+  state: 'done' | 'current' | 'upcoming'
+  projectId?: string
+  supplier?: string
+}
+
+function buildTracker(p: Project, allProjects: Project[]): StageNode[] {
+  const currentType = p.workflow?.workflowType || 'artwork'
+  const currentIdx = Math.max(
+    0,
+    PACKAGING_STAGES.findIndex((s) => s.id === currentType),
+  )
+
+  // Map linked stages by walking previousId & nextStages
+  const linked = new Map<WorkflowType, Project>()
+  linked.set(currentType, p)
+  const byId = new Map(allProjects.map((proj) => [proj.id, proj]))
+
+  let cursor: Project | undefined = p
+  const visited = new Set<string>([p.id])
+  while (cursor?.workflow?.previousId) {
+    const prev = byId.get(cursor.workflow.previousId)
+    if (!prev || visited.has(prev.id)) break
+    visited.add(prev.id)
+    if (prev.workflow?.workflowType) linked.set(prev.workflow.workflowType, prev)
+    cursor = prev
+  }
+
+  const queue: Project[] = [p]
+  while (queue.length) {
+    const node = queue.shift()!
+    for (const next of node.workflow?.nextStages || []) {
+      const target = byId.get(next.id)
+      if (!target || visited.has(target.id)) continue
+      visited.add(target.id)
+      if (target.workflow?.workflowType && !linked.has(target.workflow.workflowType)) {
+        linked.set(target.workflow.workflowType, target)
+      }
+      queue.push(target)
+    }
+  }
+
+  return PACKAGING_STAGES.map((st, idx) => {
+    const match = linked.get(st.id)
+    const isCurrent = idx === currentIdx
+    const isDone = idx < currentIdx || (isCurrent && (!!p.closed || !!p.signed))
+    return {
+      id: st.id,
+      label: st.label,
+      state: isCurrent && !(p.closed && idx < currentIdx)
+        ? 'current'
+        : isDone || (match && (match.closed || match.signed))
+          ? 'done'
+          : 'upcoming',
+      projectId: match && match.id !== p.id ? match.id : undefined,
+      supplier: match?.supplier,
+    }
+  })
+}
+
+/* ==========================================================================
+   Inline Decision Form (preserves values on failure, never double-submits)
+   ========================================================================== */
+function InlineDecisionForm({
+  p,
+  itemIndex,
+  versionLabel,
+  gate,
+  declined,
+  cancel,
+  onDone,
+  save,
+}: {
+  p: Project
+  itemIndex: number
+  versionLabel: string
+  gate: Gate
+  declined: boolean
+  cancel: () => void
+  onDone: (msg: string) => void
+  save: Save
+}) {
+  const defaultReviewer =
+    gate.reviewer || p.workflow?.assignedApprovers?.[gate.owner]?.userName || ''
+  const [reviewer, setReviewer] = useState(defaultReviewer)
+  const [comment, setComment] = useState('')
+  const [responseAt, setResponseAt] = useState(() => dateInput(Date.now()))
+  const [correctionOwner, setCorrectionOwner] = useState<Owner>(
+    p.workflow?.workflowType === 'artwork' ? 'Design' : 'Supplier',
+  )
+  const [sentAt, setSentAt] = useState(() => dateInput(Date.now()))
+  const [dueAt, setDueAt] = useState(() => dateInput(Date.now() + 2 * day))
+  const [evidenceFile, setEvidenceFile] = useState<File | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const formRef = useRef<HTMLFormElement>(null)
+
+  useEffect(() => {
+    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  }, [])
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (busy) return
+    const cleanReviewer = reviewer.trim()
+    const cleanComment = comment.trim()
+    if (!cleanReviewer) {
+      setError('Enter the reviewer name.')
+      return
+    }
+    if (declined && !cleanComment) {
+      setError('A reason is required to decline.')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      const fields: Record<string, string> = {
+        owner: gate.owner,
+        status: declined ? 'Rejected' : 'Approved',
+        reviewer: cleanReviewer,
+        comment: cleanComment,
+        response: responseAt,
+      }
+      if (declined) {
+        fields.correction = correctionOwner
+        fields.sent = sentAt
+        fields.due = dueAt
+      }
+      let encoded: { file?: string; thumb?: string } = {}
+      if (evidenceFile && evidenceFile.size > 0) {
+        fields.evidenceName = evidenceFile.name
+        encoded = await attachment(evidenceFile)
+      }
+      await save({
+        kind: 'decision',
+        id: p.id,
+        item: itemIndex,
+        revision: p.log.length,
+        fields,
+        ...encoded,
+      })
+      onDone(`${gate.owner} marked ${declined ? 'Declined' : 'Approved'}`)
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Could not save decision. Try again.',
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <motion.form
+      ref={formRef}
+      className={`pd-decision-form ${declined ? 'is-decline' : 'is-approve'}`}
+      initial={{ opacity: 0, y: -6 }}
+      animate={{ opacity: 1, y: 0 }}
+      exit={{ opacity: 0, y: -4 }}
+      transition={{ duration: 0.16 }}
+      onSubmit={submit}
+      noValidate
+    >
+      <div className="pd-df-head">
+        <strong>
+          {declined ? 'Decline' : 'Approve'} {gate.owner}
+        </strong>
+        <span className="pd-tabular">{versionLabel}</span>
+      </div>
+
+      <div className="pd-df-grid">
+        <label className="pd-df-field">
+          <span>Reviewer</span>
+          <input
+            type="text"
+            value={reviewer}
+            onChange={(e) => setReviewer(e.target.value)}
+            placeholder="Name of reviewer"
+            required
+          />
+        </label>
+        <label className="pd-df-field">
+          <span>Decision time (Qatar)</span>
+          <input
+            type="datetime-local"
+            step="1"
+            className="pd-tabular"
+            value={responseAt}
+            onChange={(e) => setResponseAt(e.target.value)}
+            required
+          />
+        </label>
+      </div>
+
+      <label className="pd-df-field">
+        <span>{declined ? 'Reason for decline *' : 'Remarks (optional)'}</span>
+        <textarea
+          rows={2}
+          maxLength={200}
+          value={comment}
+          onChange={(e) => setComment(e.target.value)}
+          placeholder={
+            declined
+              ? 'Explain what needs to be revised…'
+              : 'Optional note from Outlook email…'
+          }
+          required={declined}
+        />
+      </label>
+
+      {declined && (
+        <div className="pd-df-grid pd-df-grid-3">
+          <label className="pd-df-field">
+            <span>Correction owner</span>
+            <select
+              value={correctionOwner}
+              onChange={(e) => setCorrectionOwner(e.target.value as Owner)}
+            >
+              {departments.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="pd-df-field">
+            <span>Requested (Qatar)</span>
+            <input
+              type="datetime-local"
+              step="1"
+              className="pd-tabular"
+              value={sentAt}
+              onChange={(e) => setSentAt(e.target.value)}
+            />
+          </label>
+          <label className="pd-df-field">
+            <span>Due (Qatar)</span>
+            <input
+              type="datetime-local"
+              step="1"
+              className="pd-tabular"
+              value={dueAt}
+              onChange={(e) => setDueAt(e.target.value)}
+            />
+          </label>
+        </div>
+      )}
+
+      <label className="pd-df-attach">
+        <Paperclip size={14} />
+        <span>
+          {evidenceFile
+            ? evidenceFile.name
+            : 'Attach evidence (optional · PDF or image, max 5 MB)'}
+        </span>
+        <input
+          type="file"
+          accept="application/pdf,image/png,image/jpeg,image/webp"
+          onChange={(e) => setEvidenceFile(e.target.files?.[0] || null)}
+        />
+      </label>
+
+      {declined && (
+        <p className="pd-df-hint">
+          Declining cancels other pending reviews on {versionLabel}.
+        </p>
+      )}
+
+      {error && (
+        <p className="pd-df-error" role="alert">
+          <AlertCircle size={14} />
+          <span>{error}</span>
+        </p>
+      )}
+
+      <div className="pd-df-actions">
+        <button
+          type="button"
+          className="pd-btn-ghost"
+          disabled={busy}
+          onClick={cancel}
+        >
+          Cancel
+        </button>
+        <button
+          type="submit"
+          className={`pd-btn-confirm ${declined ? 'is-decline' : 'is-approve'}`}
+          disabled={busy}
+        >
+          {busy ? 'Saving…' : 'Confirm decision'}
+        </button>
+      </div>
+    </motion.form>
+  )
+}
+
+/* ==========================================================================
+   Inline Artwork & Multi-Page PDF Stage Viewer
+   Preserves zoom & PDF page across tab switches!
+   ========================================================================== */
+function ProofStageViewer({
+  project,
+  proof,
+  stageLabel,
+  versionOptions,
+  selectedVersion,
+  onSelectVersion,
+  isHistorical,
+  zoom,
+  onZoom,
+  page,
+  onPage,
+  allowDownload,
+  isDrawer = false,
+}: {
+  project: Project
+  proof?: Proof
+  stageLabel: string
+  versionOptions: { idx: number; label: string }[]
+  selectedVersion: number
+  onSelectVersion: (idx: number) => void
+  isHistorical: boolean
+  zoom: number
+  onZoom: (z: number) => void
+  page: number
+  onPage: (p: number) => void
+  allowDownload: boolean
+  isDrawer?: boolean
+}) {
+  const headers = usePreviewHeaders()
+  const [imgUrl, setImgUrl] = useState('')
+  const [isPdf, setIsPdf] = useState(false)
+  const [pageCount, setPageCount] = useState(1)
+  const [loading, setLoading] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [fullscreen, setFullscreen] = useState(false)
+  const pdfBlobRef = useRef<Blob | null>(null)
+  const loadedFileIdRef = useRef<string | undefined>(undefined)
+
+  const fileId = proof?.file || project.workflow?.attachmentId
+  const useSample = !fileId && samplePack(project, proof)
+
+  useEffect(() => {
+    if (!fileId) {
+      setImgUrl('')
+      setIsPdf(false)
+      setPageCount(1)
+      setLoading(false)
+      setFailed(false)
+      pdfBlobRef.current = null
+      loadedFileIdRef.current = undefined
+      return
+    }
+    let cancelled = false
+    let objectUrl = ''
+
+    async function loadFile() {
+      setLoading(true)
+      setFailed(false)
+      try {
+        let blob: Blob
+        if (loadedFileIdRef.current === fileId && pdfBlobRef.current) {
+          blob = pdfBlobRef.current
+        } else {
+          const res = await fetch('/api/files/' + encodeURIComponent(fileId!), {
+            headers: headers(),
+            signal: AbortSignal.timeout(30000),
+          })
+          if (!res.ok) throw new Error('File unavailable')
+          blob = await res.blob()
+          loadedFileIdRef.current = fileId
+          if (blob.type === 'application/pdf') pdfBlobRef.current = blob
+          else pdfBlobRef.current = null
+        }
+
+        if (blob.type === 'application/pdf') {
+          const rendered = await pdfPage(blob, page, 1800)
+          if (cancelled) return
+          setIsPdf(true)
+          setPageCount(rendered.pageCount)
+          if (rendered.page !== page) onPage(rendered.page)
+          objectUrl = URL.createObjectURL(rendered.blob)
+          setImgUrl(objectUrl)
+        } else if (blob.type.startsWith('image/')) {
+          if (cancelled) return
+          setIsPdf(false)
+          setPageCount(1)
+          objectUrl = URL.createObjectURL(blob)
+          setImgUrl(objectUrl)
+        } else {
+          if (!cancelled) setFailed(true)
+        }
+      } catch {
+        if (!cancelled) setFailed(true)
+      } finally {
+        if (!cancelled) setLoading(false)
+      }
+    }
+
+    void loadFile()
+    return () => {
+      cancelled = true
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [fileId, headers, page])
+
+  const clampZoom = (n: number) => onZoom(Math.min(300, Math.max(50, n)))
+
+  return (
+    <div className={`pd-viewer ${fullscreen ? 'is-fullscreen' : ''}`}>
+      {/* Viewer top chrome */}
+      <div className="pd-viewer-bar">
+        <div className="pd-viewer-meta">
+          <span className="pd-viewer-stage">{stageLabel}</span>
+          {versionOptions.length > 0 && (
+            <select
+              className="pd-ver-select pd-tabular"
+              aria-label="Proof version"
+              value={selectedVersion}
+              onChange={(e) => onSelectVersion(+e.target.value)}
+            >
+              {versionOptions.map((opt) => (
+                <option key={opt.idx} value={opt.idx}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          )}
+          {isHistorical && (
+            <span className="pd-readonly-tag">Read-only</span>
+          )}
+        </div>
+
+        <div className="pd-viewer-actions">
+          {allowDownload && fileId && (
+            <a
+              className="pd-icon-btn"
+              href={'/api/files/' + encodeURIComponent(fileId)}
+              download={
+                fileId === project.workflow?.attachmentId
+                  ? project.workflow?.attachmentFileName || true
+                  : true
+              }
+              aria-label="Download proof"
+              title="Download proof"
+            >
+              <Download size={16} />
+            </a>
+          )}
+          {allowDownload &&
+            project.workflow?.attachmentLink?.startsWith('https://') && (
+              <a
+                className="pd-icon-btn"
+                href={project.workflow.attachmentLink}
+                target="_blank"
+                rel="noreferrer"
+                aria-label="Open external link"
+                title="Open external proof link"
+              >
+                <ExternalLink size={16} />
+              </a>
+            )}
+          <button
+            type="button"
+            className="pd-icon-btn"
+            aria-label={fullscreen ? 'Exit fullscreen' : 'Fullscreen preview'}
+            title={fullscreen ? 'Exit fullscreen' : 'Fullscreen preview'}
+            onClick={() => setFullscreen((v) => !v)}
+          >
+            {fullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+          </button>
+        </div>
+      </div>
+
+      {/* Viewport */}
+      <div
+        className="pd-viewport"
+        title={isDrawer && !fullscreen ? 'Double-click for fullscreen' : undefined}
+        onDoubleClick={() => {
+          if (isDrawer && !fullscreen) {
+            if (imgUrl || useSample) setFullscreen(true)
+          } else {
+            clampZoom(zoom === 100 ? 175 : 100)
+          }
+        }}
+      >
+        {useSample ? (
+          <div
+            className="pd-canvas"
+            style={{ transform: `scale(${zoom / 100})` }}
+          >
+            <SamplePack project={project} />
+          </div>
+        ) : !fileId ? (
+          <div className="pd-viewer-empty">
+            <FileText size={28} strokeWidth={1.5} />
+            <strong>Awaiting artwork</strong>
+            <small>No image or PDF has been attached to this version yet.</small>
+          </div>
+        ) : failed ? (
+          <div className="pd-viewer-empty">
+            <ImageOff size={28} strokeWidth={1.5} />
+            <strong>Preview unavailable</strong>
+            <small>This file could not be rendered inline.</small>
+            {allowDownload && (
+              <a
+                className="pd-btn-ghost"
+                href={'/api/files/' + encodeURIComponent(fileId)}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Open original
+              </a>
+            )}
+          </div>
+        ) : loading && !imgUrl ? (
+          <div className="pd-viewer-empty">
+            <div className="pd-shimmer" aria-label="Loading artwork" />
+          </div>
+        ) : (
+          <div
+            className="pd-canvas"
+            style={isDrawer && !fullscreen ? undefined : { width: `${zoom}%` }}
+          >
+            <img
+              src={imgUrl}
+              alt={`${project.title} · ${stageLabel}`}
+              draggable={false}
+            />
+          </div>
+        )}
+      </div>
+
+      {/* Floating frosted iOS bottom zoom/page control (hidden in compact drawer until fullscreen) */}
+      {(imgUrl || useSample) && (!isDrawer || fullscreen) && (
+        <div className="pd-viewer-controls">
+          {isPdf && pageCount > 1 && (
+            <div className="pd-pill-group">
+              <button
+                type="button"
+                aria-label="Previous PDF page"
+                disabled={page <= 1}
+                onClick={() => onPage(Math.max(1, page - 1))}
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <span className="pd-tabular">
+                {page} / {pageCount}
+              </span>
+              <button
+                type="button"
+                aria-label="Next PDF page"
+                disabled={page >= pageCount}
+                onClick={() => onPage(Math.min(pageCount, page + 1))}
+              >
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          )}
+
+          <div className="pd-pill-group">
+            <button
+              type="button"
+              aria-label="Zoom out"
+              disabled={zoom <= 50}
+              onClick={() => clampZoom(zoom - 25)}
+            >
+              <Minus size={15} />
+            </button>
+            <button
+              type="button"
+              className="pd-zoom-readout pd-tabular"
+              title="Reset zoom to 100%"
+              onClick={() => clampZoom(100)}
+            >
+              {zoom}%
+            </button>
+            <button
+              type="button"
+              aria-label="Zoom in"
+              disabled={zoom >= 300}
+              onClick={() => clampZoom(zoom + 25)}
+            >
+              <Plus size={15} />
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ==========================================================================
+   Main Full-Screen iOS-Vibe Project Details Component
+   ========================================================================== */
+export function ProjectDetails({
+  p,
+  projects,
+  now,
+  user,
+  suppliers,
+  initialProof,
+  variant = 'full',
+  expand,
+  visit,
+  close,
+  save,
+}: {
+  p: Project
+  projects: Project[]
+  now: number
+  user: User
+  suppliers: string[]
+  initialProof?: { item?: number; version?: number }
+  variant?: 'full' | 'drawer'
+  expand?: () => void
+  visit: (id: string) => void
+  close: () => void
+  save: Save
+}) {
+  const isDrawer = variant === 'drawer'
+  const isMarketing = user.role === 'Marketing'
+  const isAdmin = user.role === 'Admin'
+  const isGuest = user.role === 'Guest'
+  const dialogRef = useRef<HTMLDialogElement>(null)
+
+  // Tabs strictly by role
+  const tabs: { id: TabId; label: string }[] = isMarketing
+    ? [
+        { id: 'approvals', label: 'Approvals' },
+        { id: 'timeline', label: 'Timeline' },
+        { id: 'activity', label: 'Activity' },
+      ]
+    : [
+        { id: 'overview', label: 'Overview' },
+        { id: 'timeline', label: 'Timeline' },
+        { id: 'activity', label: 'Activity' },
+      ]
+
+  const [tab, setTab] = useState<TabId>(isMarketing ? 'approvals' : 'overview')
+  const pendingActions = actions(p)
+
+  const [itemIdx, setItemIdx] = useState(() =>
+    initialProof?.item !== undefined
+      ? Math.min(Math.max(0, initialProof.item), Math.max(0, p.items.length - 1))
+      : Math.max(0, p.items.findIndex((i) => i === pendingActions[0]?.item)),
+  )
+  const item = p.items[itemIdx] || p.items[0]
+
+  const [versionIdx, setVersionIdx] = useState(() => {
+    if (initialProof?.version && initialProof.version > 0) {
+      return Math.min(initialProof.version - 1, Math.max(0, item.versions.length - 1))
+    }
+    return Math.max(0, item.versions.length - 1)
+  })
+
+  // Preserved across tab switches!
+  const [zoom, setZoom] = useState(100)
+  const [pdfPageNum, setPdfPageNum] = useState(1)
+
+  const [activeDecision, setActiveDecision] = useState<{
+    owner: Owner
+    declined: boolean
+  } | null>(null)
+  const [notice, setNotice] = useState('')
+  const [expandedActivity, setExpandedActivity] = useState<number | null>(null)
+
+  const safeVersionIdx = Math.min(
+    Math.max(0, versionIdx),
+    Math.max(0, item.versions.length - 1),
+  )
+  const proof: Proof | undefined = item.versions[safeVersionIdx]
+  const isLatestVersion = safeVersionIdx === item.versions.length - 1
+  const versionNumber = item.versions.length ? safeVersionIdx + 1 : 1
+  const versionLabel = padVersion(displayVersion(p, versionNumber))
+
+  const stageText = p.signed && !p.closed ? 'Ready to communicate' : stage(p)
+  const gates = proof?.gates ?? []
+  const approvedCount = gates.filter((g) => g.status === 'Approved').length
+  const totalGates = gates.length
+  const progressPct = totalGates
+    ? Math.round((approvedCount / totalGates) * 100)
+    : 0
+  const pendingGates = gates.filter((g) => g.status === 'Pending')
+  const overdueGates = pendingGates.filter((g) => g.due < now)
+  const projectAge = duration(Math.max(0, (p.closed ?? now) - workflowStart(p)))
+  const revisionCount = Math.max(0, item.versions.length - 1)
+  const canEdit = isMarketing && !p.closed && !p.state && isLatestVersion
+
+  const stageName =
+    PACKAGING_STAGES.find((s) => s.id === p.workflow?.workflowType)?.label ||
+    proof?.type ||
+    'Artwork'
+
+  const tracker = useMemo(
+    () => (p.category === 'Labels' ? buildTracker(p, projects) : []),
+    [p, projects],
+  )
+
+  const versionOptions = item.versions.map((v, idx) => ({
+    idx,
+    label: `${padVersion(displayVersion(p, idx + 1))} · ${v.type}`,
+  }))
+
+  // Grouped chronological timeline across all versions
+  const timelineGroups = useMemo(() => {
+    const groups: {
+      key: string
+      title: string
+      gates: Gate[]
+      start: number
+      end: number
+    }[] = []
+    item.versions.forEach((v, idx) => {
+      const list = [...v.gates, ...(v.correction ? [v.correction] : [])]
+        .slice()
+        .sort((a, b) => a.start - b.start)
+      if (!list.length) return
+      const minStart = Math.min(...list.map((g) => g.start))
+      const maxEnd = Math.max(
+        minStart + 1,
+        ...list.map((g) => g.end ?? (g.status === 'Pending' ? now : g.start)),
+      )
+      groups.push({
+        key: `${idx}-${v.at}`,
+        title: `${v.type} · ${padVersion(displayVersion(p, idx + 1))}`,
+        gates: list,
+        start: minStart,
+        end: maxEnd,
+      })
+    })
+    return groups
+  }, [item.versions, now, p])
+
+  // Newest-first activity stream
+  const activities = useMemo(
+    () => [...p.log].sort((a, b) => b.at - a.at),
+    [p.log],
+  )
+
+  useEffect(() => {
+    const d = dialogRef.current
+    if (!d) return
+    const wide = matchMedia('(min-width:1260px)')
+    const sync = () => {
+      if (d.open) d.close()
+      if (isDrawer && wide.matches) {
+        d.show()
+      } else {
+        d.showModal()
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        isDrawer &&
+        wide.matches &&
+        e.key === 'Escape' &&
+        !document.querySelector('dialog:modal')
+      ) {
+        d.dispatchEvent(new Event('cancel', { cancelable: true }))
+      }
+    }
+    sync()
+    if (isDrawer) {
+      wide.addEventListener('change', sync)
+      window.addEventListener('keydown', onKey)
+    }
+    return () => {
+      if (isDrawer) {
+        wide.removeEventListener('change', sync)
+        window.removeEventListener('keydown', onKey)
+      }
+      if (d.open) d.close()
+    }
+  }, [isDrawer])
+
+  useEffect(() => {
+    if (!notice) return
+    const id = setTimeout(() => setNotice(''), 2800)
+    return () => clearTimeout(id)
+  }, [notice])
+
+  const metaParts = isDrawer
+    ? [p.sku || 'Item code pending', stageName, versionLabel].filter(Boolean)
+    : [
+        p.sku || 'Item code pending',
+        p.company,
+        p.workflow?.packaging || p.workflow?.packSize || p.category,
+        p.supplier,
+        versionLabel,
+      ].filter(Boolean)
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className={isDrawer ? 'pd-dialog is-drawer drawer' : 'pd-dialog'}
+      aria-label={`${isDrawer ? 'Project inspector' : 'Project details'}: ${p.title}`}
+      onCancel={(e) => {
+        e.preventDefault()
+        close()
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) close()
+      }}
+    >
+      <div className="pd-shell">
+        {/* Top app bar */}
+        <header className="pd-topbar">
+          <div className="pd-topbar-actions">
+            {isDrawer && expand && (
+              <button
+                type="button"
+                className="pd-close-btn"
+                aria-label="Open full project details"
+                title="Expand to full view"
+                onClick={expand}
+              >
+                <Maximize2 size={15} />
+              </button>
+            )}
+            <button
+              type="button"
+              className="pd-close-btn"
+              aria-label={isDrawer ? 'Close inspector' : 'Close project details'}
+              onClick={close}
+            >
+              <X size={18} />
+            </button>
+          </div>
+        </header>
+
+        {/* Title, status & compact metadata */}
+        <div className="pd-head">
+          <div className="pd-head-row">
+            <h1>{p.title}</h1>
+            <span className={`pd-status ${stageToneClass(stageText)}`}>
+              {stageText}
+            </span>
+          </div>
+          <div className="pd-meta-line">
+            <span className="pd-tabular">{metaParts.join(' · ')}</span>
+            {p.productId && !p.sku && isMarketing && (
+              <AssignCode id={p.productId} />
+            )}
+          </div>
+          {p.items.length > 1 && (
+            <div className="pd-deliverable-switch">
+              {p.items.map((it, idx) => (
+                <button
+                  key={it.name}
+                  type="button"
+                  aria-pressed={idx === itemIdx}
+                  onClick={() => {
+                    setItemIdx(idx)
+                    setVersionIdx(Math.max(0, it.versions.length - 1))
+                    setPdfPageNum(1)
+                    setActiveDecision(null)
+                  }}
+                >
+                  {it.name}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Connected packaging production tracker (shown in full view only; drawer stays minimal) */}
+        {!isDrawer && tracker.length > 0 && (
+          <nav className="pd-tracker" aria-label="Production stages">
+            {tracker.map((node, idx) => {
+              const clickable = !!node.projectId
+              const inner = (
+                <>
+                  <span className={`pd-node-dot is-${node.state}`} aria-hidden="true">
+                    {node.state === 'done' ? (
+                      <Check size={11} strokeWidth={3} />
+                    ) : node.state === 'current' ? (
+                      <span className="pd-node-core" />
+                    ) : null}
+                  </span>
+                  <span className={`pd-node-label is-${node.state}`}>
+                    {node.label}
+                  </span>
+                </>
+              )
+              return (
+                <div className="pd-tracker-step" key={node.id}>
+                  {idx > 0 && (
+                    <span
+                      className={`pd-tracker-line ${
+                        tracker[idx - 1].state === 'done' ? 'is-done' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  )}
+                  {clickable ? (
+                    <button
+                      type="button"
+                      className="pd-node-btn"
+                      title={
+                        node.supplier
+                          ? `Open ${node.label} · ${node.supplier}`
+                          : `Open ${node.label}`
+                      }
+                      onClick={() => visit(node.projectId!)}
+                    >
+                      {inner}
+                    </button>
+                  ) : (
+                    <span className="pd-node-btn is-static">{inner}</span>
+                  )}
+                </div>
+              )
+            })}
+          </nav>
+        )}
+
+        {/* Main 2-column aligned desktop grid (vertical stack on mobile) */}
+        <div className={`pd-body ${isGuest ? 'is-guest-layout' : ''}`}>
+          {/* Left: Artwork Viewer (or Guest read-only summary card) */}
+          {isGuest ? (
+            <aside className="pd-guest-card">
+              <span className="pd-guest-eyebrow">Read-only summary</span>
+              <strong>{p.title}</strong>
+              <dl className="pd-guest-facts">
+                <div>
+                  <dt>Item code</dt>
+                  <dd className="pd-tabular">{p.sku || 'Item code pending'}</dd>
+                </div>
+                <div>
+                  <dt>Channel</dt>
+                  <dd>{p.workflow?.artworkChannel || p.category}</dd>
+                </div>
+                <div>
+                  <dt>Current stage</dt>
+                  <dd>
+                    {stageName} · {versionLabel}
+                  </dd>
+                </div>
+                {p.brand && (
+                  <div>
+                    <dt>Brand</dt>
+                    <dd>{p.brand}</dd>
+                  </div>
+                )}
+              </dl>
+              <small>
+                Artwork previews and internal review files require Marketing or
+                Admin authorization.
+              </small>
+            </aside>
+          ) : (
+            <ProofStageViewer
+              project={p}
+              proof={proof}
+              stageLabel={stageName}
+              versionOptions={versionOptions}
+              selectedVersion={safeVersionIdx}
+              onSelectVersion={(idx) => {
+                setVersionIdx(idx)
+                setPdfPageNum(1)
+                setActiveDecision(null)
+              }}
+              isHistorical={!isLatestVersion}
+              zoom={zoom}
+              onZoom={setZoom}
+              page={pdfPageNum}
+              onPage={setPdfPageNum}
+              allowDownload={isMarketing || isAdmin}
+              isDrawer={isDrawer}
+            />
+          )}
+
+          {/* Right: Information Panel with sticky iOS segmented control */}
+          <section className="pd-panel">
+            <div className="pd-seg-wrap">
+              <div className="pd-segmented" role="tablist" aria-label="Project panel">
+                {tabs.map((t) => {
+                  const active = tab === t.id
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      className={active ? 'is-active' : undefined}
+                      onClick={() => setTab(t.id)}
+                    >
+                      {active && (
+                        <motion.span
+                          className="pd-seg-pill"
+                          layoutId={isDrawer ? 'pd-role-seg-drawer' : 'pd-role-seg-full'}
+                          transition={{
+                            type: 'spring',
+                            stiffness: 420,
+                            damping: 34,
+                          }}
+                        />
+                      )}
+                      <span className="pd-seg-text">{t.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+
+            <div className="pd-panel-scroll">
+              {notice && (
+                <div className="pd-toast" role="status">
+                  <Check size={15} />
+                  <span>{notice}</span>
+                </div>
+              )}
+
+              {/* MARKETING · APPROVALS */}
+              {tab === 'approvals' && isMarketing && (
+                <div className="pd-section">
+                  {totalGates > 0 ? (
+                    <div className="pd-progress-block">
+                      <div className="pd-progress-head">
+                        <span>
+                          {approvedCount} of {totalGates} approved
+                        </span>
+                        <strong className="pd-tabular">{progressPct}%</strong>
+                      </div>
+                      <div className="pd-progress-track">
+                        <div
+                          className="pd-progress-fill"
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="pd-empty-inline">
+                      <strong>Review not started</strong>
+                      <small>
+                        Upload artwork or start a review to request department
+                        approvals.
+                      </small>
+                    </div>
+                  )}
+
+                  {!isLatestVersion && (
+                    <div className="pd-history-banner">
+                      Viewing historical {versionLabel} · Read-only record
+                    </div>
+                  )}
+
+                  {gates.length > 0 && (
+                    <ul className="pd-dept-list">
+                      {gates.map((g) => {
+                        const isPending = g.status === 'Pending'
+                        const isApproved = g.status === 'Approved'
+                        const isRejected = g.status === 'Rejected'
+                        const isOverdue = isPending && g.due < now
+                        const elapsed =
+                          g.end && g.end >= g.start
+                            ? duration(g.end - g.start)
+                            : isPending && now >= g.start
+                              ? duration(now - g.start)
+                              : '—'
+                        const reviewerName =
+                          g.reviewer ||
+                          p.workflow?.assignedApprovers?.[g.owner]?.userName
+                        const selectedChoice =
+                          activeDecision?.owner === g.owner
+                            ? activeDecision.declined
+                              ? 'decline'
+                              : 'approve'
+                            : 'pending'
+
+                        return (
+                          <li key={g.owner} className="pd-dept-item">
+                            <div className="pd-dept-row">
+                              <div className="pd-dept-id">
+                                <Badge name={g.owner} />
+                                <div className="pd-dept-copy">
+                                  <strong>{g.owner}</strong>
+                                  {(!isDrawer || reviewerName || g.end) && (
+                                    <small>
+                                      {reviewerName || (isDrawer ? '' : 'Assigned reviewer')}
+                                      {g.end
+                                        ? `${reviewerName ? ' · ' : ''}${date(g.end, true)}`
+                                        : ''}
+                                    </small>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="pd-dept-status">
+                                {isPending ? (
+                                  <span
+                                    className={`pd-wait pd-tabular ${isOverdue ? 'is-late' : ''}`}
+                                  >
+                                    {elapsed}
+                                    {isOverdue
+                                      ? ` · ${duration(now - g.due)} late`
+                                      : ''}
+                                  </span>
+                                ) : (
+                                  <span
+                                    className={`pd-decision-label ${
+                                      isApproved
+                                        ? 'is-approval'
+                                        : isRejected
+                                          ? 'is-decline'
+                                          : 'is-muted'
+                                    }`}
+                                  >
+                                    {isApproved ? (
+                                      <Check size={13} strokeWidth={2.6} />
+                                    ) : isRejected ? (
+                                      <X size={13} strokeWidth={2.6} />
+                                    ) : null}
+                                    <span>{g.status}</span>
+                                    <span className="pd-tabular">{elapsed}</span>
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            {g.comment && (
+                              <p className="pd-dept-note">{g.comment}</p>
+                            )}
+
+                            {g.evidence && (
+                              <a
+                                className="pd-evidence-link"
+                                href={'/api/files/' + encodeURIComponent(g.evidence.id)}
+                                target="_blank"
+                                rel="noreferrer"
+                              >
+                                <Paperclip size={13} />
+                                <span>{g.evidence.name}</span>
+                              </a>
+                            )}
+
+                            {/* 3-position iOS Approve · Pending · Decline control */}
+                            {canEdit && isPending && (
+                              <div
+                                className="pd-tri-seg"
+                                role="group"
+                                aria-label={`Decision for ${g.owner}`}
+                              >
+                                <button
+                                  type="button"
+                                  aria-pressed={selectedChoice === 'approve'}
+                                  className={
+                                    selectedChoice === 'approve'
+                                      ? 'is-approve'
+                                      : undefined
+                                  }
+                                  onClick={() =>
+                                    setActiveDecision({
+                                      owner: g.owner,
+                                      declined: false,
+                                    })
+                                  }
+                                >
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-pressed={selectedChoice === 'pending'}
+                                  className={
+                                    selectedChoice === 'pending'
+                                      ? 'is-pending'
+                                      : undefined
+                                  }
+                                  onClick={() => setActiveDecision(null)}
+                                >
+                                  Pending
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-pressed={selectedChoice === 'decline'}
+                                  className={
+                                    selectedChoice === 'decline'
+                                      ? 'is-decline'
+                                      : undefined
+                                  }
+                                  onClick={() =>
+                                    setActiveDecision({
+                                      owner: g.owner,
+                                      declined: true,
+                                    })
+                                  }
+                                >
+                                  Decline
+                                </button>
+                              </div>
+                            )}
+
+                            <AnimatePresence initial={false}>
+                              {canEdit &&
+                                isPending &&
+                                activeDecision?.owner === g.owner && (
+                                  <InlineDecisionForm
+                                    p={p}
+                                    itemIndex={itemIdx}
+                                    versionLabel={versionLabel}
+                                    gate={g}
+                                    declined={activeDecision.declined}
+                                    cancel={() => setActiveDecision(null)}
+                                    onDone={(msg) => {
+                                      setActiveDecision(null)
+                                      setNotice(msg)
+                                    }}
+                                    save={save}
+                                  />
+                                )}
+                            </AnimatePresence>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+
+                  {/* Contextual workflow actions (only when permitted, separate from dept approval) */}
+                  {isLatestVersion && (
+                    <div className="pd-inline-workflows">
+                      {p.signed && (
+                        <Handoff
+                          key={p.id + p.log.length}
+                          p={p}
+                          save={save}
+                          suppliers={suppliers}
+                        />
+                      )}
+                      {(!proof ||
+                        proof.correction?.status === 'Pending' ||
+                        stage(p) === 'Sign-off') && (
+                        <div className="pd-action-box">
+                          <Workflow
+                            key={itemIdx + '-' + p.log.length}
+                            p={p}
+                            item={itemIdx}
+                            save={async (command) => {
+                              const saved = await save(command)
+                              if (command.kind === 'upload') {
+                                setVersionIdx(item.versions.length)
+                              }
+                              setNotice(
+                                command.kind === 'close'
+                                  ? 'Project closed'
+                                  : command.kind === 'sign'
+                                    ? 'Final sign-off recorded'
+                                    : 'Workflow updated',
+                              )
+                              return saved
+                            }}
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ADMIN & GUEST · OVERVIEW */}
+              {tab === 'overview' && !isMarketing && (
+                <div className="pd-section">
+                  <div className="pd-kpi-grid">
+                    <div className="pd-kpi">
+                      <strong className="pd-tabular">
+                        {totalGates ? `${progressPct}%` : '—'}
+                      </strong>
+                      <span>
+                        {totalGates ? 'Progress' : 'Review not started'}
+                      </span>
+                    </div>
+                    <div className="pd-kpi">
+                      <strong className="pd-tabular">{projectAge}</strong>
+                      <span>Project age</span>
+                    </div>
+                    <div className="pd-kpi">
+                      <strong className="pd-tabular">{revisionCount}</strong>
+                      <span>Revisions</span>
+                    </div>
+                  </div>
+
+                  <div className="pd-focus-card">
+                    <div className="pd-focus-top">
+                      <strong>
+                        {stageName} · {versionLabel}
+                      </strong>
+                      <span className={`pd-status ${stageToneClass(stageText)}`}>
+                        {stageText}
+                      </span>
+                    </div>
+                    <p>
+                      {totalGates
+                        ? `${approvedCount} of ${totalGates} required departments approved`
+                        : 'Review has not started for this version.'}
+                    </p>
+                    {pendingGates.length > 0 && (
+                      <small>
+                        Waiting for{' '}
+                        {pendingGates.map((g) => g.owner).join(' and ')}
+                      </small>
+                    )}
+                  </div>
+
+                  {/* Admin-only overdue breakdown */}
+                  {isAdmin && overdueGates.length > 0 && (
+                    <div className="pd-overdue-block">
+                      <span className="pd-block-label">Overdue reviews</span>
+                      <ul className="pd-dept-list">
+                        {overdueGates.map((g) => (
+                          <li key={g.owner} className="pd-overdue-row">
+                            <div>
+                              <strong>{g.owner}</strong>
+                              <small>Due {date(g.due)}</small>
+                            </div>
+                            <span className="pd-wait is-late pd-tabular">
+                              {duration(now - g.due)} overdue
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {isAdmin && p.workflow?.remarks && (
+                    <div className="pd-notes-block">
+                      <span className="pd-block-label">Workflow remarks</span>
+                      <p>{p.workflow.remarks}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ALL ROLES · TIMELINE */}
+              {tab === 'timeline' && (
+                <div className="pd-section">
+                  {timelineGroups.length === 0 ? (
+                    <div className="pd-empty-inline">
+                      <strong>No review intervals yet</strong>
+                      <small>
+                        Department review timelines appear once a proof is sent
+                        for review.
+                      </small>
+                    </div>
+                  ) : (
+                    timelineGroups.map((group) => {
+                      const span = Math.max(1, group.end - group.start)
+                      return (
+                        <div className="pd-tl-group" key={group.key}>
+                          <div className="pd-tl-head">
+                            <strong>{group.title}</strong>
+                            <span className="pd-tabular">
+                              {date(group.start, true)}
+                            </span>
+                          </div>
+                          <ul className="pd-tl-list">
+                            {group.gates.map((g, i) => {
+                              const stop =
+                                g.end ?? (g.status === 'Pending' ? now : undefined)
+                              const durText =
+                                stop && stop >= g.start
+                                  ? duration(stop - g.start)
+                                  : '—'
+                              const leftPct = Math.max(
+                                0,
+                                (100 * (g.start - group.start)) / span,
+                              )
+                              const widthPct = stop
+                                ? Math.max(
+                                    3,
+                                    (100 * Math.max(0, stop - g.start)) / span,
+                                  )
+                                : 0
+                              const toneClass =
+                                g.status === 'Approved'
+                                  ? 'is-approval'
+                                  : g.status === 'Rejected'
+                                    ? 'is-decline'
+                                    : g.status === 'Pending'
+                                      ? 'is-active'
+                                      : 'is-muted'
+                              return (
+                                <li
+                                  key={`${g.owner}-${g.start}-${i}`}
+                                  className="pd-tl-row"
+                                >
+                                  <div className="pd-tl-meta">
+                                    <strong>{g.owner}</strong>
+                                    <span className={`pd-tl-status ${toneClass}`}>
+                                      {g.status}
+                                    </span>
+                                    <span className="pd-tabular pd-tl-dur">
+                                      {durText}
+                                    </span>
+                                  </div>
+                                  <div className="pd-tl-track" aria-hidden="true">
+                                    <span
+                                      className={`pd-tl-bar ${toneClass}`}
+                                      style={{
+                                        left: `${leftPct}%`,
+                                        width: `${Math.min(100 - leftPct, widthPct)}%`,
+                                      }}
+                                    />
+                                  </div>
+                                  <div className="pd-tl-times pd-tabular">
+                                    <span>Req {date(g.start)}</span>
+                                    <span>
+                                      {g.end
+                                        ? `Resp ${date(g.end)}`
+                                        : g.status === 'Pending'
+                                          ? 'Pending response'
+                                          : '—'}
+                                    </span>
+                                  </div>
+                                </li>
+                              )
+                            })}
+                          </ul>
+                        </div>
+                      )
+                    })
+                  )}
+                </div>
+              )}
+
+              {/* ALL ROLES · ACTIVITY */}
+              {tab === 'activity' && (
+                <div className="pd-section">
+                  {activities.length === 0 ? (
+                    <div className="pd-empty-inline">
+                      <strong>No activity recorded yet</strong>
+                      <small>Updates and review events will appear here.</small>
+                    </div>
+                  ) : (
+                    <ul className="pd-activity-list">
+                      {activities.map((entry, idx) => {
+                        const info = eventTone(entry.label)
+                        const expanded = expandedActivity === idx
+                        const suffix =
+                          !isGuest && entry.item !== undefined && p.items[entry.item]
+                            ? ` · ${p.items[entry.item].name}${entry.version ? ' ' + padVersion(entry.version) : ''}`
+                            : ''
+                        return (
+                          <li key={`${entry.at}-${idx}`}>
+                            <button
+                              type="button"
+                              className="pd-activity-row"
+                              onClick={() =>
+                                setExpandedActivity(expanded ? null : idx)
+                              }
+                            >
+                              <span
+                                className={`pd-act-dot is-${info.tone}`}
+                                aria-hidden="true"
+                              />
+                              <div className="pd-act-copy">
+                                <span className="pd-act-title">
+                                  {entry.label}
+                                  {suffix}
+                                </span>
+                                <small className="pd-act-sub">
+                                  <span className={`pd-act-tag is-${info.tone}`}>
+                                    {info.tag}
+                                  </span>
+                                  {!isGuest && entry.operator
+                                    ? ` · ${entry.operator}`
+                                    : ''}
+                                </small>
+                                {expanded && (
+                                  <small className="pd-act-exact pd-tabular">
+                                    {date(entry.at)} AST
+                                    {!isGuest && entry.at !== entry.recorded
+                                      ? ` · Recorded ${date(entry.recorded)} AST`
+                                      : ''}
+                                  </small>
+                                )}
+                              </div>
+                              <span
+                                className="pd-act-time pd-tabular"
+                                title={date(entry.at) + ' AST'}
+                              >
+                                {relativeTime(entry.at, now)}
+                              </span>
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+    </dialog>
+  )
+}
