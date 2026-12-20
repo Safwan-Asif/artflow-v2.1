@@ -1,3 +1,6 @@
+// server/postgres.ts
+import { Pool } from "pg";
+
 // src/domain.ts
 var mediaTypes = [
   "image/jpeg",
@@ -355,7 +358,7 @@ var types = [
   "cylinder_proof"
 ];
 var key = (s) => s.trim().replace(/\s+/g, " ").toLowerCase();
-var productId = (company, sku) => JSON.stringify([key(company), key(sku)]);
+var productId = (company, sku) => "sku:" + key(sku);
 var recordId = (r) => r.kind === "product" ? productId(r.company, r.sku) : "supplier:" + key(r.name);
 function catalog(records, projects) {
   const products = /* @__PURE__ */ new Map(), suppliers = /* @__PURE__ */ new Map();
@@ -386,11 +389,9 @@ function catalog(records, projects) {
       const s = supplier(name);
       if (!s.products.includes(row)) s.products.push(row);
     }
-    let j = row.journeys.find(
-      (j2) => key(j2.supplier) === key(name) && key(j2.component) === key(component)
-    );
+    let j = row.journeys.find((j2) => key(j2.supplier) === key(name));
     if (!j) {
-      j = { supplier: name, component, history: [] };
+      j = { supplier: name, component: row.packaging || component, history: [] };
       row.journeys.push(j);
     }
     return j;
@@ -486,7 +487,7 @@ function validateRecord(input, directory) {
   const company = field("company"), sku = field("sku"), supplier = field("supplier", false);
   requireValid(
     !directory.products.some((p) => p.id === productId(company, sku)),
-    "This company already has that SKU."
+    "This Itemcode already exists in the Library."
   );
   requireValid(
     !supplier || directory.suppliers.some((s) => s.id === key(supplier)),
@@ -501,8 +502,9 @@ function validateRecord(input, directory) {
     brand: field("brand"),
     category: field("category"),
     subcategory: field("subcategory"),
+    variant: field("variant", false),
     pack: field("pack"),
-    packaging: field("packaging")
+    packaging: field("packaging", false)
   };
 }
 function sampleLibrary(now) {
@@ -640,6 +642,133 @@ function sampleLibrary(now) {
     }
   }
   return { records, projects };
+}
+
+// server/postgres.ts
+function database(url) {
+  const pool = new Pool({
+    connectionString: url,
+    max: 3,
+    connectionTimeoutMillis: 1e4,
+    allowExitOnIdle: true
+  });
+  pool.on("error", () => console.error("ARTFLOW database connection lost"));
+  const query = async (sql, args) => (await pool.query(sql, args)).rows;
+  async function transaction(fn) {
+    const client = await pool.connect();
+    try {
+      await client.query("begin");
+      const result = await fn(
+        async (sql, args) => (await client.query(sql, args)).rows
+      );
+      await client.query("commit");
+      return result;
+    } catch (err) {
+      await client.query("rollback");
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+  return { query, transaction, close: () => pool.end() };
+}
+function pgRecords(q) {
+  async function register(r, existing = false) {
+    if (r.kind === "supplier") {
+      const id = r.supplierId || "SUP-" + crypto.randomUUID();
+      await q(
+        "insert into artflow.suppliers(name_key,supplier_id,body) values($1,$2,$3)" + (existing ? " on conflict(name_key) do nothing" : ""),
+        [key(r.name), id, JSON.stringify({ ...r, supplierId: id })]
+      );
+    } else {
+      await q(
+        "insert into artflow.products(code,body) values($1,$2)" + (existing ? " on conflict(code) do nothing" : ""),
+        [key(r.sku), JSON.stringify(r)]
+      );
+      if (r.supplier) await allocate(r.sku, r.supplier);
+    }
+  }
+  async function allocate(sku, name) {
+    await q(
+      "insert into artflow.allocations values($1,$2) on conflict do nothing",
+      [key(sku), key(name)]
+    );
+  }
+  return {
+    register,
+    registrations: async () => (await q(
+      "select body from artflow.products union all select body from artflow.suppliers"
+    )).map((r) => r.body),
+    listProjects: async () => (await q("select body from artflow.projects order by updated_at desc")).map((r) => r.body),
+    getProject: async (id) => (await q("select body from artflow.projects where id=$1 for update", [
+      id
+    ]))[0]?.body,
+    async saveProject(p) {
+      const w = p.workflow;
+      if (p.supplier)
+        await register(
+          {
+            kind: "supplier",
+            name: p.supplier,
+            contact: "",
+            email: "",
+            phone: ""
+          },
+          true
+        );
+      if (p.sku)
+        await register(
+          {
+            kind: "product",
+            sku: p.sku,
+            title: p.title,
+            company: p.company,
+            brand: p.brand,
+            category: w?.productCategory || "",
+            subcategory: w?.subcategory || "",
+            pack: w?.packSize || "",
+            packaging: w?.packaging || "",
+            supplier: p.supplier
+          },
+          true
+        );
+      await q(
+        "insert into artflow.projects(id,code,name_key,body) values($1,$2,$3,$4) on conflict(id) do update set body=excluded.body,updated_at=now()",
+        [p.id, key(p.sku) || null, key(p.supplier) || null, JSON.stringify(p)]
+      );
+    },
+    async saveFile(id, mime, content) {
+      await q("insert into artflow.files values($1,$2,$3)", [id, mime, content]);
+    },
+    async getFile(id) {
+      const row = (await q("select mime,content from artflow.files where id=$1", [id]))[0];
+      return row ? { mime: String(row.mime), content: Buffer.from(row.content) } : void 0;
+    },
+    async getAccountPrefs(id) {
+      const r = (await q("select * from artflow.preferences where id=$1", [id]))[0];
+      return r ? {
+        preferences: r.preferences,
+        updatedAt: Number(r.updated_at)
+      } : void 0;
+    },
+    async saveAccountPrefs(id, preferences) {
+      const updatedAt = Date.now();
+      await q(
+        "insert into artflow.preferences values($1,$2,$3) on conflict(id) do update set preferences=excluded.preferences,updated_at=excluded.updated_at",
+        [id, JSON.stringify(preferences), updatedAt]
+      );
+      return { preferences, updatedAt };
+    }
+  };
+}
+async function postgresStore(url) {
+  const db = database(url);
+  await db.query("select code from artflow.products limit 0");
+  return {
+    ...pgRecords(db.query),
+    kind: "postgres",
+    transaction: (fn) => db.transaction((q) => fn(pgRecords(q)))
+  };
 }
 
 // server/app.ts
@@ -1310,7 +1439,7 @@ function heuristicExtractWorkflow(requestText, hints) {
     }
   }
   const lower = text.toLowerCase();
-  const skuEntry = entries["sku code"] || entries.sku;
+  const skuEntry = entries.itemcode || entries["sku code"] || entries.sku;
   const skuRegex = text.match(
     /\b((?:SKU|ART|WF|QFI|QFM|QB|AR|ZN|FGF[A-Z]*)[-\s]?\d{2,8}|[A-Z]{3,6}\d{3,6})\b/i
   );
@@ -1542,10 +1671,10 @@ async function openStore(dbPath) {
         prefSaveStmt.run(accountId, JSON.stringify(prefs), updatedAt);
         return { preferences: prefs, updatedAt };
       },
-      transaction: (fn) => {
+      async transaction(fn) {
         db.exec("BEGIN IMMEDIATE");
         try {
-          const out = fn();
+          const out = await fn(this);
           db.exec("COMMIT");
           return out;
         } catch (err) {
@@ -1581,7 +1710,9 @@ async function openStore(dbPath) {
         prefsMap.set(accountId, entry);
         return entry;
       },
-      transaction: (fn) => fn()
+      transaction(fn) {
+        return fn(this);
+      }
     };
   }
 }
@@ -1597,15 +1728,18 @@ async function createApp(options = {}) {
   const defaultDbPath = process.env.VERCEL ? "/tmp/artflow.sqlite" : "data/artflow.sqlite";
   const envDbPath = cleanEnv("ARTFLOW_DB");
   const dbPath = options.dbPath ?? (demo && !process.env.VERCEL ? ":memory:" : process.env.VERCEL && (!envDbPath || !envDbPath.startsWith("/tmp/")) ? defaultDbPath : envDbPath || defaultDbPath);
-  if (!demo && !cleanEnv("ADMIN_PASSWORD") && !cleanEnv("MARKETING_PASSWORD")) {
+  if (!demo && !cleanEnv("ADMIN_PASSWORD") && !cleanEnv("MARKETING_PASSWORD") && !cleanEnv("MARKETING_PIN") && !cleanEnv("ADMIN_PIN")) {
     throw Error(
-      "Configure ADMIN_PASSWORD or MARKETING_PASSWORD before starting the operational server."
+      "Configure a department PIN or password before starting the operational server."
     );
   }
-  const store = await openStore(dbPath);
-  if (demo && !empty && store.listProjects().length === 0) {
+  const url = !demo && !options.dbPath && cleanEnv("ARTFLOW_DATABASE_URL");
+  if (url && process.env.VERCEL && cleanEnv("SESSION_SECRET").length < 32)
+    throw Error("Set a strong SESSION_SECRET in Vercel before using PostgreSQL.");
+  const store = url ? await postgresStore(url) : await openStore(dbPath);
+  if (demo && !empty && (await store.listProjects()).length === 0) {
     for (const p of examples(Date.now())) {
-      store.saveProject(p);
+      await store.saveProject(p);
     }
   }
   const app = express();
@@ -1833,6 +1967,8 @@ async function createApp(options = {}) {
         return res.set("WWW-Authenticate", 'Basic realm="ARTFLOW"').sendStatus(401);
       }
     }
+    if (store.kind === "postgres" && role === "Guest" && req.path.startsWith("/files/"))
+      return res.sendStatus(403);
     const isPersonalMutation = req.method === "PUT" && req.path === "/account/preferences" || req.method === "POST" && req.path === "/auth/signout";
     if (req.method !== "GET" && !isPersonalMutation && role !== "Marketing")
       return res.sendStatus(403);
@@ -1936,8 +2072,8 @@ async function createApp(options = {}) {
         id: "fileStorage",
         name: "File storage",
         status: "connected",
-        label: store.kind === "sqlite" ? "SQLite active" : "In-memory active",
-        detail: store.kind === "sqlite" ? "Attachments and preferences are stored in the server database." : "Demo mode uses temporary in-memory storage that resets on restart."
+        label: store.kind === "postgres" ? "PostgreSQL active" : store.kind === "sqlite" ? "SQLite active" : "In-memory active",
+        detail: store.kind !== "memory" ? "Attachments and preferences are stored in the server database." : "Demo mode uses temporary in-memory storage that resets on restart."
       },
       {
         id: "email",
@@ -1948,9 +2084,9 @@ async function createApp(options = {}) {
       }
     ];
   }
-  app.get("/api/account/preferences", (_req, res) => {
+  app.get("/api/account/preferences", async (_req, res) => {
     const identity = res.locals.identity;
-    const stored = store.getAccountPrefs(identity.id);
+    const stored = await store.getAccountPrefs(identity.id);
     const preferences = stored?.preferences ?? defaultPreferencesFor(identity);
     res.json({
       identity,
@@ -1963,7 +2099,7 @@ async function createApp(options = {}) {
   app.put(
     "/api/account/preferences",
     parseSmallJson,
-    (req, res) => {
+    async (req, res) => {
       const identity = res.locals.identity;
       const badKey = hasPrivilegedKey(req.body);
       if (badKey) {
@@ -1971,12 +2107,12 @@ async function createApp(options = {}) {
           error: `Cannot modify protected account field: ${badKey}`
         });
       }
-      const existing = store.getAccountPrefs(identity.id)?.preferences ?? defaultPreferencesFor(identity);
+      const existing = (await store.getAccountPrefs(identity.id))?.preferences ?? defaultPreferencesFor(identity);
       const merged = validateAndMergePreferences(req.body, existing);
       if (!merged.ok) {
         return res.status(400).json({ error: merged.error });
       }
-      const saved = store.saveAccountPrefs(identity.id, merged.value);
+      const saved = await store.saveAccountPrefs(identity.id, merged.value);
       res.json({
         identity,
         preferences: saved.preferences,
@@ -1997,22 +2133,25 @@ async function createApp(options = {}) {
     );
     res.json({ ok: true, authProvider: identity.authProvider });
   });
-  app.get("/api/projects", (_req, res) => {
+  app.get("/api/projects", async (_req, res) => {
+    if (store.kind === "postgres" && res.locals.user.role === "Guest") {
+      return res.json({ user: res.locals.user, library: [], libraryDemo: true, projects: examples(Date.now()), logo: false, now: Date.now() });
+    }
     res.json({
       user: res.locals.user,
-      library: store.registrations(),
+      library: await store.registrations(),
       libraryDemo: demo && !empty,
-      projects: store.listProjects(),
+      projects: await store.listProjects(),
       logo: existsSync("dist/qfi.png") || existsSync("public/qfi.png"),
       now: Date.now()
     });
   });
-  app.get("/api/files/:id", (req, res) => {
-    const file = store.getFile(req.params.id);
+  app.get("/api/files/:id", async (req, res) => {
+    const file = await store.getFile(req.params.id);
     if (!file) return res.sendStatus(404);
     res.set("X-Content-Type-Options", "nosniff").set("Content-Security-Policy", "sandbox").type(file.mime).send(file.content);
   });
-  function storeFile(id, data, thumb = false) {
+  async function storeFile(tx, id, data, thumb = false) {
     const match = /^data:([a-z]+\/[a-z0-9]+);base64,([\w+/=]+)$/.exec(
       data
     );
@@ -2022,10 +2161,10 @@ async function createApp(options = {}) {
     );
     const bytes = Buffer.from(match[2], "base64");
     requireValid(
-      bytes.length > 0 && bytes.length <= (thumb ? 1e5 : 8 * 1024 * 1024),
+      bytes.length > 0 && bytes.length <= (thumb ? 1e5 : 5 * 1024 * 1024),
       "Invalid file size"
     );
-    store.saveFile(id, match[1], bytes);
+    await tx.saveFile(id, match[1], bytes);
     return bytes.length;
   }
   const jsonBody = express.json({ limit: "12mb" });
@@ -2033,39 +2172,46 @@ async function createApp(options = {}) {
   app.post(
     "/api/projects",
     parseLargeJson,
-    (req, res) => {
+    async (req, res) => {
       try {
-        const saved = store.transaction(() => {
+        const saved = await store.transaction(async (tx) => {
           if (req.body?.kind === "register") {
             const samples = demo && !empty ? sampleLibrary(Date.now()) : { records: [], projects: [] };
             const directory = catalog(
-              [...samples.records, ...store.registrations()],
-              [...store.listProjects(), ...samples.projects]
+              [...samples.records, ...await tx.registrations()],
+              [...await tx.listProjects(), ...samples.projects]
             );
             const record = validateRecord(req.body.fields || {}, directory);
-            store.register(record);
+            await tx.register(record);
             return record;
           }
           const c = req.body;
-          const existing = c.id ? store.getProject(c.id) : void 0;
+          const existing = c.id ? await tx.getProject(c.id) : void 0;
           const p = apply(existing, c, res.locals.user.name);
+          if (c.kind === "create" && p.workflow && p.category === "Labels") {
+            requireValid(p.sku.trim(), "Enter an Itemcode for Labels.");
+          }
           if ((c.kind === "upload" || c.kind === "create") && c.file) {
             const id = c.kind === "upload" ? current(p.items[c.item])?.file : p.workflow?.attachmentId;
             if (!id) throw new Error("Attachment requires a workflow or proof");
-            let size = storeFile(id, c.file);
+            let size = await storeFile(tx, id, c.file);
             if (c.kind === "create") {
-              p.workflow?.additionalAttachments?.forEach(({ id: id2 }, i) => {
-                size += storeFile(id2, c.additionalFiles[i].data);
-              });
+              for (const [i, { id: id2 }] of (p.workflow?.additionalAttachments || []).entries()) {
+                size += await storeFile(tx, id2, c.additionalFiles[i].data);
+              }
               requireValid(size <= 8 * 1024 * 1024, "Maximum total attachment size is 8 MB");
             }
-            if (c.thumb) storeFile(id + "-thumb", c.thumb, true);
+            if (c.thumb) await storeFile(tx, id + "-thumb", c.thumb, true);
           }
-          store.saveProject(p);
+          await tx.saveProject(p);
           return p;
         });
         res.json(saved);
       } catch (e) {
+        if (store.kind === "postgres" && e instanceof Error && "code" in e) {
+          if (e.code === "23505") return res.status(409).json({ error: "Itemcode or supplier already exists." });
+          return res.status(503).json({ error: "Database write failed. No changes were saved." });
+        }
         res.status(400).json({ error: e instanceof Error ? e.message : "Unable to save" });
       }
     }
@@ -2081,9 +2227,9 @@ async function createApp(options = {}) {
         });
       }
       const samples = demo && !empty ? sampleLibrary(Date.now()) : { records: [], projects: [] };
-      const projects = [...store.listProjects(), ...samples.projects];
+      const projects = [...await store.listProjects(), ...samples.projects];
       const directory = catalog(
-        [...samples.records, ...store.registrations()],
+        [...samples.records, ...await store.registrations()],
         projects
       );
       const hints = {
@@ -2120,9 +2266,11 @@ async function getVercelApp() {
     const demoFlag = process.env.DEMO_MODE?.trim().toLowerCase();
     const adminPw = process.env.ADMIN_PASSWORD?.trim();
     const mktPw = process.env.MARKETING_PASSWORD?.trim();
+    const hasPin = process.env.MARKETING_PIN?.trim() || process.env.ADMIN_PIN?.trim();
+    const hasDatabase = Boolean(process.env.ARTFLOW_DATABASE_URL?.trim());
     appPromise = createApp({
       dev: false,
-      demo: demoFlag === "1" || demoFlag === "true" || !adminPw && !mktPw,
+      demo: !hasDatabase && (demoFlag === "1" || demoFlag === "true" || !adminPw && !mktPw && !hasPin),
       empty: process.env.ARTFLOW_EMPTY === "1"
     }).catch((err) => {
       appPromise = void 0;

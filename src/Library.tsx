@@ -365,6 +365,7 @@ function Registration({
         brand: 'Brand',
         category: 'Category',
         subcategory: 'Subcategory',
+        variant: 'Variant (optional)',
         pack: 'Pack size',
         packaging: 'Packaging type',
       }
@@ -383,7 +384,7 @@ function Registration({
               {label}
               <input
                 type="text"
-                required
+                required={k !== 'variant' && k !== 'packaging'}
                 name={k}
                 maxLength={180}
                 list={listId}
@@ -520,6 +521,7 @@ export default function Library({
           row.brand,
           row.category,
           row.subcategory,
+          row.variant || '',
           row.pack,
           row.packaging,
           ...names(row),
@@ -978,7 +980,7 @@ export default function Library({
                     <span>
                       <b className="lib-subject">{row.title}</b>
                       <small>
-                        {[row.company, row.category, row.subcategory, row.pack]
+                        {[row.company, row.category, row.subcategory, row.variant, row.pack]
                           .filter(Boolean)
                           .join(' · ')}
                       </small>

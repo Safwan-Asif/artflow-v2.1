@@ -306,12 +306,8 @@ export function NewWorkflowPage({
       ),
     }
   })
-  function findProducts(sku: string, company: string) {
-    return directory.products.filter(
-      (p) =>
-        key(p.sku) === key(sku) &&
-        (!key(company) || key(p.company) === key(company)),
-    )
+  function findProducts(sku: string) {
+    return directory.products.filter((p) => key(p.sku) === key(sku))
   }
 
   const [step, setStep] = useState(0)
@@ -462,11 +458,10 @@ export function NewWorkflowPage({
       const ext = result.extracted || {}
       const locked = new Set(form.touched)
       const nextSku = !locked.has('sku') && ext.sku ? ext.sku : form.sku
-      const nextCompanyCandidate =
-        !locked.has('company') && ext.company ? ext.company : form.company
-      const libMatches = nextSku
-        ? findProducts(nextSku, nextCompanyCandidate)
-        : []
+      if (locked.has('sku') && form.sku && ext.sku && key(form.sku) !== key(ext.sku)) {
+        throw Error('The request and selected Itemcode differ. Check both before continuing.')
+      }
+      const libMatches = nextSku ? findProducts(nextSku) : []
       const product = libMatches.length === 1 ? libMatches[0] : undefined
 
       setUndoSnapshot(form)
@@ -544,15 +539,13 @@ export function NewWorkflowPage({
       setExtracting(false)
     }
   }
-  const matches = findProducts(form.sku, form.company)
+  const matches = findProducts(form.sku)
   const matched = matches.length === 1 ? matches[0] : undefined
   const supplierHistory = (matched?.journeys || [])
     .filter(
       (j) =>
         key(form.supplier) &&
-        key(j.supplier) === key(form.supplier) &&
-        (!form.deliverables.trim() ||
-          key(j.component) === key(form.deliverables)),
+        key(j.supplier) === key(form.supplier),
     )
     .flatMap((j) => j.history)
     .sort((a, b) => b.at - a.at)
@@ -777,6 +770,10 @@ export function NewWorkflowPage({
 
   function acceptFiles(list: FileList | null) {
     if (!list?.length) return
+    if (Array.from(list).some(f => f.size > 5 * 1024 * 1024)) {
+      setFileError('Use the external proof link for files over 5 MB.')
+      return
+    }
     const next = [...media, ...Array.from(list)]
     if (
       next.length > 10 ||
@@ -1163,7 +1160,37 @@ export function NewWorkflowPage({
   }
 
   const totalMediaBytes = media.reduce((sum, item) => sum + item.size, 0)
-  const readyForReview = Boolean(form.title.trim() && form.brand.trim())
+  const missingCode = category === 'Labels' && !form.sku.trim()
+  const readyForReview = Boolean(!missingCode && form.title.trim() && form.brand.trim())
+  const itemcodeField = (
+                <div className="nw-field">
+                  <datalist id="library-skus">
+                    {directory.products.map((p) => (
+                      <option key={p.id} value={p.sku}>
+                        {p.company} · {p.title}
+                      </option>
+                    ))}
+                  </datalist>
+                  <label htmlFor="nw-sku">Itemcode</label>
+                  <input
+                    id="nw-sku"
+                    list="library-skus"
+                    className="nw-tabular"
+                    placeholder={category === 'Labels' ? 'Enter or select an Itemcode' : 'Optional'}
+                    value={form.sku}
+                    onChange={(e) => {
+                      const sku = e.target.value
+                      const found = findProducts(sku)[0]
+                      setForm(prev => ({
+                        ...prev,
+                        ...(matched && key(sku) !== key(prev.sku) ? {title:'',brand:'',company:'',packSize:'',productCategory:'',deliverables:'',supplier:'',stageVersion:'v.1'} : {}),
+                        ...(found ? productFields(found) : {sku}),
+                        touched: [...prev.touched.filter(k=>k!=='sku'), ...(sku ? ['sku'] : [])]
+                      }))
+                    }}
+                  />
+                </div>
+  )
 
   return (
     <form
@@ -1252,6 +1279,10 @@ export function NewWorkflowPage({
                   </button>
                 ))}
               </div>
+              {category === 'Labels' && itemcodeField}
+              {category === 'Labels' && matched && (
+                <div className="nw-history-inline">{matched.title} · {matched.journeys.length} supplier journeys</div>
+              )}
               <div className="nw-field nw-field-grow">
                 <div className="nw-label-row">
                   <label htmlFor="capture">Request brief</label>
@@ -1360,7 +1391,7 @@ export function NewWorkflowPage({
                   <div>
                     <strong>Drop files, paste image, or browse</strong>
                     <span>
-                      PDF, JPG, PNG, WebP, MP4, WebM, MP3, WAV · 8 MB max
+                      PDF, JPG, PNG, WebP, MP4, WebM, MP3, WAV · 5 MB each, 8 MB total
                     </span>
                   </div>
                 </div>
@@ -1438,6 +1469,7 @@ export function NewWorkflowPage({
                   {!readyForReview
                     ? 'Required: ' +
                       [
+                        missingCode && 'Itemcode',
                         !form.title.trim() && 'Title',
                         !form.brand.trim() && 'Brand',
                       ]
@@ -1664,7 +1696,7 @@ export function NewWorkflowPage({
                     ) : matches.length > 1 ? (
                       <span>Select a company to match this SKU</span>
                     ) : (
-                      <span>No matching SKU in Library</span>
+                      <span>New Itemcode · Registered on launch</span>
                     )}
                   </div>
                   {form.supplier && (
@@ -1731,24 +1763,7 @@ export function NewWorkflowPage({
               </div>
 
               <div className="nw-grid-3">
-                <div className="nw-field">
-                  <datalist id="library-skus">
-                    {directory.products.map((p) => (
-                      <option key={p.id} value={p.sku}>
-                        {p.company} · {p.title}
-                      </option>
-                    ))}
-                  </datalist>
-                  <label htmlFor="nw-sku">SKU / Code</label>
-                  <input
-                    id="nw-sku"
-                    list="library-skus"
-                    className="nw-tabular"
-                    placeholder="Optional"
-                    value={form.sku}
-                    onChange={(e) => updateField('sku', e.target.value)}
-                  />
-                </div>
+                {itemcodeField}
                 <div className="nw-field">
                   <label htmlFor="nw-pack">Pack size</label>
                   <input
@@ -1943,7 +1958,7 @@ export function NewWorkflowPage({
               <div className="nw-summary-title">
                 <h3>{form.title.trim() || 'Untitled project'}</h3>
                 <p>
-                  {[form.brand.trim(), category, activeType.short]
+                  {[form.sku.trim(), form.brand.trim(), category, activeType.short]
                     .filter(Boolean)
                     .join(' · ')}
                 </p>

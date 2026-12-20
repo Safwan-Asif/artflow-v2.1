@@ -12,8 +12,8 @@ import {
 import { dateInput } from './metrics'
 export type Save = (c: Command) => Promise<void>
 export async function attachment(file: File) {
-  if (file.size > 8 * 1024 * 1024)
-    throw Error('Maximum attachment size is 8 MB')
+  if (file.size > 5 * 1024 * 1024)
+    throw Error('Maximum attachment size is 5 MB')
   const data = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result))
@@ -164,7 +164,7 @@ export function Workflow({
             <input required name="proof" placeholder="Digital proof" />
           </label>
           <label>
-            Attachment · up to 8 MB
+            Attachment · up to 5 MB
             <input
               type="file"
               accept="image/png,image/jpeg,image/webp,application/pdf"

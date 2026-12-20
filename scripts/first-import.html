@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>ARTFLOW · First import</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#03251d;color:#eefaf3;font:16px/1.55 system-ui}main{margin:7vh auto;max-width:710px;padding:24px}header{font-weight:800;letter-spacing:4px;color:#c1fb65}h1{font-size:32px;letter-spacing:-1px;margin:24px 0 8px}section{padding:24px;background:#09372c;border:1px solid #266354;border-radius:20px;margin:24px 0}p,li{color:#c3dad2}b{color:white}button,input::file-selector-button{font:inherit;font-weight:600;padding:12px 18px;border:0;border-radius:10px;background:#c4fa60;color:#06261a;cursor:pointer;margin:6px 10px 6px 0}input{max-width:100%}button:disabled{opacity:.35;cursor:default}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;color:#d2ff99}pre.bad{color:#ffb8a4}small{color:#b0cfc1}li{margin:10px 0}
+</style>
+<main><header>ARTFLOW</header><h1>Initialize your product library</h1>
+<p>First import only · 392 products · QFI and QFM</p>
+<section><b>1 &nbsp; Check the corrected master</b>
+<p>In Google Sheets, select PRODUCT_MASTER. Choose File → Download → Comma-separated values (.csv). Select that file below. This page runs offline and sends nothing.</p>
+<input type="file" id="file" accept=".csv,text/csv" aria-label="Product master CSV">
+<pre id="result" role="status">Waiting for your CSV</pre>
+<button id="save" disabled>Download setup SQL</button></section>
+<b>2 &nbsp; Initialize Supabase</b>
+<ol><li>Verify that you selected the correct Supabase project and that the artflow schema does not exist yet.</li>
+<li>Open the downloaded SQL as text. Review it, paste it into a new query in Supabase SQL Editor and run it once. The SQL contains company data. Keep the file and query private.</li>
+<li>Check the returned counts against the preview. An existing artflow schema will stop setup. Never drop an existing schema to retry.</li></ol>
+<small>This creates the private database tables and imports only the product master. The supplier directory starts empty. Configure the app’s server connection and Google Sheets sync separately.</small></main>
+<script>
+const schema=__SCHEMA__
+const headers=__HEADERS__
+const el=id=>document.getElementById(id)
+function csv(text){
+ const rows=[];let row=[],field='',quoted=false,closed=false
+ for(let i=0;i<text.length;i++){
+  const ch=text[i]
+  if(quoted){
+   if(ch!=='"')field+=ch
+   else if(text[i+1]==='"'){field+='"';i++}
+   else{quoted=false;closed=true}
+  }else if(ch===','||ch==='\r'||ch==='\n'){
+   row.push(field.trim());field='';closed=false
+   if(ch!==','){rows.push(row);row=[];if(ch==='\r'&&text[i+1]==='\n')i++}
+  }else if(closed)throw Error('Unexpected text after a quoted field')
+  else if(ch==='"'&&field==='')quoted=true
+  else field+=ch
+ }
+ if(quoted)throw Error('Unclosed quote in CSV')
+ row.push(field.trim());rows.push(row)
+ return rows
+}
+function prepare(text){
+ const [head,...rows]=csv(text)
+ if(headers.some((v,i)=>v!==head[i])||head.slice(headers.length).some(Boolean))throw Error('Expected the 14 PRODUCT_MASTER headers with Variant in column F.')
+ const records=[],seen=new Set(),errors=[],counts={QFI:0,QFM:0,Active:0,Inactive:0,Discontinued:0}
+ for(const [index,row] of rows.entries()){
+  if(!row.some(Boolean))continue
+  const [sku,title,pack,category,subcategory,variant,segment,brand,promo,company,packaging,status]=row
+  const id=sku.toLowerCase().replace(/\s+/g,' ')
+  let error=''
+  if(!sku||!title||row.slice(14).some(Boolean))error='Check Itemcode, SKU Desc and column count'
+  else if(seen.has(id))error='Duplicate Itemcode'
+  else if(!['QFI','QFM'].includes(company))error='Check Company'
+  else if(!['Active','Inactive','Discontinued'].includes(status))error='Check SKU Status in L'
+  else if(promo&&!/^(regular|promo)$/i.test(promo))error='Check Promo/ Regular SKU'
+  else if(row.some(v=>/^#(N\/A|REF!|VALUE!|DIV\/0!|ERROR!|NAME\?|NUM!)$/.test(v)))error='Spreadsheet error'
+  if(error){errors.push('Row '+(index+2)+' · '+error);continue}
+  seen.add(id);counts[company]++;counts[status]++
+  records.push({kind:'product',sku,title,pack,category,subcategory,variant,segment,brand,promo,company,packaging,status,supplier:''})
+ }
+ if(errors.length)throw Error(errors.length+' rows need review\n'+errors.slice(0,30).join('\n'))
+ if(records.length!==392)throw Error('Expected 392 products. Found '+records.length+'. Check filters and the file version.')
+ const bytes=new TextEncoder().encode(JSON.stringify(records))
+ let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte)
+ const sql=schema+"\ninsert into artflow.products(code,body,synced_at)\nselect artflow.norm(value->>'sku'),value,now() from jsonb_array_elements(convert_from(decode('"+btoa(binary)+"','base64'),'UTF8')::jsonb);\n"+`
+do $$ begin
+ if (select count(*) from artflow.products) <> 392 then
+   raise exception 'Import count mismatch';
+ end if;
+end $$;
+commit;
+select body->>'company' as company, count(*) as products,
+ count(*) filter(where body->>'status'='Active') as active,
+ count(*) filter(where body->>'status'='Inactive') as inactive,
+ count(*) filter(where body->>'status'='Discontinued') as discontinued
+ from artflow.products group by 1 order by 1;
+`
+ return {sql,counts}
+}
+let sql='',generation=0
+el('file').onchange=async()=>{
+ const current=++generation
+ el('save').disabled=true;sql=''
+ const file=el('file').files[0];if(!file)return
+ try{
+  if(file.size>5000000)throw Error('Select a PRODUCT_MASTER CSV under 5 MB.')
+  const text=await file.text();if(current!==generation)return
+  const data=prepare(text)
+  sql=data.sql
+  el('result').className=''
+  el('result').textContent='392 unique Itemcodes · Ready for review\n'+Object.entries(data.counts).map(([k,v])=>k+' '+v).join(' · ')
+  el('save').disabled=false
+ }catch(e){el('result').className='bad';el('result').textContent=e.message}
+}
+el('save').onclick=()=>{
+ if(!sql)return
+ const a=document.createElement('a')
+ a.href=URL.createObjectURL(new Blob([sql],{type:'text/plain'}))
+ a.download='ARTFLOW-first-import.sql';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000)
+}
+</script></html>

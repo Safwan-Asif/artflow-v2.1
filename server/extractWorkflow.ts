@@ -218,7 +218,7 @@ export function heuristicExtractWorkflow(
 
   const lower = text.toLowerCase()
 
-  const skuEntry = entries['sku code'] || entries.sku
+  const skuEntry = entries.itemcode || entries['sku code'] || entries.sku
   const skuRegex = text.match(
     /\b((?:SKU|ART|WF|QFI|QFM|QB|AR|ZN|FGF[A-Z]*)[-\s]?\d{2,8}|[A-Z]{3,6}\d{3,6})\b/i,
   )

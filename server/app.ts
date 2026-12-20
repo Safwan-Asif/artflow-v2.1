@@ -1,3 +1,4 @@
+import {postgresStore, type pgRecords} from './postgres.ts'
 import {
   catalog,
   recordId,
@@ -58,6 +59,7 @@ type StoredPrefs = {
   updatedAt: number
 }
 
+type Tx = Store | ReturnType<typeof pgRecords>
 type Store = {
   kind: 'sqlite' | 'memory'
   registrations: () => RecordData[]
@@ -72,7 +74,7 @@ type Store = {
     accountId: string,
     prefs: AccountPreferences,
   ) => StoredPrefs
-  transaction: <T>(fn: () => T) => T
+  transaction: <T>(fn: (tx: Tx) => Promise<T>) => Promise<T>
 }
 
 async function openStore(dbPath: string): Promise<Store> {
@@ -138,10 +140,10 @@ async function openStore(dbPath: string): Promise<Store> {
         prefSaveStmt.run(accountId, JSON.stringify(prefs), updatedAt)
         return { preferences: prefs, updatedAt }
       },
-      transaction: (fn) => {
+      async transaction(fn) {
         db.exec('BEGIN IMMEDIATE')
         try {
-          const out = fn()
+          const out = await fn(this as Store)
           db.exec('COMMIT')
           return out
         } catch (err) {
@@ -177,7 +179,7 @@ async function openStore(dbPath: string): Promise<Store> {
         prefsMap.set(accountId, entry)
         return entry
       },
-      transaction: (fn) => fn(),
+      transaction(fn) { return fn(this as Store) },
     }
   }
 }
@@ -207,17 +209,20 @@ export async function createApp(options: AppOptions = {}) {
   if (
     !demo &&
     !cleanEnv('ADMIN_PASSWORD') &&
-    !cleanEnv('MARKETING_PASSWORD')
+    !cleanEnv('MARKETING_PASSWORD') && !cleanEnv('MARKETING_PIN') && !cleanEnv('ADMIN_PIN')
   ) {
     throw Error(
-      'Configure ADMIN_PASSWORD or MARKETING_PASSWORD before starting the operational server.',
+      'Configure a department PIN or password before starting the operational server.',
     )
   }
 
-  const store = await openStore(dbPath)
-  if (demo && !empty && store.listProjects().length === 0) {
+  const url = !demo && !options.dbPath && cleanEnv('ARTFLOW_DATABASE_URL')
+  if (url && process.env.VERCEL && cleanEnv('SESSION_SECRET').length < 32)
+    throw Error('Set a strong SESSION_SECRET in Vercel before using PostgreSQL.')
+  const store = url ? await postgresStore(url) : await openStore(dbPath)
+  if (demo && !empty && (await store.listProjects()).length === 0) {
     for (const p of examples(Date.now())) {
-      store.saveProject(p)
+      await store.saveProject(p)
     }
   }
 
@@ -513,6 +518,8 @@ export async function createApp(options: AppOptions = {}) {
       }
     }
 
+    if (store.kind === 'postgres' && role === 'Guest' && req.path.startsWith('/files/'))
+      return res.sendStatus(403)
     const isPersonalMutation =
       (req.method === 'PUT' && req.path === '/account/preferences') ||
       (req.method === 'POST' && req.path === '/auth/signout')
@@ -652,9 +659,9 @@ export async function createApp(options: AppOptions = {}) {
         id: 'fileStorage',
         name: 'File storage',
         status: 'connected',
-        label: store.kind === 'sqlite' ? 'SQLite active' : 'In-memory active',
+        label: store.kind === 'postgres' ? 'PostgreSQL active' : store.kind === 'sqlite' ? 'SQLite active' : 'In-memory active',
         detail:
-          store.kind === 'sqlite'
+          store.kind !== 'memory'
             ? 'Attachments and preferences are stored in the server database.'
             : 'Demo mode uses temporary in-memory storage that resets on restart.',
       },
@@ -668,9 +675,9 @@ export async function createApp(options: AppOptions = {}) {
     ]
   }
 
-  app.get('/api/account/preferences', (_req, res) => {
+  app.get('/api/account/preferences', async (_req, res) => {
     const identity = res.locals.identity as AccountIdentity
-    const stored = store.getAccountPrefs(identity.id)
+    const stored = await store.getAccountPrefs(identity.id)
     const preferences =
       stored?.preferences ?? defaultPreferencesFor(identity)
     res.json({
@@ -685,7 +692,7 @@ export async function createApp(options: AppOptions = {}) {
   app.put(
     '/api/account/preferences',
     parseSmallJson,
-    (req, res) => {
+    async (req, res) => {
       const identity = res.locals.identity as AccountIdentity
       const badKey = hasPrivilegedKey(req.body)
       if (badKey) {
@@ -694,13 +701,13 @@ export async function createApp(options: AppOptions = {}) {
         })
       }
       const existing =
-        store.getAccountPrefs(identity.id)?.preferences ??
+        (await store.getAccountPrefs(identity.id))?.preferences ??
         defaultPreferencesFor(identity)
       const merged = validateAndMergePreferences(req.body, existing)
       if (!merged.ok) {
         return res.status(400).json({ error: merged.error })
       }
-      const saved = store.saveAccountPrefs(identity.id, merged.value)
+      const saved = await store.saveAccountPrefs(identity.id, merged.value)
       res.json({
         identity,
         preferences: saved.preferences,
@@ -726,19 +733,22 @@ export async function createApp(options: AppOptions = {}) {
     res.json({ ok: true, authProvider: identity.authProvider })
   })
 
-  app.get('/api/projects', (_req, res) => {
+  app.get('/api/projects', async (_req, res) => {
+    if (store.kind === 'postgres' && res.locals.user.role === 'Guest') {
+      return res.json({user:res.locals.user,library:[],libraryDemo:true,projects:examples(Date.now()),logo:false,now:Date.now()})
+    }
     res.json({
       user: res.locals.user,
-      library: store.registrations(),
+      library: await store.registrations(),
       libraryDemo: demo && !empty,
-      projects: store.listProjects(),
+      projects: await store.listProjects(),
       logo: existsSync('dist/qfi.png') || existsSync('public/qfi.png'),
       now: Date.now(),
     })
   })
 
-  app.get('/api/files/:id', (req, res) => {
-    const file = store.getFile(req.params.id)
+  app.get('/api/files/:id', async (req, res) => {
+    const file = await store.getFile(req.params.id)
     if (!file) return res.sendStatus(404)
     res
       .set('X-Content-Type-Options', 'nosniff')
@@ -747,7 +757,7 @@ export async function createApp(options: AppOptions = {}) {
       .send(file.content)
   })
 
-  function storeFile(id: string, data: string, thumb = false) {
+  async function storeFile(tx: Tx, id: string, data: string, thumb = false) {
     const match =
       /^data:([a-z]+\/[a-z0-9]+);base64,([\w+/=]+)$/.exec(
         data,
@@ -758,10 +768,10 @@ export async function createApp(options: AppOptions = {}) {
     )
     const bytes = Buffer.from(match[2], 'base64')
     requireValid(
-      bytes.length > 0 && bytes.length <= (thumb ? 100000 : 8 * 1024 * 1024),
+      bytes.length > 0 && bytes.length <= (thumb ? 100000 : 5 * 1024 * 1024),
       'Invalid file size',
     )
-    store.saveFile(id, match[1], bytes)
+    await tx.saveFile(id, match[1], bytes)
     return bytes.length
   }
 
@@ -770,45 +780,52 @@ export async function createApp(options: AppOptions = {}) {
   app.post(
     '/api/projects',
     parseLargeJson,
-    (req, res) => {
+    async (req, res) => {
     try {
-      const saved = store.transaction(() => {
+      const saved = await store.transaction(async (tx: Tx) => {
         if (req.body?.kind === 'register') {
           const samples =
             demo && !empty
               ? sampleLibrary(Date.now())
               : { records: [], projects: [] }
           const directory = catalog(
-            [...samples.records, ...store.registrations()],
-            [...store.listProjects(), ...samples.projects],
+            [...samples.records, ...await tx.registrations()],
+            [...await tx.listProjects(), ...samples.projects],
           )
           const record = validateRecord(req.body.fields || {}, directory)
-          store.register(record)
+          await tx.register(record)
           return record
         }
         const c: Command = req.body
-        const existing = c.id ? store.getProject(c.id) : undefined
+        const existing = c.id ? await tx.getProject(c.id) : undefined
         const p: Project = apply(existing, c, res.locals.user.name)
+        if (c.kind === 'create' && p.workflow && p.category === 'Labels') {
+          requireValid(p.sku.trim(), 'Enter an Itemcode for Labels.')
+        }
         if ((c.kind === 'upload' || c.kind === 'create') && c.file) {
           const id =
             c.kind === 'upload'
               ? current(p.items[c.item!])?.file
               : p.workflow?.attachmentId
           if (!id) throw new Error('Attachment requires a workflow or proof')
-          let size = storeFile(id, c.file)
+          let size = await storeFile(tx, id, c.file)
           if (c.kind === 'create') {
-            p.workflow?.additionalAttachments?.forEach(({id}, i) => {
-              size += storeFile(id, c.additionalFiles![i].data)
-            })
+            for (const [i, {id}] of (p.workflow?.additionalAttachments || []).entries()) {
+              size += await storeFile(tx, id, c.additionalFiles![i].data)
+            }
             requireValid(size <= 8 * 1024 * 1024, 'Maximum total attachment size is 8 MB')
           }
-          if (c.thumb) storeFile(id + '-thumb', c.thumb, true)
+          if (c.thumb) await storeFile(tx, id + '-thumb', c.thumb, true)
         }
-        store.saveProject(p)
+        await tx.saveProject(p)
         return p
       })
       res.json(saved)
     } catch (e) {
+      if (store.kind === 'postgres' && e instanceof Error && 'code' in e) {
+        if (e.code === '23505') return res.status(409).json({error:'Itemcode or supplier already exists.'})
+        return res.status(503).json({error:'Database write failed. No changes were saved.'})
+      }
       res
         .status(400)
         .json({ error: e instanceof Error ? e.message : 'Unable to save' })
@@ -833,9 +850,9 @@ export async function createApp(options: AppOptions = {}) {
         demo && !empty
           ? sampleLibrary(Date.now())
           : { records: [], projects: [] }
-      const projects = [...store.listProjects(), ...samples.projects]
+      const projects = [...await store.listProjects(), ...samples.projects]
       const directory = catalog(
-        [...samples.records, ...store.registrations()],
+        [...samples.records, ...await store.registrations()],
         projects,
       )
       const hints: CatalogHints = {

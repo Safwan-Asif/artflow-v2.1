@@ -68,7 +68,7 @@ try {
   await page.getByText(/Choose up to 10/).waitFor()
   await upload.setInputFiles([audio, pdf, audio])
   await page.getByRole('button', { name: 'Remove' }).last().click()
-  await button('Extract →').click()
+  await button('Extract details →').click()
   await checkWidth()
   assert.equal(await page.locator('#nw-title').inputValue(), 'Zain Corn Oil 5L')
   await button('Continue →').click()
@@ -80,7 +80,7 @@ try {
   await button('← Back').click()
   await button('← Back').click()
   assert.equal(await page.getByRole('button', { name: 'Remove' }).count(), 2)
-  await button('Extract →').click()
+  await button('Extract details →').click()
   await button('Continue →').click()
   await page.setViewportSize({ width: 1440, height: 900 })
   const response = page.waitForResponse(
@@ -103,7 +103,7 @@ try {
   }
   await page.goto(base + '/new')
   await page.locator('#capture').fill(sampleProcurementRequest)
-  await button('Extract →').click()
+  await button('Extract details →').click()
   await page
     .locator('.nw-history')
     .getByText(/Panda Printing/)

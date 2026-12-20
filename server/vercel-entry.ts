@@ -7,12 +7,13 @@ export async function getVercelApp() {
     const demoFlag = process.env.DEMO_MODE?.trim().toLowerCase()
     const adminPw = process.env.ADMIN_PASSWORD?.trim()
     const mktPw = process.env.MARKETING_PASSWORD?.trim()
+    const hasPin = process.env.MARKETING_PIN?.trim() || process.env.ADMIN_PIN?.trim()
+    const hasDatabase = Boolean(process.env.ARTFLOW_DATABASE_URL?.trim())
     appPromise = createApp({
       dev: false,
       demo:
-        demoFlag === '1' ||
-        demoFlag === 'true' ||
-        (!adminPw && !mktPw),
+        !hasDatabase && (demoFlag === '1' || demoFlag === 'true' ||
+        (!adminPw && !mktPw && !hasPin)),
       empty: process.env.ARTFLOW_EMPTY === '1',
     }).catch((err) => {
       appPromise = undefined

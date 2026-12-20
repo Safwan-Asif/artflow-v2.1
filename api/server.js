@@ -40,16 +40,13 @@ export default async function handler(req, res) {
       })
     })
   } catch (err) {
-    console.error('[ARTFLOW api error]', err)
+    console.error('[ARTFLOW api error]', err?.code || 'initialization failed')
     if (!res.headersSent) {
       res.statusCode = 500
       res.setHeader('Content-Type', 'application/json')
       res.end(
         JSON.stringify({
-          error:
-            err instanceof Error
-              ? err.message
-              : 'Server error while processing request.',
+          error: 'Server error. Check the database and authentication settings in Vercel.',
         }),
       )
     }

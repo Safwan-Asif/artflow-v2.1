@@ -29,10 +29,7 @@ test('SKU and supplier histories remain separate, including repeated stages', ()
     () => validateRecord({ ...first, sku: ' fgfcr013 ' }, lib),
     /already/,
   )
-  assert.equal(
-    validateRecord({ ...first, company: 'Different' }, lib).kind,
-    'product',
-  )
+  assert.throws(() => validateRecord({ ...first, company: 'Different' }, lib), /already/)
   const p = projects[0]
   const result = catalog(
     [],
@@ -42,8 +39,8 @@ test('SKU and supplier histories remain separate, including repeated stages', ()
       { ...p, id: 'revision' },
     ],
   )
-  assert.equal(result.products[0].journeys.length, 2)
-  assert.equal(result.products[0].journeys[0].history.length, 2)
+  assert.equal(result.products[0].journeys.length, 1)
+  assert.equal(result.products[0].journeys[0].history.length, 3)
 })
 test('Registration requires Marketing, rejects duplicates and survives SQLite restart', async (t) => {
   const dbPath = join(

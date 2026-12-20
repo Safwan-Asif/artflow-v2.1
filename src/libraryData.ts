@@ -16,10 +16,13 @@ export const types: WorkflowType[] = [
   'cylinder_proof',
 ]
 export const key = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
-export const productId = (company: string, sku: string) =>
-  JSON.stringify([key(company), key(sku)])
+export const productId = (company: string, sku: string) => 'sku:' + key(sku)
 export type Product = {
   kind: 'product'
+  variant?: string
+  segment?: string
+  promo?: string
+  status?: string
   company: string
   sku: string
   brand: string
@@ -32,6 +35,8 @@ export type Product = {
 }
 export type Supplier = {
   kind: 'supplier'
+  supplierId?: string
+  status?: string
   name: string
   contact: string
   email: string
@@ -96,12 +101,9 @@ export function catalog(records: RecordData[], projects: Project[]) {
       const s = supplier(name)
       if (!s.products.includes(row)) s.products.push(row)
     }
-    let j = row.journeys.find(
-      (j) =>
-        key(j.supplier) === key(name) && key(j.component) === key(component),
-    )
+    let j = row.journeys.find((j) => key(j.supplier) === key(name))
     if (!j) {
-      j = { supplier: name, component, history: [] }
+      j = { supplier: name, component: row.packaging || component, history: [] }
       row.journeys.push(j)
     }
     return j
@@ -227,7 +229,7 @@ export function validateRecord(
     supplier = field('supplier', false)
   requireValid(
     !directory.products.some((p) => p.id === productId(company, sku)),
-    'This company already has that SKU.',
+    'This Itemcode already exists in the Library.',
   )
   requireValid(
     !supplier || directory.suppliers.some((s) => s.id === key(supplier)),
@@ -242,8 +244,9 @@ export function validateRecord(
     brand: field('brand'),
     category: field('category'),
     subcategory: field('subcategory'),
+    variant: field('variant', false),
     pack: field('pack'),
-    packaging: field('packaging'),
+    packaging: field('packaging', false),
   }
 }
 
