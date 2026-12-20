@@ -33,6 +33,7 @@ import {
 import { type User, type Project, type Command } from './domain'
 import { date as formatPrefDate } from './metrics'
 import { Inspector } from './Inspector'
+import { Artwork } from './ProofViewer'
 import { Modal } from './ui'
 import './library.css'
 
@@ -95,6 +96,12 @@ function Status({ status }: { status: string }) {
 
 type Inspect = (s: Submission) => void
 
+function LibraryArtwork({submission}:{submission?:Submission}){
+  if(!submission)return null
+  const {p,item}=submission
+  return <Artwork project={p} proof={p.items[item]?.versions.at(-1)}/>
+}
+
 function JourneyCards({
   launch,
   j,
@@ -116,7 +123,7 @@ function JourneyCards({
   return (
     <section className="lib-journey">
       <div className="lib-line">
-        <Factory size={15} />
+        <LibraryArtwork submission={j.history[0]} />
         {j.supplier && visit ? (
           <button
             type="button"
@@ -954,6 +961,7 @@ export default function Library({
             const dots = row.kind === 'product' ? stageStates(row) : null
             return (
               <article key={row.id} className="lib-row" data-open={open}>
+                {row.kind==='product' && <LibraryArtwork submission={row.journeys[0]?.history[0]} />}
                 <button
                   type="button"
                   className="lib-cols lib-summary"

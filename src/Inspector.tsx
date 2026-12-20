@@ -1,6 +1,5 @@
 import { Handoff } from './Handoff'
 import './approval.css'
-import { ProofViewer } from './ProofViewer'
 import { useState, useEffect } from 'react'
 import {
   Clock3,
@@ -21,7 +20,8 @@ import {
 import { date, duration } from './metrics'
 import { Workflow, type Save } from './Forms'
 import { Status } from './Board'
-import { Artwork, Modal, Badge } from './ui'
+import { Artwork } from './ProofViewer'
+import { Modal, Badge } from './ui'
 function Journey({
   p,
   proof,
@@ -180,12 +180,6 @@ export function Inspector({
       <div className="detail">
         <div>
           <Artwork project={p} proof={proof} hero />
-          <ProofViewer
-            key={idx + '-' + number}
-            project={p}
-            versions={item.versions}
-            index={number - 1}
-          />
           <h2>{p.title}</h2>
           {w?.historical && <small>Historical workflow</small>}
           {w?.previousId && (

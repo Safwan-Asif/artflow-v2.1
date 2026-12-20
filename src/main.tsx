@@ -1,3 +1,4 @@
+import { PreviewProvider } from './ProofViewer'
 import { LibraryOverview } from './LibraryOverview'
 import { directoryFor, type RecordData, type Start } from './libraryData'
 import {
@@ -1397,21 +1398,23 @@ function App() {
           }}
         />
       ) : data && account ? (
-        <Dashboard
-          data={data}
-          account={account}
-          sync={sync}
-          refresh={() => {
-            void refresh()
-          }}
-          save={save}
-          saveAccountPrefs={saveAccountPrefs}
-          onSignOut={() => {
-            void handleSignOut()
-          }}
-          onThemeResolved={setLoginTheme}
-          warning={warning}
-        />
+        <PreviewProvider projects={data.projects} headers={buildHeaders}>
+          <Dashboard
+            data={data}
+            account={account}
+            sync={sync}
+            refresh={() => {
+              void refresh()
+            }}
+            save={save}
+            saveAccountPrefs={saveAccountPrefs}
+            onSignOut={() => {
+              void handleSignOut()
+            }}
+            onThemeResolved={setLoginTheme}
+            warning={warning}
+          />
+        </PreviewProvider>
       ) : warning ? (
         <Empty>
           {warning}

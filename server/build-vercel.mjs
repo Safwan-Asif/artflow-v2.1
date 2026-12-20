@@ -1,5 +1,5 @@
 import { build } from 'esbuild'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, cpSync } from 'node:fs'
 
 mkdirSync('api', { recursive: true })
 
@@ -14,3 +14,8 @@ await build({
   sourcemap: false,
   logLevel: 'silent',
 })
+
+// Serve PDF.js fonts, character maps and image codecs from the app's own origin.
+for (const folder of ['cmaps', 'standard_fonts', 'wasm', 'iccs']) {
+  cpSync('node_modules/pdfjs-dist/' + folder, 'dist/pdf-assets/' + folder, { recursive: true })
+}

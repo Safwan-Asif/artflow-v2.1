@@ -36,7 +36,8 @@ import {
   type Query,
   type Filter,
 } from './metrics'
-import { Artwork, Empty, Tabs } from './ui'
+import { Artwork } from './ProofViewer'
+import { Empty, Tabs } from './ui'
 export function Status({ gate }: { gate?: Gate }) {
   const Icon =
     gate?.status === 'Pending'
@@ -117,7 +118,7 @@ const Card = memo(function Card({
         if (!e.currentTarget.contains(e.relatedTarget)) options(false)
       }}
     >
-      <button
+      <div
         data-late={!!late}
         className={'card ' + (selected ? 'selected' : '')}
         onClick={(e) => {
@@ -135,7 +136,7 @@ const Card = memo(function Card({
       >
         <div className="row">
           <Artwork project={p} proof={v} />
-          <div className="identity">
+          <button type="button" className="identity" aria-label={'Inspect '+p.title}>
             <strong>{p.title}</strong>
             <small className="sku">
               {p.sku}
@@ -155,7 +156,7 @@ const Card = memo(function Card({
                 </span>
               )}
             </small>
-          </div>
+          </button>
         </div>
         {p.items.length > 1 && (
           <small>
@@ -233,7 +234,7 @@ const Card = memo(function Card({
             </small>
           )}
         </div>
-      </button>
+      </div>
       <button
         className="quick"
         aria-label={'Actions for ' + p.title}
@@ -318,14 +319,14 @@ const ListRow = memo(function ListRow({
   const s = stage(p)
   const yourTurn = role === 'Marketing' && blocker?.gate.owner === 'Marketing'
   return (
-    <button
+    <div
       className={'card list-row ' + (isSelected ? 'selected' : '')}
       onClick={(e) => open(p, e.shiftKey)}
       onDoubleClick={() => open(p, true)}
     >
       <div className="row cell-project">
         <Artwork project={p} proof={v} />
-        <div className="identity">
+        <button type="button" className="identity" aria-label={'Inspect '+p.title}>
           <strong>{p.title}</strong>
           <small>
             {[
@@ -336,7 +337,7 @@ const ListRow = memo(function ListRow({
               .filter(Boolean)
               .join(' · ')}
           </small>
-        </div>
+        </button>
       </div>
       <div className="cell-stage">
         <span>{s}</span>
@@ -378,7 +379,7 @@ const ListRow = memo(function ListRow({
       <div className="cell-deadline">
         <small>{date(p.deadline, true)}</small>
       </div>
-    </button>
+    </div>
   )
 })
 

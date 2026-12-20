@@ -44,7 +44,8 @@ import {
   type Query,
   type Filter,
 } from './metrics'
-import { Artwork, Modal, icons } from './ui'
+import { Artwork } from './ProofViewer'
+import { Modal, icons } from './ui'
 import {
   activityRow,
   checkpointDetails,
@@ -261,14 +262,14 @@ function Task({
       className={'ac-task' + (flash ? ' ac-flash' : '')}
       style={tint(gate ? deptColors[gate.owner] : tones[4])}
     >
+      <div className="ac-project">
+        <Artwork project={p} proof={v} />
       <button
         type="button"
-        className="ac-project"
         onClick={() => inspect(p, false, idx)}
         aria-label={'Inspect ' + p.title}
         title={p.title + ' · ' + item.name}
       >
-        <Artwork project={p} proof={v} />
         <span>
           <b>{p.title}</b>
           <small>
@@ -279,6 +280,7 @@ function Task({
           </small>
         </span>
       </button>
+      </div>
       <button
         type="button"
         className="ac-next"

@@ -21,7 +21,7 @@ import {
 } from 'lucide-react'
 import { current, day, hour, type Project } from './domain'
 import type { Open } from './Board'
-import { Artwork } from './ui'
+import { Artwork } from './ProofViewer'
 import { date, dateInput } from './metrics'
 import {
   ageBands,
@@ -552,8 +552,9 @@ export default function Analytics({ projects, now, open, display }: Props) {
           <Blank />
         ) : (
           critical.slice(0, 3).map((r) => (
-            <button key={r.p.id} onClick={() => open(r.p, true)}>
+            <div className="risk-entry" key={r.p.id}>
               <Artwork project={r.p} proof={current(r.p.items[0])} />
+              <button onClick={() => open(r.p, true)}>
               <span>
                 {r.p.title}
                 <small>
@@ -566,7 +567,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
                   ? Math.ceil((now - r.due) / hour) + 'h late'
                   : 'Due soon'}
               </b>
-            </button>
+            </button></div>
           ))
         )}
       </div>

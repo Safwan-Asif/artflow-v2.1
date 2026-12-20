@@ -1,4 +1,3 @@
-import { SamplePack, samplePack } from './SamplePack'
 import { useEffect, useRef, type ReactNode } from 'react'
 import {
   Box,
@@ -19,9 +18,7 @@ import {
   LayoutGrid,
   type LucideIcon,
 } from 'lucide-react'
-import { ArtworkSlot } from './Botanical'
 import { motion } from 'motion/react'
-import { type Project, type Proof } from './domain'
 export const icons: Record<string, LucideIcon> = {
   'All projects': LayoutGrid,
   Labels: Tag,
@@ -88,41 +85,6 @@ export function Tabs<T extends string>({
 }
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>
-}
-export function Artwork({
-  project,
-  proof,
-  hero = false,
-}: {
-  project: Project
-  proof?: Proof
-  hero?: boolean
-}) {
-  const v = proof
-  return (
-    <div className={hero ? 'art hero' : 'art'}>
-      {samplePack(project, v) ? (
-        <SamplePack project={project} />
-      ) : v?.image && (hero || v.thumbnail) ? (
-        <img
-          loading="lazy"
-          src={'/api/files/' + v.file + (hero ? '' : '-thumb')}
-          alt={project.title}
-          onError={(e) => {
-            e.currentTarget.alt = 'Preview unavailable'
-          }}
-        />
-      ) : (
-        <div
-          className={'art-slot ' + project.category}
-          title="Artwork not yet attached"
-        >
-          <ArtworkSlot />
-          <Badge name={project.category} />
-        </div>
-      )}
-    </div>
-  )
 }
 export function Modal({
   children,
