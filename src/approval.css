@@ -1,0 +1,80 @@
+.detail .decision-row,
+.detail .handoff {
+  min-width: 0;
+  border-radius: 14px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  background: linear-gradient(120deg, #15e8990a, transparent);
+  overflow-wrap: anywhere;
+}
+.detail .decision-row .matrix {
+  padding: 0;
+  border: 0;
+}
+.decision-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.detail .decision-actions button,
+.detail .stage-link {
+  flex: 1;
+  min-height: 38px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--approved);
+  border: 1px solid color-mix(in srgb, currentColor 38%, transparent);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.detail .decision-actions button + button {
+  color: var(--rejected);
+}
+.detail .decision-actions button:hover {
+  border-color: currentColor;
+}
+.detail .decision-row form {
+  margin-top: 12px;
+  padding-bottom: 0;
+}
+.detail .decision-row a,
+.detail .decision-row > small {
+  display: block;
+  margin-top: 8px;
+}
+.detail .stage-link {
+  flex: none;
+  text-transform: capitalize;
+}
+.detail :is(input, fieldset, form, textarea) {
+  min-width: 0;
+  max-width: 100%;
+}
+.detail .decision-row form h3,
+.detail .handoff h3 {
+  margin: 0;
+}
+@media (max-width: 420px) {
+  .detail .handoff fieldset {
+    grid-template-columns: 1fr;
+  }
+}
+.detail .decision-row textarea {
+  border: 1px solid var(--border);
+  background: var(--raised);
+  border-radius: 10px;
+  color: inherit;
+  font: inherit;
+  padding: 10px;
+  min-height: 68px;
+  resize: vertical;
+}
+.detail .decision-row form label {
+  text-transform: none;
+}
+.detail .decision-row form .primary {
+  margin-top: 0;
+}
+.detail .handoff {
+  margin-block: 12px;
+}

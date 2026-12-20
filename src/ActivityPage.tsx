@@ -1,3 +1,4 @@
+import { workflowStart } from './domain.ts'
 import {
   useState,
   useEffect,
@@ -154,7 +155,7 @@ function sparkTimestamp(row: ActivityRow, cardIndex: number): number {
   if (cardIndex === 2) return due
   if (cardIndex === 3) return p.log.at(-1)?.at ?? p.registered
   if (cardIndex === 4) return p.closed ?? p.registered
-  return p.registered
+  return workflowStart(p)
 }
 
 const sparkLabels = [
@@ -341,7 +342,7 @@ function Task({
       </div>
       <div className="ac-age" tabIndex={0} aria-label={hint} data-tip={hint}>
         <b style={tint(ageColor)}>
-          {elapsed(p.closed ? p.closed - p.registered : age)}
+          {elapsed(p.closed ? p.closed - workflowStart(p) : age)}
         </b>
         <small>
           {gate ? 'Stage age' : p.closed ? 'Total time' : 'Project age'}

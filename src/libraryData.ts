@@ -183,6 +183,14 @@ export function catalog(records: RecordData[], projects: Project[]) {
       !row.journeys.some((j) => key(j.supplier) === key(row.supplier))
     )
       journey(row, row.supplier, '')
+    // Share only the signed artwork referenced by each supplier's linked proof.
+    const artworks = row.journeys.flatMap(j=>j.history).filter(h=>h.stage===0 && h.approved)
+    for (const j of row.journeys) {
+      const parents = new Set(j.history.map(h=>h.p.workflow?.previousId).filter(Boolean))
+      for (const artwork of artworks) {
+        if(parents.has(artwork.p.id) && !j.history.includes(artwork)) j.history.push(artwork)
+      }
+    }
     for (const j of row.journeys) j.history.sort((a, b) => b.at - a.at)
     row.journeys.sort(
       (a, b) => (b.history[0]?.at || 0) - (a.history[0]?.at || 0),

@@ -680,12 +680,15 @@ function Dashboard({
         p={selected}
         full={!inspector}
         initialProof={initialProof}
+        suppliers={data.library.filter(r=>r.kind==='supplier').map(r=>r.name)}
+        visit={id=>{const target=projects.find(row=>row.id===id);if(target)open(target,!inspector)}}
         user={user}
         now={now}
         close={close}
         expand={() => show('full')}
         save={async (c) => {
-          await save(c)
+          const updated = await save(c)
+          if (c.kind === 'create') open(updated,!inspector)
         }}
       />
     )

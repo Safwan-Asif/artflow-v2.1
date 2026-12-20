@@ -22,6 +22,9 @@ var departments = [
 ];
 var hour = 36e5;
 var day = 24 * hour;
+function workflowStart(p) {
+  return p.workflow?.historical ? p.received ?? p.registered : p.registered;
+}
 function current(item) {
   return item.versions.at(-1);
 }
@@ -55,13 +58,13 @@ function actions(p) {
           gate: {
             owner: "Design",
             status: "Pending",
-            start: p.registered,
+            start: workflowStart(p),
             due: p.deadline,
             reviewer: p.workflow.assignedApprovers?.Design?.userName || "Nazir Abbas"
           }
         });
       } else {
-        marketing(p.registered, item);
+        marketing(workflowStart(p), item);
       }
       continue;
     }
@@ -119,14 +122,25 @@ function apply(previous, c, operator, now = Date.now()) {
     const priority = meta?.priority === "Urgent" || meta?.priority === "High" ? meta.priority : "Normal";
     const slaHours = priority === "Urgent" ? 12 : priority === "High" ? 24 : 48;
     const received = value("received") ? time("received", 1) : now;
-    const deadline = value("deadline") ? time("deadline", now, Infinity) : now + slaHours * hour;
+    const historical = meta?.historical === true;
+    const deadline = value("deadline") ? time("deadline", historical ? received + 1 : now + 1, Infinity) : now + slaHours * hour;
     const id = crypto.randomUUID();
     const year = new Date(now + 3 * hour).getUTCFullYear();
     const refSeq = String(parseInt(id.slice(0, 4), 16) % 900 + 100);
     const referenceCode = meta?.referenceCode || `WF-${year}-${refSeq}`;
     const wfType = meta?.workflowType;
     const depts = (meta?.selectedReviewDepts?.length ? meta.selectedReviewDepts : c.owners ?? []).filter((o) => departments.includes(o));
-    if (wfType && wfType !== "artwork") {
+    const isParallelProof = !!wfType && (wfType !== "artwork" || meta?.designFirst !== true && (!!c.file || !!meta?.attachmentLink));
+    const reviewAt = historical && isParallelProof && value("review") ? time("review", received) : historical ? received : now;
+    if (isParallelProof) {
+      requireValid(
+        deadline > reviewAt,
+        "Deadline must follow the review request."
+      );
+      requireValid(
+        new Set(depts).size === depts.length,
+        "Duplicate review department."
+      );
       requireValid(depts.length > 0, "Select at least one review department");
     }
     const proofLabelMap = {
@@ -135,7 +149,6 @@ function apply(previous, c, operator, now = Date.now()) {
       cromalin: "Cromalin Proof",
       cylinder_proof: "Cylinder Proof"
     };
-    const isParallelProof = !!wfType && wfType !== "artwork";
     if (c.additionalFiles !== void 0) {
       requireValid(
         Array.isArray(c.additionalFiles) && c.additionalFiles.length <= 9 && (!c.additionalFiles.length || wfType && c.file) && c.additionalFiles.every(
@@ -161,7 +174,7 @@ function apply(previous, c, operator, now = Date.now()) {
         name,
         versions: isParallelProof ? [
           {
-            at: now,
+            at: received,
             type: proofLabelMap[wfType] + (meta?.proofSubtype ? ` (${meta.proofSubtype})` : ""),
             ...sharedFileId ? {
               file: sharedFileId,
@@ -170,8 +183,8 @@ function apply(previous, c, operator, now = Date.now()) {
             } : {},
             gates: depts.map((owner) => ({
               owner,
-              start: now,
-              due: now + slaHours * hour,
+              start: reviewAt,
+              due: deadline,
               status: "Pending",
               reviewer: meta?.assignedApprovers?.[owner]?.userName
             }))
@@ -181,6 +194,7 @@ function apply(previous, c, operator, now = Date.now()) {
       log: [],
       ...wfType ? {
         workflow: {
+          historical,
           workflowType: wfType,
           artworkSubtype: meta?.artworkSubtype,
           proofSubtype: meta?.proofSubtype,
@@ -213,11 +227,11 @@ function apply(previous, c, operator, now = Date.now()) {
       wfType ? `Project registered \xB7 ${referenceCode}` : "Project registered"
     );
     if (p2.sku) log(p2, `SKU registered \xB7 ${p2.sku}`);
-    if (wfType === "artwork") {
+    if (wfType === "artwork" && !isParallelProof) {
       const designer = meta?.assignedApprovers?.Design?.userName || "Nazir Abbas";
       log(p2, `Routed to Design Studio \xB7 ${designer}`);
     } else if (isParallelProof) {
-      log(p2, `Review requested \xB7 ${depts.join(", ")}`, now, 0, 1);
+      log(p2, `Review requested \xB7 ${depts.join(", ")}`, reviewAt, 0, 1);
     }
     if (p2.workflow?.remarks) {
       log(p2, `Briefing \xB7 ${p2.workflow.remarks}`);
@@ -251,10 +265,19 @@ function apply(previous, c, operator, now = Date.now()) {
       v?.correction?.start ?? p.received ?? p.registered
     );
     const start = time("review", 1, Infinity);
-    requireValid(start >= at, "Review requested cannot be before artwork received.");
-    requireValid(start <= now, "Review requested cannot be in the future (Qatar time).");
+    requireValid(
+      start >= at,
+      "Review requested cannot be before artwork received."
+    );
+    requireValid(
+      start <= now,
+      "Review requested cannot be in the future (Qatar time)."
+    );
     const due = time("due", 1, Infinity);
-    requireValid(due > start, "Review deadline must be after the review request.");
+    requireValid(
+      due > start,
+      "Review deadline must be after the review request."
+    );
     if (v?.correction) {
       v.correction.end = at;
       v.correction.status = "Approved";
@@ -270,7 +293,15 @@ function apply(previous, c, operator, now = Date.now()) {
       proof.image = c.file.startsWith("data:image/");
       proof.thumbnail = !!c.thumb;
     }
+    if (!v && !c.file && f.reuse === "on") {
+      requireValid(p.workflow?.attachmentId, "No captured file available.");
+      proof.file = p.workflow.attachmentId;
+      proof.image = /\.(jpe?g|png|webp)$/i.test(
+        p.workflow.attachmentFileName || ""
+      );
+    }
     item.versions.push(proof);
+    if (p.workflow) p.workflow.subStatus = "in_parallel_review";
     log(
       p,
       (v ? "Revision" : "Proof") + (c.file ? " uploaded" : " registered"),
@@ -299,6 +330,12 @@ function apply(previous, c, operator, now = Date.now()) {
     gate.status = f.status;
     gate.reviewer = required("reviewer");
     gate.operator = operator;
+    gate.comment = value("comment");
+    if (c.file)
+      gate.evidence = {
+        id: crypto.randomUUID(),
+        name: value("evidenceName") || "Decision attachment"
+      };
     log(
       p,
       gate.owner + " " + f.status.toLowerCase() + " \xB7 " + gate.reviewer + (value("comment") ? " \u2014 " + value("comment") : ""),
@@ -307,6 +344,7 @@ function apply(previous, c, operator, now = Date.now()) {
       item.versions.length
     );
     if (f.status === "Rejected") {
+      requireValid(gate.comment, "Enter a reason for declining this proof.");
       const owner = required("correction");
       requireValid(departments.includes(owner), "Invalid correction owner");
       const start = time("sent", at);
@@ -338,15 +376,420 @@ function apply(previous, c, operator, now = Date.now()) {
     log(p, "Final sign-off", p.signed);
   } else if (c.kind === "close" && p.signed && stage(p) === "Sign-off") {
     p.communicated = time("communicated", p.signed);
-    p.closed = now;
+    p.closed = p.workflow?.historical ? p.communicated : now;
     log(p, "Approval communicated to Procurement", p.communicated);
-    log(p, "Ticket closed");
+    log(p, "Ticket closed", p.closed);
   } else throw new Error("Invalid workflow transition");
   return p;
 }
 function displayVersion(p, local) {
   const start = Number(p.workflow?.stageVersion.match(/\d+/)?.[0]) || 1;
   return start + Math.max(0, local - 1);
+}
+
+// src/libraryData.ts
+var stages = ["Artwork", "Digital Proof", "Cromalin", "Cylinder Proof"];
+var types = [
+  "artwork",
+  "digital_proof",
+  "cromalin",
+  "cylinder_proof"
+];
+var key = (s) => s.trim().replace(/\s+/g, " ").toLowerCase();
+var productId = (company, sku) => "sku:" + key(sku);
+var recordId = (r) => r.kind === "product" ? productId(r.company, r.sku) : "supplier:" + key(r.name);
+function catalog(records, projects) {
+  const products = /* @__PURE__ */ new Map(), suppliers = /* @__PURE__ */ new Map();
+  function supplier(name) {
+    const id = key(name);
+    if (!suppliers.has(id))
+      suppliers.set(id, {
+        id,
+        kind: "supplier",
+        name,
+        contact: "",
+        email: "",
+        phone: "",
+        products: [],
+        projects: [],
+        last: 0
+      });
+    return suppliers.get(id);
+  }
+  function product(data) {
+    const id = recordId(data);
+    if (!products.has(id))
+      products.set(id, { ...data, id, journeys: [], last: 0 });
+    return products.get(id);
+  }
+  function journey(row, name, component) {
+    if (name) {
+      const s = supplier(name);
+      if (!s.products.includes(row)) s.products.push(row);
+    }
+    let j = row.journeys.find((j2) => key(j2.supplier) === key(name));
+    if (!j) {
+      j = { supplier: name, component: row.packaging || component, history: [] };
+      row.journeys.push(j);
+    }
+    return j;
+  }
+  for (const r of records) {
+    if (r.kind === "supplier") Object.assign(supplier(r.name), r);
+    else product(r);
+  }
+  for (const p of [...projects].sort((a, b) => b.registered - a.registered)) {
+    const name = p.supplier.trim();
+    const s = name ? supplier(name) : void 0;
+    if (s) {
+      s.projects.push(p);
+      s.last = Math.max(
+        s.last,
+        p.registered,
+        ...p.items.map((i) => i.versions.at(-1)?.at || 0)
+      );
+    }
+    if (!p.sku.trim()) continue;
+    const w = p.workflow;
+    const row = product({
+      kind: "product",
+      sku: p.sku,
+      company: p.company,
+      brand: p.brand,
+      title: p.title,
+      category: w?.productCategory || p.category,
+      subcategory: w?.subcategory || "",
+      pack: w?.packSize || "",
+      packaging: w?.packaging || "",
+      supplier: name
+    });
+    p.items.forEach((item, index) => {
+      const v = item.versions.at(-1);
+      const type = v?.type.toLowerCase() || "";
+      const stage2 = type.includes("cylinder") ? 3 : type.includes("cromalin") ? 2 : type.includes("digital") ? 1 : type.includes("artwork") ? 0 : w ? types.indexOf(w.workflowType) : 0;
+      const rejected = v?.gates.some((g) => g.status === "Rejected");
+      const approved = p.signed || p.closed;
+      const status = p.state || (approved ? "Approved" : rejected ? "Declined" : !v ? "Awaiting upload" : v.gates.some((g) => g.status === "Pending") ? "In review" : "Sign-off");
+      const number = displayVersion(p, item.versions.length);
+      journey(row, name, item.name).history.push({
+        p,
+        item: index,
+        stage: stage2,
+        number,
+        approved,
+        status,
+        at: v?.at || p.registered
+      });
+      row.last = Math.max(row.last, approved || 0);
+    });
+  }
+  for (const row of products.values()) {
+    if (row.supplier && !row.journeys.some((j) => key(j.supplier) === key(row.supplier)))
+      journey(row, row.supplier, "");
+    const artworks = row.journeys.flatMap((j) => j.history).filter((h) => h.stage === 0 && h.approved);
+    for (const j of row.journeys) {
+      const parents = new Set(j.history.map((h) => h.p.workflow?.previousId).filter(Boolean));
+      for (const artwork of artworks) {
+        if (parents.has(artwork.p.id) && !j.history.includes(artwork)) j.history.push(artwork);
+      }
+    }
+    for (const j of row.journeys) j.history.sort((a, b) => b.at - a.at);
+    row.journeys.sort(
+      (a, b) => (b.history[0]?.at || 0) - (a.history[0]?.at || 0)
+    );
+  }
+  return {
+    products: [...products.values()],
+    suppliers: [...suppliers.values()]
+  };
+}
+function validateRecord(input, directory) {
+  const field = (k, required = true) => {
+    const value = typeof input[k] === "string" ? input[k].trim().replace(/\s+/g, " ") : "";
+    requireValid(!required || value, "Please enter " + k);
+    requireValid(value.length <= 180, "Please shorten " + k);
+    return value;
+  };
+  if (input.kind === "supplier") {
+    const name = field("name"), email = field("email", false);
+    requireValid(
+      !directory.suppliers.some((s) => s.id === key(name)),
+      "This supplier already exists."
+    );
+    requireValid(
+      !email || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email),
+      "Enter a valid email address."
+    );
+    return {
+      kind: "supplier",
+      name,
+      email,
+      phone: field("phone", false),
+      contact: field("contact", false)
+    };
+  }
+  requireValid(input.kind === "product", "Unknown registration type");
+  const company = field("company"), sku = field("sku"), supplier = field("supplier", false);
+  requireValid(
+    !directory.products.some((p) => p.id === productId(company, sku)),
+    "This Itemcode already exists in the Library."
+  );
+  requireValid(
+    !supplier || directory.suppliers.some((s) => s.id === key(supplier)),
+    "Choose a registered supplier."
+  );
+  return {
+    kind: "product",
+    company,
+    sku,
+    supplier,
+    title: field("title"),
+    brand: field("brand"),
+    category: field("category"),
+    subcategory: field("subcategory"),
+    variant: field("variant", false),
+    pack: field("pack"),
+    packaging: field("packaging", false)
+  };
+}
+function sampleLibrary(now) {
+  const records = [], projects = [];
+  const names = [
+    "Panda Printing",
+    "EYG Printing",
+    "Pearl Packaging",
+    "Horizon Labels",
+    "Atlas Press",
+    "Orchid Flexo",
+    "Crescent Print",
+    "Falcon Packs",
+    "Vista Graphics",
+    "Palm Press",
+    "Al Noor Packaging"
+  ];
+  names.forEach(
+    (name, i) => records.push({
+      kind: "supplier",
+      name,
+      contact: [
+        "Farooq Ali",
+        "Maya Noor",
+        "Nadia Khan",
+        "Rami Said",
+        "Salma Yusuf",
+        "Amir Nasser",
+        "Layla Khan",
+        "Hana Aziz",
+        "Jamal Faris",
+        "Sana Said",
+        "Omar Sami"
+      ][i],
+      email: "proofs@" + key(name).replaceAll(" ", "") + ".example",
+      phone: "+974 0000 " + String(1100 + i)
+    })
+  );
+  const end = Math.floor(now / day) * day;
+  const groups = [
+    ["QFI", "Zain", "Edible Oil", "Corn Oil", "5L", "Jerry Can"],
+    ["QFI", "Zain", "Edible Oil", "Sunflower Oil", "3L", "Bottle"],
+    ["QFI", "Al Rai", "Edible Oil", "Palm Oil", "18L", "Tin"],
+    ["QFM", "QFM", "Flour", "Pizza Flour", "50kg", "Bag"],
+    ["QBake", "QBake", "Bakery", "Milk Bread", "400g", "Wrapper"],
+    ["Dandy", "Dandy", "Dairy", "Fresh Milk", "1L", "Carton"],
+    ["QFI", "Yara", "Edible Oil", "Palm Olein", "5L", "Jerry Can"],
+    ["QFM", "Harvest", "Grains", "Oat Flakes", "500g", "Pouch"],
+    ["QBake", "Daily", "Bakery", "Burger Buns", "6 pcs", "Wrapper"],
+    ["Dandy", "Oasis", "Juice", "Orange Juice", "1L", "Bottle"],
+    ["QFI", "Lulu", "Edible Oil", "Canola Oil", "2L", "Bottle"],
+    ["QFM", "Baker", "Flour", "Cake Flour", "1kg", "Bag"],
+    ["Dandy", "Meadow", "Dairy", "Yoghurt", "500g", "Tub"],
+    ["QBake", "Rise", "Bakery", "Flatbread", "5 pcs", "Wrapper"]
+  ];
+  for (let i = 0; i < 253; i++) {
+    const [company, brand, category, subcategory, pack, packaging] = groups[i % groups.length];
+    const sku = "FGFCR" + String(i + 13).padStart(3, "0"), title = brand + " " + subcategory + " " + pack + " \xD7 " + (4 + Math.floor(i / groups.length)) + " \xB7 " + packaging;
+    records.push({
+      kind: "product",
+      company,
+      brand,
+      category,
+      subcategory,
+      pack,
+      packaging,
+      sku,
+      title,
+      supplier: ""
+    });
+    for (let j = 0; j < (i % 3 === 0 ? 2 : 1); j++) {
+      const supplier = names[(i + j) % names.length];
+      const active = j === 1 && i % 2 === 0 || i % 7 === 2;
+      const count2 = active ? 2 + i % 3 : 4;
+      for (let k = 0; k < count2; k++) {
+        const open = active && k === count2 - 1;
+        const declined = open && i % 7 === 2;
+        const at = end - (i % 90 + (count2 - 1 - k) * 5 + (j ? 1 : 2)) * day;
+        const n = i === 0 ? [3, 2, 1, 1][k] : 1 + Number((i * 7 + k * 11 + j) % 41 < 2 + (i + j) % 11);
+        const versions = Array.from({ length: n }, (_, v) => {
+          const start = at - (n - v - 1) * day;
+          const status = v < n - 1 || declined ? "Rejected" : open ? "Pending" : "Approved";
+          return {
+            sample: "current",
+            type: stages[k],
+            at: start,
+            gates: [
+              {
+                owner: "Quality",
+                start,
+                due: start + 2 * day,
+                status,
+                ...status === "Pending" ? {} : { reviewer: "Maya Noor", end: start + hour }
+              }
+            ]
+          };
+        });
+        const registered = versions[0].at;
+        projects.push({
+          id: "DEMO-" + (1e4 + i * 10 + j * 4 + k),
+          category: "Labels",
+          company,
+          brand,
+          title,
+          sku,
+          supplier,
+          registered,
+          deadline: at + 2 * day,
+          urgent: false,
+          closed: open ? void 0 : at + 3 * hour,
+          signed: open ? void 0 : at + 2 * hour,
+          items: [{ name: packaging, versions }],
+          log: versions.flatMap((v, index) => {
+            const gate = v.gates[0];
+            const entry = {
+              at: v.at,
+              recorded: v.at,
+              item: 0,
+              version: index + 1,
+              operator: "Demo Marketing",
+              label: "Review requested \xB7 Quality"
+            };
+            return gate.end ? [
+              entry,
+              {
+                ...entry,
+                at: gate.end,
+                recorded: gate.end,
+                label: "Quality " + gate.status.toLowerCase() + " \xB7 Maya Noor" + (gate.status === "Rejected" ? " \u2014 Check print alignment" : "")
+              }
+            ] : [entry];
+          })
+        });
+      }
+    }
+  }
+  return { records, projects };
+}
+
+// src/progression.ts
+function nextProof(p) {
+  const w = p.workflow;
+  if (!w || !p.signed || p.state || p.category !== "Labels" || !p.sku) return;
+  const index = types.indexOf(w.workflowType) + 1;
+  if (index < 1 || index >= types.length) return;
+  return { type: types[index], label: stages[index] };
+}
+function advance(previous, c, operator, now = Date.now()) {
+  const next = nextProof(previous);
+  requireValid(
+    next && previous.workflow && previous.signed && c.kind === "create" && c.id === previous.id,
+    "Sign off the previous stage first."
+  );
+  requireValid(
+    c.revision === previous.log.length,
+    "Project changed. Refresh before continuing."
+  );
+  const w = previous.workflow;
+  const supplier = (w.workflowType === "artwork" ? c.fields.supplier : previous.supplier || c.fields.supplier)?.trim();
+  requireValid(supplier && supplier.length <= 200, "Enter a supplier.");
+  requireValid(
+    !w.nextStages?.some((s) => key(s.supplier) === key(supplier)),
+    "This supplier already has a linked proof."
+  );
+  requireValid(
+    c.file || c.meta?.attachmentLink,
+    "Attach the new proof or provide an HTTPS link."
+  );
+  const parent = previous.closed ? structuredClone(previous) : apply(
+    previous,
+    {
+      kind: "close",
+      revision: c.revision,
+      fields: { communicated: c.fields.communicated }
+    },
+    operator,
+    now
+  );
+  const version = Math.max(
+    ...previous.items.map((i) => displayVersion(previous, i.versions.length))
+  );
+  const child = apply(
+    void 0,
+    {
+      kind: "create",
+      file: c.file,
+      thumb: c.thumb,
+      owners: c.owners,
+      fields: {
+        title: previous.title,
+        category: previous.category,
+        brand: previous.brand,
+        company: previous.company,
+        sku: previous.sku,
+        supplier,
+        packaging: w.packaging || "",
+        subcategory: w.subcategory || "",
+        deliverables: previous.items.map((i) => i.name).join(","),
+        received: c.fields.received,
+        review: c.fields.review,
+        deadline: c.fields.deadline
+      },
+      meta: {
+        workflowType: next.type,
+        historical: c.meta?.historical === true,
+        stageVersion: "v." + version,
+        productCategory: w.productCategory,
+        packSize: w.packSize,
+        artworkChannel: w.artworkChannel,
+        priority: w.priority,
+        proofSubtype: "New",
+        attachmentFileName: c.meta?.attachmentFileName,
+        attachmentLink: c.meta?.attachmentLink
+      }
+    },
+    operator,
+    now
+  );
+  requireValid(
+    child.received && child.received >= (parent.communicated ?? previous.signed),
+    "Proof receipt must follow sign-off and communication to Procurement."
+  );
+  child.workflow.previousId = previous.id;
+  parent.workflow.nextStages = [
+    ...w.nextStages || [],
+    { id: child.id, supplier, type: next.type }
+  ];
+  parent.log.push({
+    at: child.received,
+    recorded: now,
+    operator,
+    label: next.label + " started \xB7 " + supplier
+  });
+  child.log.push({
+    at: child.received,
+    recorded: now,
+    operator,
+    label: "Continued from " + w.referenceCode
+  });
+  return { parent, child };
 }
 
 // src/metrics.ts
@@ -595,303 +1038,6 @@ function databaseUri(input) {
 import { X509Certificate } from "node:crypto";
 import tls from "node:tls";
 import { Pool } from "pg";
-
-// src/libraryData.ts
-var stages = ["Artwork", "Digital Proof", "Cromalin", "Cylinder Proof"];
-var types = [
-  "artwork",
-  "digital_proof",
-  "cromalin",
-  "cylinder_proof"
-];
-var key = (s) => s.trim().replace(/\s+/g, " ").toLowerCase();
-var productId = (company, sku) => "sku:" + key(sku);
-var recordId = (r) => r.kind === "product" ? productId(r.company, r.sku) : "supplier:" + key(r.name);
-function catalog(records, projects) {
-  const products = /* @__PURE__ */ new Map(), suppliers = /* @__PURE__ */ new Map();
-  function supplier(name) {
-    const id = key(name);
-    if (!suppliers.has(id))
-      suppliers.set(id, {
-        id,
-        kind: "supplier",
-        name,
-        contact: "",
-        email: "",
-        phone: "",
-        products: [],
-        projects: [],
-        last: 0
-      });
-    return suppliers.get(id);
-  }
-  function product(data) {
-    const id = recordId(data);
-    if (!products.has(id))
-      products.set(id, { ...data, id, journeys: [], last: 0 });
-    return products.get(id);
-  }
-  function journey(row, name, component) {
-    if (name) {
-      const s = supplier(name);
-      if (!s.products.includes(row)) s.products.push(row);
-    }
-    let j = row.journeys.find((j2) => key(j2.supplier) === key(name));
-    if (!j) {
-      j = { supplier: name, component: row.packaging || component, history: [] };
-      row.journeys.push(j);
-    }
-    return j;
-  }
-  for (const r of records) {
-    if (r.kind === "supplier") Object.assign(supplier(r.name), r);
-    else product(r);
-  }
-  for (const p of [...projects].sort((a, b) => b.registered - a.registered)) {
-    const name = p.supplier.trim();
-    const s = name ? supplier(name) : void 0;
-    if (s) {
-      s.projects.push(p);
-      s.last = Math.max(
-        s.last,
-        p.registered,
-        ...p.items.map((i) => i.versions.at(-1)?.at || 0)
-      );
-    }
-    if (!p.sku.trim()) continue;
-    const w = p.workflow;
-    const row = product({
-      kind: "product",
-      sku: p.sku,
-      company: p.company,
-      brand: p.brand,
-      title: p.title,
-      category: w?.productCategory || p.category,
-      subcategory: w?.subcategory || "",
-      pack: w?.packSize || "",
-      packaging: w?.packaging || "",
-      supplier: name
-    });
-    p.items.forEach((item, index) => {
-      const v = item.versions.at(-1);
-      const type = v?.type.toLowerCase() || "";
-      const stage2 = type.includes("cylinder") ? 3 : type.includes("cromalin") ? 2 : type.includes("digital") ? 1 : type.includes("artwork") ? 0 : w ? types.indexOf(w.workflowType) : 0;
-      const rejected = v?.gates.some((g) => g.status === "Rejected");
-      const approved = p.signed || p.closed;
-      const status = p.state || (approved ? "Approved" : rejected ? "Declined" : !v ? "Awaiting upload" : v.gates.some((g) => g.status === "Pending") ? "In review" : "Sign-off");
-      const number = displayVersion(p, item.versions.length);
-      journey(row, name, item.name).history.push({
-        p,
-        item: index,
-        stage: stage2,
-        number,
-        approved,
-        status,
-        at: v?.at || p.registered
-      });
-      row.last = Math.max(row.last, approved || 0);
-    });
-  }
-  for (const row of products.values()) {
-    if (row.supplier && !row.journeys.some((j) => key(j.supplier) === key(row.supplier)))
-      journey(row, row.supplier, "");
-    for (const j of row.journeys) j.history.sort((a, b) => b.at - a.at);
-    row.journeys.sort(
-      (a, b) => (b.history[0]?.at || 0) - (a.history[0]?.at || 0)
-    );
-  }
-  return {
-    products: [...products.values()],
-    suppliers: [...suppliers.values()]
-  };
-}
-function validateRecord(input, directory) {
-  const field = (k, required = true) => {
-    const value = typeof input[k] === "string" ? input[k].trim().replace(/\s+/g, " ") : "";
-    requireValid(!required || value, "Please enter " + k);
-    requireValid(value.length <= 180, "Please shorten " + k);
-    return value;
-  };
-  if (input.kind === "supplier") {
-    const name = field("name"), email = field("email", false);
-    requireValid(
-      !directory.suppliers.some((s) => s.id === key(name)),
-      "This supplier already exists."
-    );
-    requireValid(
-      !email || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email),
-      "Enter a valid email address."
-    );
-    return {
-      kind: "supplier",
-      name,
-      email,
-      phone: field("phone", false),
-      contact: field("contact", false)
-    };
-  }
-  requireValid(input.kind === "product", "Unknown registration type");
-  const company = field("company"), sku = field("sku"), supplier = field("supplier", false);
-  requireValid(
-    !directory.products.some((p) => p.id === productId(company, sku)),
-    "This Itemcode already exists in the Library."
-  );
-  requireValid(
-    !supplier || directory.suppliers.some((s) => s.id === key(supplier)),
-    "Choose a registered supplier."
-  );
-  return {
-    kind: "product",
-    company,
-    sku,
-    supplier,
-    title: field("title"),
-    brand: field("brand"),
-    category: field("category"),
-    subcategory: field("subcategory"),
-    variant: field("variant", false),
-    pack: field("pack"),
-    packaging: field("packaging", false)
-  };
-}
-function sampleLibrary(now) {
-  const records = [], projects = [];
-  const names = [
-    "Panda Printing",
-    "EYG Printing",
-    "Pearl Packaging",
-    "Horizon Labels",
-    "Atlas Press",
-    "Orchid Flexo",
-    "Crescent Print",
-    "Falcon Packs",
-    "Vista Graphics",
-    "Palm Press",
-    "Al Noor Packaging"
-  ];
-  names.forEach(
-    (name, i) => records.push({
-      kind: "supplier",
-      name,
-      contact: [
-        "Farooq Ali",
-        "Maya Noor",
-        "Nadia Khan",
-        "Rami Said",
-        "Salma Yusuf",
-        "Amir Nasser",
-        "Layla Khan",
-        "Hana Aziz",
-        "Jamal Faris",
-        "Sana Said",
-        "Omar Sami"
-      ][i],
-      email: "proofs@" + key(name).replaceAll(" ", "") + ".example",
-      phone: "+974 0000 " + String(1100 + i)
-    })
-  );
-  const end = Math.floor(now / day) * day;
-  const groups = [
-    ["QFI", "Zain", "Edible Oil", "Corn Oil", "5L", "Jerry Can"],
-    ["QFI", "Zain", "Edible Oil", "Sunflower Oil", "3L", "Bottle"],
-    ["QFI", "Al Rai", "Edible Oil", "Palm Oil", "18L", "Tin"],
-    ["QFM", "QFM", "Flour", "Pizza Flour", "50kg", "Bag"],
-    ["QBake", "QBake", "Bakery", "Milk Bread", "400g", "Wrapper"],
-    ["Dandy", "Dandy", "Dairy", "Fresh Milk", "1L", "Carton"],
-    ["QFI", "Yara", "Edible Oil", "Palm Olein", "5L", "Jerry Can"],
-    ["QFM", "Harvest", "Grains", "Oat Flakes", "500g", "Pouch"],
-    ["QBake", "Daily", "Bakery", "Burger Buns", "6 pcs", "Wrapper"],
-    ["Dandy", "Oasis", "Juice", "Orange Juice", "1L", "Bottle"],
-    ["QFI", "Lulu", "Edible Oil", "Canola Oil", "2L", "Bottle"],
-    ["QFM", "Baker", "Flour", "Cake Flour", "1kg", "Bag"],
-    ["Dandy", "Meadow", "Dairy", "Yoghurt", "500g", "Tub"],
-    ["QBake", "Rise", "Bakery", "Flatbread", "5 pcs", "Wrapper"]
-  ];
-  for (let i = 0; i < 253; i++) {
-    const [company, brand, category, subcategory, pack, packaging] = groups[i % groups.length];
-    const sku = "FGFCR" + String(i + 13).padStart(3, "0"), title = brand + " " + subcategory + " " + pack + " \xD7 " + (4 + Math.floor(i / groups.length)) + " \xB7 " + packaging;
-    records.push({
-      kind: "product",
-      company,
-      brand,
-      category,
-      subcategory,
-      pack,
-      packaging,
-      sku,
-      title,
-      supplier: ""
-    });
-    for (let j = 0; j < (i % 3 === 0 ? 2 : 1); j++) {
-      const supplier = names[(i + j) % names.length];
-      const active = j === 1 && i % 2 === 0 || i % 7 === 2;
-      const count2 = active ? 2 + i % 3 : 4;
-      for (let k = 0; k < count2; k++) {
-        const open = active && k === count2 - 1;
-        const declined = open && i % 7 === 2;
-        const at = end - (i % 90 + (count2 - 1 - k) * 5 + (j ? 1 : 2)) * day;
-        const n = i === 0 ? [3, 2, 1, 1][k] : 1 + Number((i * 7 + k * 11 + j) % 41 < 2 + (i + j) % 11);
-        const versions = Array.from({ length: n }, (_, v) => {
-          const start = at - (n - v - 1) * day;
-          const status = v < n - 1 || declined ? "Rejected" : open ? "Pending" : "Approved";
-          return {
-            sample: "current",
-            type: stages[k],
-            at: start,
-            gates: [
-              {
-                owner: "Quality",
-                start,
-                due: start + 2 * day,
-                status,
-                ...status === "Pending" ? {} : { reviewer: "Maya Noor", end: start + hour }
-              }
-            ]
-          };
-        });
-        const registered = versions[0].at;
-        projects.push({
-          id: "DEMO-" + (1e4 + i * 10 + j * 4 + k),
-          category: "Labels",
-          company,
-          brand,
-          title,
-          sku,
-          supplier,
-          registered,
-          deadline: at + 2 * day,
-          urgent: false,
-          closed: open ? void 0 : at + 3 * hour,
-          signed: open ? void 0 : at + 2 * hour,
-          items: [{ name: packaging, versions }],
-          log: versions.flatMap((v, index) => {
-            const gate = v.gates[0];
-            const entry = {
-              at: v.at,
-              recorded: v.at,
-              item: 0,
-              version: index + 1,
-              operator: "Demo Marketing",
-              label: "Review requested \xB7 Quality"
-            };
-            return gate.end ? [
-              entry,
-              {
-                ...entry,
-                at: gate.end,
-                recorded: gate.end,
-                label: "Quality " + gate.status.toLowerCase() + " \xB7 Maya Noor" + (gate.status === "Rejected" ? " \u2014 Check print alignment" : "")
-              }
-            ] : [entry];
-          })
-        });
-      }
-    }
-  }
-  return { records, projects };
-}
-
-// server/postgres.ts
 function connectionOptions(input, ca = process.env.ARTFLOW_DATABASE_CA) {
   const connectionString = databaseUri(input);
   if (!ca?.trim()) return { connectionString };
@@ -2477,7 +2623,14 @@ async function createApp(options = {}) {
           }
           const c = req.body;
           const existing = c.id ? await tx.getProject(c.id) : void 0;
-          const p = apply(existing, c, res.locals.user.name);
+          if (c.kind === "create" && c.id) requireValid(existing, "Previous stage unavailable");
+          const linked = c.kind === "create" && c.id ? advance(existing, c, res.locals.user.name) : void 0;
+          const p = linked?.child ?? apply(existing, c, res.locals.user.name);
+          if (c.kind === "decision" && c.file) {
+            const gate = current(p.items[c.item ?? 0])?.gates.find((g) => g.owner === c.fields.owner);
+            requireValid(gate?.evidence, "Decision attachment missing");
+            await storeFile(tx, gate.evidence.id, c.file);
+          }
           if (c.kind === "create" && p.workflow && p.category === "Labels") {
             requireValid(p.sku.trim(), "Enter an Itemcode for Labels.");
           }
@@ -2493,6 +2646,7 @@ async function createApp(options = {}) {
             }
             if (c.thumb) await storeFile(tx, id + "-thumb", c.thumb, true);
           }
+          if (linked) await tx.saveProject(linked.parent);
           await tx.saveProject(p);
           return p;
         });

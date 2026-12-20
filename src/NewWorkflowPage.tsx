@@ -66,6 +66,9 @@ import './newWorkflow.css'
 const DRAFT_KEY = 'artflow_new_workflow_draft_v2'
 
 type DraftState = {
+  historical?: boolean
+  designFirst?: boolean
+  reviewAt?: string
   request: string
   title: string
   workflowType: WorkflowType
@@ -131,7 +134,7 @@ function loadDraft(now: number, draftKey: string): DraftState {
       ...parsed,
       receivedAt: parsed.receivedAt || base.receivedAt,
       deadlineAt:
-        Number.isFinite(deadlineMs) && deadlineMs > now + 5 * 60_000
+        Number.isFinite(deadlineMs) && (parsed.historical || deadlineMs > now + 5 * 60_000)
           ? parsed.deadlineAt!
           : base.deadlineAt,
       selectedDepts:
@@ -313,6 +316,8 @@ export function NewWorkflowPage({
   const [step, setStep] = useState(0)
   const [media, setMedia] = useState<File[]>([])
   const file = media[0]
+  const hasArtwork = form.workflowType === 'artwork' && !!(file || form.attachmentLink.trim())
+  const awaitingDesign = form.workflowType === 'artwork' && (!hasArtwork || form.designFirst)
   const [notice, setNotice] = useState('')
   const [recording, setRecording] = useState(false)
   const [extracting, setExtracting] = useState(false)
@@ -1010,7 +1015,7 @@ export function NewWorkflowPage({
       setError('Enter or select a brand.')
       return
     }
-    if (form.workflowType !== 'artwork' && form.selectedDepts.length === 0) {
+    if (!awaitingDesign && form.selectedDepts.length === 0) {
       setError('Select at least one review department for this proof.')
       return
     }
@@ -1044,7 +1049,17 @@ export function NewWorkflowPage({
           ? `${form.packSize.trim()} Artwork`
           : 'Master artwork')
 
-      if (!Number.isFinite(parsedDueMs) || parsedDueMs <= Date.now()) {
+      const received = Date.parse(form.receivedAt + '+03:00')
+      const review = form.historical && !awaitingDesign && form.reviewAt ? Date.parse(form.reviewAt + '+03:00') : received
+      if (!Number.isFinite(received) || received > Date.now()) {
+        setError('Choose a received date up to now in Qatar time.')
+        return
+      }
+      if (!Number.isFinite(review) || review < received || review > Date.now() || parsedDueMs <= review) {
+        setError('Review must start on or after receipt, no later than now and before the deadline.')
+        return
+      }
+      if (!Number.isFinite(parsedDueMs) || (!form.historical && parsedDueMs <= Date.now())) {
         setError('Choose a future deadline in Qatar time.')
         return
       }
@@ -1064,6 +1079,7 @@ export function NewWorkflowPage({
           packSize: form.packSize.trim(),
           productCategory: form.productCategory.trim(),
           received: form.receivedAt,
+          review: form.reviewAt || form.receivedAt,
           deadline: form.deadlineAt,
           remarks: form.remarks.trim(),
           urgent:
@@ -1078,6 +1094,8 @@ export function NewWorkflowPage({
           })),
         ),
         meta: {
+          historical: !!form.historical,
+          designFirst: !!form.designFirst,
           workflowType: form.workflowType,
           artworkSubtype:
             form.workflowType === 'artwork' ? form.artworkSubtype : undefined,
@@ -1112,7 +1130,7 @@ export function NewWorkflowPage({
     ? date(parsedDueMs, true)
     : `${prioritySlaHours(form.priority)}h`
   const routeText =
-    form.workflowType === 'artwork'
+    awaitingDesign
       ? `Design Studio · ${form.approvers.Design?.userName || 'Nazir Abbas'}`
       : form.selectedDepts.length
         ? form.selectedDepts.join(', ')
@@ -1545,7 +1563,7 @@ export function NewWorkflowPage({
                   })}
                 </div>
                 <span className="nw-field-hint">
-                  {activeType.hint} · {activeType.routeLabel}
+                  {activeType.hint} · {hasArtwork && !awaitingDesign ? 'Starts department review' : activeType.routeLabel}
                 </span>
               </div>
 
@@ -1854,6 +1872,14 @@ export function NewWorkflowPage({
             </div>
             <div className="nw-card-body">
               <div className="nw-field">
+                <span className="nw-label">Workflow timing · Qatar</span>
+                <div className="nw-segmented" style={{gridTemplateColumns:'1fr 1fr'}}>
+                  {[false,true].map(historical=><button key={String(historical)} type="button" className={!!form.historical===historical?'active':''} aria-pressed={!!form.historical===historical} onClick={()=>updateField('historical',historical)}>{historical?'Historical':'Live'}</button>)}
+                </div>
+                {hasArtwork && <label><input type="checkbox" checked={!!form.designFirst} onChange={e=>updateField('designFirst',e.target.checked)} /> Attachment is a brief only · wait for Design</label>}
+                <small>{awaitingDesign?'Review starts when Design supplies the artwork.':form.historical?'Enter the original review dates, including past deadlines.':'Selected departments will start review on launch.'}</small>
+              </div>
+              <div className="nw-field">
                 <span className="nw-label">Priority &amp; SLA</span>
                 <div className="nw-segmented nw-segmented-3">
                   {(['Normal', 'High', 'Urgent'] as PriorityLevel[]).map(
@@ -1897,9 +1923,13 @@ export function NewWorkflowPage({
                 </div>
               </div>
 
+              {form.historical && !awaitingDesign && <div className="nw-field">
+                <label htmlFor="nw-review-time">Review requested</label>
+                <input id="nw-review-time" type="datetime-local" step="1" value={form.reviewAt || form.receivedAt} onChange={e=>updateField('reviewAt',e.target.value)} />
+              </div>}
               <div className="nw-field">
                 <span className="nw-label">
-                  {form.workflowType === 'artwork'
+                  {awaitingDesign
                     ? 'Review departments (after Design upload)'
                     : 'Parallel review departments'}
                 </span>

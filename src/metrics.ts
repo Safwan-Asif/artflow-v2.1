@@ -1,3 +1,4 @@
+import { workflowStart } from './domain.ts'
 import {
   actions,
   day,
@@ -220,7 +221,7 @@ export function turnaround(p: Project, now: number) {
 }
 export function stats(rows: Project[], now: number, age = false) {
   const nums = rows
-    .map((p) => (age ? (now - p.registered) / day : turnaround(p, now)))
+    .map((p) => (age ? (now - workflowStart(p)) / day : turnaround(p, now)))
     .filter((n): n is number => n !== undefined && Number.isFinite(n) && n >= 0)
     .sort((a, b) => a - b)
   const mid = Math.floor(nums.length / 2)
@@ -270,8 +271,8 @@ export function ages(active: Project[], now: number) {
     previous: [] as Project[],
     rows: active.filter(
       (p) =>
-        now - p.registered >= n * day &&
-        now - p.registered < (limits[i + 1] ?? Infinity) * day,
+        now - workflowStart(p) >= n * day &&
+        now - workflowStart(p) < (limits[i + 1] ?? Infinity) * day,
     ),
   }))
 }

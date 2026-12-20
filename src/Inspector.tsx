@@ -1,3 +1,5 @@
+import { Handoff } from './Handoff'
+import './approval.css'
 import { ProofViewer } from './ProofViewer'
 import { useState, useEffect } from 'react'
 import {
@@ -12,6 +14,7 @@ import {
   actions,
   stage,
   type Project,
+  type Owner,
   type User,
   type Proof,
 } from './domain'
@@ -32,7 +35,8 @@ function Journey({
     start = p.received ?? p.registered
   const total = end - start
   const intervals: [string, number, number][] = []
-  if (p.received) intervals.push(['Registration', p.received, p.registered])
+  if (p.received && !p.workflow?.historical)
+    intervals.push(['Registration', p.received, p.registered])
   if (proof) {
     if (
       p.items.some((item) => item.versions[0] === proof) &&
@@ -113,6 +117,8 @@ function Journey({
 }
 export function Inspector({
   initialProof,
+  visit,
+  suppliers,
   p,
   now,
   user,
@@ -128,6 +134,8 @@ export function Inspector({
   expand: () => void
   close: () => void
   initialProof?: { item?: number; version?: number }
+  visit: (id: string) => void
+  suppliers: string[]
   save: Save
 }) {
   const pending = actions(p)
@@ -150,6 +158,18 @@ export function Inspector({
   const proof = item.versions[number - 1]
   const blocker = pending.find((a) => a.item === item) ?? pending[0]
   const gates = proof?.gates ?? []
+  const [choice, pick] = useState<{
+    owner: Owner
+    declined: boolean
+    idx: number
+    revision: number
+  } | null>(null)
+  const canEdit =
+    user.role === 'Marketing' &&
+    !p.closed &&
+    !p.state &&
+    number === item.versions.length
+  const w = p.workflow
   return (
     <Modal
       title={full ? 'Project details' : 'Project inspector'}
@@ -167,12 +187,25 @@ export function Inspector({
             index={number - 1}
           />
           <h2>{p.title}</h2>
-          {!full && (
-            <small className="proof-caption">
-              {item.name}
-              {proof && ' · ' + proof.type + ' v' + displayVersion(p, number)}
-            </small>
+          {w?.historical && <small>Historical workflow</small>}
+          {w?.previousId && (
+            <button className="stage-link" onClick={() => visit(w.previousId!)}>
+              ← View previous approval
+            </button>
           )}
+          {w?.nextStages?.map((link) => (
+            <button
+              className="stage-link"
+              key={link.id}
+              onClick={() => visit(link.id)}
+            >
+              {link.supplier} · {link.type.replaceAll('_', ' ')} →
+            </button>
+          ))}
+          <small className="proof-caption">
+            {item.name}
+            {proof && ' · ' + proof.type + ' v' + displayVersion(p, number)}
+          </small>
           {full && (
             <>
               <small>
@@ -236,6 +269,18 @@ export function Inspector({
               Open original
             </a>
           ) : null}
+          {proof?.file && (
+            <a
+              href={'/api/files/' + proof.file}
+              download={
+                proof.file === w?.attachmentId
+                  ? w?.attachmentFileName || true
+                  : true
+              }
+            >
+              Download proof
+            </a>
+          )}
           {p.workflow?.attachmentId &&
             p.workflow.attachmentId !== proof?.file && (
               <a
@@ -247,9 +292,15 @@ export function Inspector({
                 {p.workflow.attachmentFileName || 'Open workflow attachment'}
               </a>
             )}
-          {p.workflow?.additionalAttachments?.map(({id,name}) => (
-            <a key={id} href={'/api/files/' + id} target="_blank" rel="noreferrer">
-              <FileText size={16} />{name}
+          {p.workflow?.additionalAttachments?.map(({ id, name }) => (
+            <a
+              key={id}
+              href={'/api/files/' + id}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <FileText size={16} />
+              {name}
             </a>
           ))}
           {p.workflow?.attachmentLink?.startsWith('https://') ? (
@@ -290,32 +341,88 @@ export function Inspector({
           <h3>{full ? 'Approval matrix' : 'Approvals'}</h3>
           {!proof && <small>No reviews requested</small>}
           {gates.map((g) => (
-            <div className="matrix" key={g.owner}>
-              <Badge name={g.owner} />
-              {g.owner}
-              <Status gate={g} />
-              <div
-                className={g.status}
-                title={[
-                  g.reviewer ||
-                    p.workflow?.assignedApprovers?.[g.owner]?.userName,
-                  g.end ? date(g.end) : 'Due ' + date(g.due),
-                  g.operator,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              >
-                {g.status}
-                <small>{g.end ? date(g.end) : 'Due ' + date(g.due)}</small>
-                {(g.reviewer ||
-                  p.workflow?.assignedApprovers?.[g.owner]?.userName) && (
-                  <small>
-                    {g.reviewer
-                      ? `${g.reviewer} · recorded by ${g.operator}`
-                      : `Assigned · ${p.workflow?.assignedApprovers?.[g.owner]?.userName}`}
-                  </small>
-                )}
+            <div className="decision-row" key={g.owner}>
+              <div className="matrix">
+                <Badge name={g.owner} />
+                {g.owner}
+                <Status gate={g} />
+                <div
+                  className={g.status}
+                  title={[
+                    g.reviewer ||
+                      p.workflow?.assignedApprovers?.[g.owner]?.userName,
+                    g.end ? date(g.end) : 'Due ' + date(g.due),
+                    g.operator,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                >
+                  {g.status}
+                  <small>{g.end ? date(g.end) : 'Due ' + date(g.due)}</small>
+                  {(g.reviewer ||
+                    p.workflow?.assignedApprovers?.[g.owner]?.userName) && (
+                    <small>
+                      {g.operator && g.reviewer
+                        ? `${g.reviewer} · recorded by ${g.operator}`
+                        : `Assigned · ${g.reviewer || p.workflow?.assignedApprovers?.[g.owner]?.userName}`}
+                    </small>
+                  )}
+                </div>
               </div>
+              {g.comment && <small>{g.comment}</small>}
+              {g.evidence && (
+                <a
+                  href={'/api/files/' + g.evidence.id}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {g.evidence.name}
+                </a>
+              )}
+              {canEdit &&
+                g.status === 'Pending' &&
+                (choice?.owner === g.owner &&
+                choice.idx === idx &&
+                choice.revision === p.log.length ? (
+                  <Workflow
+                    key={idx + g.owner + p.log.length}
+                    p={p}
+                    item={idx}
+                    decision={{ ...choice, cancel: () => pick(null) }}
+                    save={async (c) => {
+                      await save(c)
+                      pick(null)
+                      notify(g.owner + ' · ' + c.fields.status)
+                    }}
+                  />
+                ) : (
+                  <div className="decision-actions">
+                    {[false, true].map((declined) => (
+                      <button
+                        key={String(declined)}
+                        type="button"
+                        aria-label={
+                          (declined ? 'Decline ' : 'Approve ') + g.owner
+                        }
+                        disabled={
+                          !!choice &&
+                          choice.idx === idx &&
+                          choice.revision === p.log.length
+                        }
+                        onClick={() =>
+                          pick({
+                            owner: g.owner,
+                            declined,
+                            idx,
+                            revision: p.log.length,
+                          })
+                        }
+                      >
+                        {declined ? 'Decline' : 'Approve'}
+                      </button>
+                    ))}
+                  </div>
+                ))}
             </div>
           ))}
           {full && (
@@ -343,6 +450,16 @@ export function Inspector({
           )}
         </div>
         <div>
+          {user.role === 'Marketing' &&
+            number === item.versions.length &&
+            p.signed && (
+              <Handoff
+                key={p.id + p.log.length}
+                p={p}
+                save={save}
+                suppliers={suppliers}
+              />
+            )}
           {full && <Journey p={p} proof={proof} now={now} />}
           {user.role === 'Marketing' && number === item.versions.length && (
             <Workflow
@@ -351,6 +468,7 @@ export function Inspector({
               item={idx}
               save={async (command) => {
                 const saved = await save(command)
+                if (command.kind === 'upload') choose(-1)
                 notify(
                   command.kind === 'close'
                     ? 'Project closed'

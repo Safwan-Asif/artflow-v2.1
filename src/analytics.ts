@@ -1,3 +1,4 @@
+import { workflowStart } from './domain.ts'
 import { actions, day, hour, stage, type Project, type Gate } from './domain.ts'
 import { turnaround } from './metrics.ts'
 
@@ -37,7 +38,7 @@ export function record(p: Project, now: number) {
   const fixes = proofs.flatMap((v) => (v.correction ? [v.correction] : []))
   const pending = actions(p).map((a) => a.gate)
   const active = !p.closed && !p.state
-  const age = (now - p.registered) / day
+  const age = (now - workflowStart(p)) / day
   const due = Math.min(p.deadline, ...pending.map((g) => g.due))
   const health = !active
     ? 'Inactive'

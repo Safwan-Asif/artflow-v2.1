@@ -1,3 +1,4 @@
+import { advance } from '../src/progression.ts'
 import {createDailyBrief} from './dailyBrief.ts'
 import {startupError} from './startup.ts'
 import {postgresStore, type pgRecords} from './postgres.ts'
@@ -807,7 +808,16 @@ export async function createApp(options: AppOptions = {}) {
         }
         const c: Command = req.body
         const existing = c.id ? await tx.getProject(c.id) : undefined
-        const p: Project = apply(existing, c, res.locals.user.name)
+        if (c.kind === 'create' && c.id) requireValid(existing, 'Previous stage unavailable')
+        const linked = c.kind === 'create' && c.id
+          ? advance(existing!, c, res.locals.user.name)
+          : undefined
+        const p: Project = linked?.child ?? apply(existing, c, res.locals.user.name)
+        if (c.kind === 'decision' && c.file) {
+          const gate = current(p.items[c.item ?? 0])?.gates.find(g => g.owner === c.fields.owner)
+          requireValid(gate?.evidence, 'Decision attachment missing')
+          await storeFile(tx, gate.evidence.id, c.file)
+        }
         if (c.kind === 'create' && p.workflow && p.category === 'Labels') {
           requireValid(p.sku.trim(), 'Enter an Itemcode for Labels.')
         }
@@ -826,6 +836,7 @@ export async function createApp(options: AppOptions = {}) {
           }
           if (c.thumb) await storeFile(tx, id + '-thumb', c.thumb, true)
         }
+        if (linked) await tx.saveProject(linked.parent)
         await tx.saveProject(p)
         return p
       })

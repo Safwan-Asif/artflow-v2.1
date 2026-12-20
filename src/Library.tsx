@@ -447,7 +447,7 @@ export default function Library({
   const [product, setProduct] = useState(true)
   const [filters, setFilters] = useState([blank, blank])
   const [form, setForm] = useState(false)
-  const [proof, setProof] = useState<Submission>()
+  const [proof, setProof] = useState<Pick<Submission,'p'|'item'>>()
   const [full, expand] = useState(false)
   const [focus, focusOn] = useState('')
   const [filtersOpen, setFiltersOpen] = useState(false)
@@ -1138,6 +1138,8 @@ export default function Library({
         <Inspector
           key={proof.p.id + '-' + proof.item}
           p={live || proof.p}
+          suppliers={suppliers.map(s=>s.name)}
+          visit={id=>{const target=projects.find(row=>row.id===id);if(target)setProof({p:target,item:0})}}
           initialProof={{ item: proof.item }}
           user={live ? user : { ...user, role: 'Admin' }}
           now={now}
@@ -1145,7 +1147,8 @@ export default function Library({
           expand={() => expand(true)}
           close={() => setProof(undefined)}
           save={async (c) => {
-            await save(c)
+            const updated=await save(c)
+            if(c.kind==='create')setProof({p:updated,item:0})
           }}
         />
       )}

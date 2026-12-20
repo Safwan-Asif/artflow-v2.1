@@ -1,3 +1,4 @@
+import { workflowStart } from './domain.ts'
 import { useId, useMemo, useState } from 'react'
 import {
   ArrowUpRight,
@@ -265,7 +266,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
   const from = custom
     ? Date.parse(start + 'T00:00:00+03:00')
     : period === 'all'
-      ? all.reduce((n, r) => Math.min(n, r.p.registered), now - 1)
+      ? all.reduce((n, r) => Math.min(n, workflowStart(r.p)), now - 1)
       : now - Number(period) * day
   const to = custom
     ? Math.min(now + 1, Date.parse(end + 'T00:00:00+03:00') + day)
@@ -273,13 +274,13 @@ export default function Analytics({ projects, now, open, display }: Props) {
   const valid = from < to
   const scope = all.filter((r) => matches(r, filters))
   const rows = scope.filter(
-    (r) => r.p.registered >= from && r.p.registered < to,
+    (r) => workflowStart(r.p) >= from && workflowStart(r.p) < to,
   )
   const prev =
     period === 'all'
       ? []
       : scope.filter(
-          (r) => r.p.registered >= 2 * from - to && r.p.registered < from,
+          (r) => workflowStart(r.p) >= 2 * from - to && workflowStart(r.p) < from,
         )
   const sets = bins(rows, from, to),
     prior = period === 'all' ? [] : bins(prev, 2 * from - to, from)

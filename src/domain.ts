@@ -37,6 +37,8 @@ export type Gate = {
   due: number
   status: 'Pending' | 'Approved' | 'Rejected' | 'Cancelled'
   end?: number
+  evidence?: { id: string; name: string }
+  comment?: string
   reviewer?: string
   operator?: string
 }
@@ -68,6 +70,10 @@ export type ApproverInfo = {
   email?: string
 }
 export type WorkflowMeta = {
+  historical?: boolean
+  designFirst?: boolean
+  previousId?: string
+  nextStages?: { id: string; supplier: string; type: WorkflowType }[]
   workflowType: WorkflowType
   artworkSubtype?: 'New' | 'Modify'
   proofSubtype?: 'New' | 'Revision'
@@ -122,6 +128,9 @@ export type Command = {
   additionalFiles?: { name: string; data: string }[]
   meta?: Partial<WorkflowMeta>
 }
+export function workflowStart(p: Project) {
+  return p.workflow?.historical ? (p.received ?? p.registered) : p.registered
+}
 export function current(item: Item) {
   return item.versions.at(-1)
 }
@@ -163,14 +172,14 @@ export function actions(p: Project): Action[] {
           gate: {
             owner: 'Design',
             status: 'Pending',
-            start: p.registered,
+            start: workflowStart(p),
             due: p.deadline,
             reviewer:
               p.workflow.assignedApprovers?.Design?.userName || 'Nazir Abbas',
           },
         })
       } else {
-        marketing(p.registered, item)
+        marketing(workflowStart(p), item)
       }
       continue
     }
@@ -249,8 +258,9 @@ export function apply(
         : 'Normal'
     const slaHours = priority === 'Urgent' ? 12 : priority === 'High' ? 24 : 48
     const received = value('received') ? time('received', 1) : now
+    const historical = meta?.historical === true
     const deadline = value('deadline')
-      ? time('deadline', now, Infinity)
+      ? time('deadline', historical ? received + 1 : now + 1, Infinity)
       : now + slaHours * hour
     const id = crypto.randomUUID()
     const year = new Date(now + 3 * hour).getUTCFullYear()
@@ -262,7 +272,25 @@ export function apply(
         ? meta.selectedReviewDepts
         : (c.owners ?? [])
     ).filter((o) => departments.includes(o))
-    if (wfType && wfType !== 'artwork') {
+    const isParallelProof =
+      !!wfType &&
+      (wfType !== 'artwork' ||
+        (meta?.designFirst !== true && (!!c.file || !!meta?.attachmentLink)))
+    const reviewAt =
+      historical && isParallelProof && value('review')
+        ? time('review', received)
+        : historical
+          ? received
+          : now
+    if (isParallelProof) {
+      requireValid(
+        deadline > reviewAt,
+        'Deadline must follow the review request.',
+      )
+      requireValid(
+        new Set(depts).size === depts.length,
+        'Duplicate review department.',
+      )
       requireValid(depts.length > 0, 'Select at least one review department')
     }
     const proofLabelMap: Record<WorkflowType, string> = {
@@ -271,7 +299,6 @@ export function apply(
       cromalin: 'Cromalin Proof',
       cylinder_proof: 'Cylinder Proof',
     }
-    const isParallelProof = !!wfType && wfType !== 'artwork'
     if (c.additionalFiles !== undefined) {
       requireValid(
         Array.isArray(c.additionalFiles) &&
@@ -304,7 +331,7 @@ export function apply(
         versions: isParallelProof
           ? [
               {
-                at: now,
+                at: received,
                 type:
                   proofLabelMap[wfType] +
                   (meta?.proofSubtype ? ` (${meta.proofSubtype})` : ''),
@@ -317,8 +344,8 @@ export function apply(
                   : {}),
                 gates: depts.map((owner) => ({
                   owner,
-                  start: now,
-                  due: now + slaHours * hour,
+                  start: reviewAt,
+                  due: deadline,
                   status: 'Pending' as const,
                   reviewer: meta?.assignedApprovers?.[owner]?.userName,
                 })),
@@ -330,6 +357,7 @@ export function apply(
       ...(wfType
         ? {
             workflow: {
+              historical,
               workflowType: wfType,
               artworkSubtype: meta?.artworkSubtype,
               proofSubtype: meta?.proofSubtype,
@@ -366,12 +394,12 @@ export function apply(
       wfType ? `Project registered · ${referenceCode}` : 'Project registered',
     )
     if (p.sku) log(p, `SKU registered · ${p.sku}`)
-    if (wfType === 'artwork') {
+    if (wfType === 'artwork' && !isParallelProof) {
       const designer =
         meta?.assignedApprovers?.Design?.userName || 'Nazir Abbas'
       log(p, `Routed to Design Studio · ${designer}`)
     } else if (isParallelProof) {
-      log(p, `Review requested · ${depts.join(', ')}`, now, 0, 1)
+      log(p, `Review requested · ${depts.join(', ')}`, reviewAt, 0, 1)
     }
     if (p.workflow?.remarks) {
       log(p, `Briefing · ${p.workflow.remarks}`)
@@ -409,10 +437,19 @@ export function apply(
     )
     // Historical requests can precede registration. The log retains the entry time.
     const start = time('review', 1, Infinity)
-    requireValid(start >= at, 'Review requested cannot be before artwork received.')
-    requireValid(start <= now, 'Review requested cannot be in the future (Qatar time).')
+    requireValid(
+      start >= at,
+      'Review requested cannot be before artwork received.',
+    )
+    requireValid(
+      start <= now,
+      'Review requested cannot be in the future (Qatar time).',
+    )
     const due = time('due', 1, Infinity)
-    requireValid(due > start, 'Review deadline must be after the review request.')
+    requireValid(
+      due > start,
+      'Review deadline must be after the review request.',
+    )
     if (v?.correction) {
       v.correction.end = at
       v.correction.status = 'Approved'
@@ -428,7 +465,15 @@ export function apply(
       proof.image = c.file.startsWith('data:image/')
       proof.thumbnail = !!c.thumb
     }
+    if (!v && !c.file && f.reuse === 'on') {
+      requireValid(p.workflow?.attachmentId, 'No captured file available.')
+      proof.file = p.workflow.attachmentId
+      proof.image = /\.(jpe?g|png|webp)$/i.test(
+        p.workflow.attachmentFileName || '',
+      )
+    }
     item.versions.push(proof)
+    if (p.workflow) p.workflow.subStatus = 'in_parallel_review'
     log(
       p,
       (v ? 'Revision' : 'Proof') + (c.file ? ' uploaded' : ' registered'),
@@ -457,6 +502,12 @@ export function apply(
     gate.status = f.status
     gate.reviewer = required('reviewer')
     gate.operator = operator
+    gate.comment = value('comment')
+    if (c.file)
+      gate.evidence = {
+        id: crypto.randomUUID(),
+        name: value('evidenceName') || 'Decision attachment',
+      }
     log(
       p,
       gate.owner +
@@ -470,6 +521,7 @@ export function apply(
       item.versions.length,
     )
     if (f.status === 'Rejected') {
+      requireValid(gate.comment, 'Enter a reason for declining this proof.')
       const owner = required('correction') as Owner
       requireValid(departments.includes(owner), 'Invalid correction owner')
       const start = time('sent', at)
@@ -501,9 +553,9 @@ export function apply(
     log(p, 'Final sign-off', p.signed)
   } else if (c.kind === 'close' && p.signed && stage(p) === 'Sign-off') {
     p.communicated = time('communicated', p.signed)
-    p.closed = now
+    p.closed = p.workflow?.historical ? p.communicated : now
     log(p, 'Approval communicated to Procurement', p.communicated)
-    log(p, 'Ticket closed')
+    log(p, 'Ticket closed', p.closed)
   } else throw new Error('Invalid workflow transition')
   return p
 }

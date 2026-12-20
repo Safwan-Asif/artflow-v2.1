@@ -30,7 +30,7 @@ export async function attachment(file: File) {
   img.close()
   return { file: data, thumb: canvas.toDataURL('image/jpeg', 0.85) }
 }
-function DateField({
+export function DateField({
   name,
   label,
   offset = 0,
@@ -56,13 +56,15 @@ export function Workflow({
   p,
   item = 0,
   save,
+  decision,
 }: {
+  decision?: { owner: Owner; declined: boolean; cancel: () => void }
   p?: Project
   item?: number
   save: Save
 }) {
-  const [rejected, reject] = useState(false),
-    [busy, setBusy] = useState(false),
+  const rejected = !!decision?.declined
+  const [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const proof = p && current(p.items[item])
   const pending = proof?.gates.filter((g) => g.status === 'Pending')
@@ -79,11 +81,12 @@ export function Workflow({
     create: 'Create project',
     sign: 'Record final sign-off',
     close: 'Close ticket',
-    decision: 'Record decision',
+    decision: rejected ? 'Confirm decline' : 'Confirm approval',
     upload: proof ? 'Submit revision' : 'Start review',
   }[kind]
   if (p && (p.closed || p.state || (kind === 'decision' && !pending?.length)))
     return null
+  if (kind === 'decision' && !decision) return null
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     setBusy(true)
@@ -94,6 +97,8 @@ export function Workflow({
         [...form].filter(([, v]) => typeof v === 'string'),
       ) as Record<string, string>
       const file = form.get('file')
+      if (kind === 'decision' && file instanceof File && file.size)
+        fields.evidenceName = file.name
       const files =
         file instanceof File && file.size ? await attachment(file) : {}
       await save({
@@ -161,8 +166,23 @@ export function Workflow({
         <>
           <label>
             Proof type
-            <input required name="proof" placeholder="Digital proof" />
+            <input
+              required
+              name="proof"
+              placeholder="Digital proof"
+              defaultValue={
+                proof?.type ||
+                (p?.workflow?.workflowType === 'artwork' ? 'Artwork' : '')
+              }
+            />
           </label>
+          {!proof && p?.workflow?.attachmentId && (
+            <label>
+              <input type="checkbox" name="reuse" /> Use captured file if no
+              replacement is selected ·{' '}
+              {p.workflow.attachmentFileName || 'Original'}
+            </label>
+          )}
           <label>
             Attachment · up to 5 MB
             <input
@@ -178,40 +198,50 @@ export function Workflow({
             <legend>Required reviews</legend>
             {departments.map((o) => (
               <label key={o}>
-                <input type="checkbox" name="owners" value={o} />
+                <input
+                  type="checkbox"
+                  name="owners"
+                  value={o}
+                  defaultChecked={
+                    proof
+                      ? proof.gates.some((g) => g.owner === o)
+                      : p?.workflow?.selectedReviewDepts.includes(o)
+                  }
+                />
                 {o}
               </label>
             ))}
           </fieldset>
         </>
       )}
-      {kind === 'decision' && (
+      {kind === 'decision' && decision && (
         <>
+          <input type="hidden" name="owner" value={decision.owner} />
+          <input
+            type="hidden"
+            name="status"
+            value={rejected ? 'Rejected' : 'Approved'}
+          />
           <label>
-            Department
-            <select name="owner">
-              {pending?.map((g) => (
-                <option key={g.owner}>{g.owner}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Reviewer
+            {decision.owner} · {rejected ? 'Declined by' : 'Approved by'}
             <input required name="reviewer" />
           </label>
           <label>
-            Decision
-            <select
-              name="status"
-              onChange={(e) => reject(e.target.value === 'Rejected')}
-            >
-              <option>Approved</option>
-              <option>Rejected</option>
-            </select>
+            Supporting file · optional, up to 5 MB
+            <input
+              type="file"
+              name="file"
+              accept="application/pdf,image/png,image/jpeg,image/webp"
+            />
           </label>
           <label>
             {rejected ? 'Rejection reason' : 'Review comment'}
-            <textarea name="comment" maxLength={200} rows={2} />
+            <textarea
+              name="comment"
+              required={rejected}
+              maxLength={200}
+              rows={2}
+            />
           </label>
           <DateField name="response" label="Actual response" />
           {rejected && (
@@ -221,7 +251,14 @@ export function Workflow({
               </small>
               <label>
                 Correction owner
-                <select name="correction" defaultValue="Supplier">
+                <select
+                  name="correction"
+                  defaultValue={
+                    p?.workflow?.workflowType === 'artwork'
+                      ? 'Design'
+                      : 'Supplier'
+                  }
+                >
                   {departments.map((o) => (
                     <option key={o}>{o}</option>
                   ))}
@@ -250,6 +287,11 @@ export function Workflow({
         <p role="alert" className="bad">
           {error}
         </p>
+      )}
+      {decision && (
+        <button type="button" onClick={decision.cancel} disabled={busy}>
+          Cancel
+        </button>
       )}
       <button className="primary" disabled={busy}>
         {busy ? 'Saving…' : title}

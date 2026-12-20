@@ -101,6 +101,7 @@ test('supplier correction replaces rejected review, revision has independent gat
     fields: {
       ...approve.fields,
       status: 'Rejected',
+      comment: 'Correct the label',
       correction: 'Supplier',
       sent: at(3),
       due: at(12),
