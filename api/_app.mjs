@@ -1,3 +1,67 @@
+// server/startup.ts
+var messages = {
+  AUTH_CONFIG: "Set a private four-digit MARKETING_PIN in Vercel Production and redeploy.",
+  SESSION_CONFIG: "Set SESSION_SECRET to at least 32 random characters in Vercel Production and redeploy.",
+  DB_URL: "Check ARTFLOW_DATABASE_URL. Use the full PostgreSQL pooler URI with a URL-encoded password.",
+  DB_LOGIN: "Database login failed. Check the pooler username and encoded database password.",
+  DB_NETWORK: "Cannot reach PostgreSQL. Check the Supabase pooler host, port and project status.",
+  DB_TLS: "Database certificate verification failed. Check the pooler host and trusted CA.",
+  DB_SCHEMA: "The ARTFLOW schema was not found. Check that the URI points to the imported project.",
+  DB_ACCESS: "The database role needs access to the ARTFLOW schema and tables.",
+  DB_BUSY: "Database connection limit reached. Check pooler capacity and retry.",
+  SERVER: "Server unavailable. Check the Vercel function logs."
+};
+function startupError(code) {
+  return Object.assign(new Error(messages[code]), { code });
+}
+function safeFailure(err) {
+  const value = err;
+  const code = String(value?.code ?? "");
+  const message = String(value?.message ?? "");
+  function classify() {
+    if (Object.hasOwn(messages, code)) return code;
+    if (["28P01", "28000"].includes(code) || /tenant or user not found|password authentication failed/i.test(message))
+      return "DB_LOGIN";
+    if (["3F000", "42P01", "3D000"].includes(code)) return "DB_SCHEMA";
+    if (code === "42501") return "DB_ACCESS";
+    if (code === "53300" || /max clients reached/i.test(message))
+      return "DB_BUSY";
+    if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|UNABLE_TO_GET_ISSUER/.test(code))
+      return "DB_TLS";
+    if ([
+      "ENOTFOUND",
+      "EAI_AGAIN",
+      "ENETUNREACH",
+      "EHOSTUNREACH",
+      "ECONNREFUSED",
+      "ECONNRESET",
+      "ETIMEDOUT"
+    ].includes(code) || /connection timeout|timeout expired|connection terminated/i.test(message))
+      return "DB_NETWORK";
+    return "SERVER";
+  }
+  const reason = classify();
+  return { code: reason, error: "[" + reason + "] " + messages[reason] };
+}
+function databaseUri(input) {
+  try {
+    const url = new URL(input);
+    if (!["postgres:", "postgresql:"].includes(url.protocol) || !url.hostname || url.hash)
+      throw startupError("DB_URL");
+    if (url.hostname.endsWith(".supabase.com") || url.hostname.endsWith(".supabase.co")) {
+      if (!url.username || !url.password || /^\[?(?:YOUR[-_ ]?PASSWORD|PASSWORD)\]?$/i.test(
+        decodeURIComponent(url.password)
+      ))
+        throw startupError("DB_URL");
+      url.searchParams.set("sslmode", "verify-full");
+      return url.toString();
+    }
+    return input;
+  } catch {
+    throw startupError("DB_URL");
+  }
+}
+
 // server/postgres.ts
 import { Pool } from "pg";
 
@@ -647,7 +711,7 @@ function sampleLibrary(now) {
 // server/postgres.ts
 function database(url) {
   const pool = new Pool({
-    connectionString: url,
+    connectionString: databaseUri(url),
     max: 3,
     connectionTimeoutMillis: 1e4,
     allowExitOnIdle: true
@@ -763,7 +827,12 @@ function pgRecords(q) {
 }
 async function postgresStore(url) {
   const db = database(url);
-  await db.query("select code from artflow.products limit 0");
+  try {
+    await db.query("select code from artflow.products limit 0");
+  } catch (err) {
+    await db.close();
+    throw err;
+  }
   return {
     ...pgRecords(db.query),
     kind: "postgres",
@@ -1729,13 +1798,11 @@ async function createApp(options = {}) {
   const envDbPath = cleanEnv("ARTFLOW_DB");
   const dbPath = options.dbPath ?? (demo && !process.env.VERCEL ? ":memory:" : process.env.VERCEL && (!envDbPath || !envDbPath.startsWith("/tmp/")) ? defaultDbPath : envDbPath || defaultDbPath);
   if (!demo && !cleanEnv("ADMIN_PASSWORD") && !cleanEnv("MARKETING_PASSWORD") && !cleanEnv("MARKETING_PIN") && !cleanEnv("ADMIN_PIN")) {
-    throw Error(
-      "Configure a department PIN or password before starting the operational server."
-    );
+    throw startupError("AUTH_CONFIG");
   }
   const url = !demo && !options.dbPath && cleanEnv("ARTFLOW_DATABASE_URL");
   if (url && process.env.VERCEL && cleanEnv("SESSION_SECRET").length < 32)
-    throw Error("Set a strong SESSION_SECRET in Vercel before using PostgreSQL.");
+    throw startupError("SESSION_CONFIG");
   const store = url ? await postgresStore(url) : await openStore(dbPath);
   if (demo && !empty && (await store.listProjects()).length === 0) {
     for (const p of examples(Date.now())) {
@@ -2281,5 +2348,6 @@ async function getVercelApp() {
   return app;
 }
 export {
-  getVercelApp
+  getVercelApp,
+  safeFailure
 };

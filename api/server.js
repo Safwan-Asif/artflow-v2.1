@@ -1,4 +1,4 @@
-import { getVercelApp } from './_app.mjs'
+import { getVercelApp, safeFailure } from './_app.mjs'
 
 export default async function handler(req, res) {
   try {
@@ -40,15 +40,13 @@ export default async function handler(req, res) {
       })
     })
   } catch (err) {
-    console.error('[ARTFLOW api error]', err?.code || 'initialization failed')
+    const failure = safeFailure(err)
+    console.error('[ARTFLOW api error]', failure.code)
     if (!res.headersSent) {
-      res.statusCode = 500
+      res.statusCode = failure.code === 'SERVER' ? 500 : 503
+      res.setHeader('Cache-Control', 'no-store')
       res.setHeader('Content-Type', 'application/json')
-      res.end(
-        JSON.stringify({
-          error: 'Server error. Check the database and authentication settings in Vercel.',
-        }),
-      )
+      res.end(JSON.stringify(failure))
     }
   }
 }

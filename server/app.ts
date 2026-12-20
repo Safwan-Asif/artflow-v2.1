@@ -1,3 +1,4 @@
+import {startupError} from './startup.ts'
 import {postgresStore, type pgRecords} from './postgres.ts'
 import {
   catalog,
@@ -211,14 +212,12 @@ export async function createApp(options: AppOptions = {}) {
     !cleanEnv('ADMIN_PASSWORD') &&
     !cleanEnv('MARKETING_PASSWORD') && !cleanEnv('MARKETING_PIN') && !cleanEnv('ADMIN_PIN')
   ) {
-    throw Error(
-      'Configure a department PIN or password before starting the operational server.',
-    )
+    throw startupError('AUTH_CONFIG')
   }
 
   const url = !demo && !options.dbPath && cleanEnv('ARTFLOW_DATABASE_URL')
   if (url && process.env.VERCEL && cleanEnv('SESSION_SECRET').length < 32)
-    throw Error('Set a strong SESSION_SECRET in Vercel before using PostgreSQL.')
+    throw startupError('SESSION_CONFIG')
   const store = url ? await postgresStore(url) : await openStore(dbPath)
   if (demo && !empty && (await store.listProjects()).length === 0) {
     for (const p of examples(Date.now())) {

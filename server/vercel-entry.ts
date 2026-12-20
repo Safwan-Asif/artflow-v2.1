@@ -23,3 +23,5 @@ export async function getVercelApp() {
   const { app } = await appPromise
   return app
 }
+
+export { safeFailure } from './startup.ts'

@@ -1,3 +1,4 @@
+import {databaseUri} from './startup.ts'
 import { Pool } from 'pg'
 import { key, type RecordData } from '../src/libraryData.ts'
 import type { Project } from '../src/domain.ts'
@@ -9,7 +10,7 @@ export type Sql = (
 ) => Promise<Record<string, any>[]>
 export function database(url: string) {
   const pool = new Pool({
-    connectionString: url,
+    connectionString: databaseUri(url),
     max: 3,
     connectionTimeoutMillis: 10000,
     allowExitOnIdle: true,
@@ -144,7 +145,12 @@ export function pgRecords(q: Sql) {
 }
 export async function postgresStore(url: string) {
   const db = database(url)
-  await db.query('select code from artflow.products limit 0')
+  try {
+    await db.query('select code from artflow.products limit 0')
+  } catch (err) {
+    await db.close()
+    throw err
+  }
   return {
     ...pgRecords(db.query),
     kind: 'postgres' as const,
