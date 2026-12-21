@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   apply,
   actions,
+  canDeleteProject,
   day,
   hour,
   stage,
@@ -297,3 +298,48 @@ test('a historical review uses Qatar event times and retains the later registrat
   assert.throws(() => submit({ due: fields.review }), /deadline/i)
   assert.throws(() => submit({ artwork: '2026-11-23T10:00:00' }), /artwork/i)
 })
+
+test('cancel closes pending reviews while preserving log and canDeleteProject blocks reviewed/linked workflows', () => {
+  const created = apply(undefined, create, 'Marketing', now)
+  assert.equal(canDeleteProject(created, [created]).ok, true)
+
+  const uploaded = apply(
+    created,
+    { ...upload, revision: created.log.length },
+    'Marketing',
+    now + hour,
+  )
+  assert.equal(canDeleteProject(uploaded, [uploaded]).ok, true)
+
+  const approved = apply(
+    uploaded,
+    {
+      kind: 'decision',
+      revision: uploaded.log.length,
+      fields: {
+        owner: 'Quality',
+        status: 'Approved',
+        reviewer: 'Mina',
+        response: at(2),
+      },
+    },
+    'Marketing',
+    now + 2 * hour,
+  )
+  assert.equal(canDeleteProject(approved, [approved]).ok, false)
+
+  const cancelled = apply(
+    approved,
+    {
+      kind: 'cancel',
+      revision: approved.log.length,
+      fields: { reason: 'Campaign postponed' },
+    },
+    'Marketing',
+    now + 3 * hour,
+  )
+  assert.equal(stage(cancelled), 'Cancelled')
+  assert.equal(cancelled.items[0].versions[0].gates[0].status, 'Cancelled')
+  assert.match(cancelled.log.at(-1)?.label || '', /Workflow cancelled/)
+})
+

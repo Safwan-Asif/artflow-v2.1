@@ -14,6 +14,7 @@ export function Inspector({
   expand,
   close,
   save,
+  remove,
 }: {
   p: Project
   projects?: Project[]
@@ -26,6 +27,7 @@ export function Inspector({
   visit: (id: string) => void
   suppliers: string[]
   save: Save
+  remove?: (id: string) => Promise<void>
 }) {
   return (
     <ProjectDetails
@@ -40,6 +42,7 @@ export function Inspector({
       visit={visit}
       close={close}
       save={save}
+      remove={remove}
     />
   )
 }

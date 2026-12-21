@@ -1795,6 +1795,158 @@ dialog.pd-dialog section.pd-panel {
   flex-shrink: 0;
 }
 
+.pd-more-wrap {
+  position: relative;
+}
+
+.pd-more-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: min(300px, calc(100vw - 32px));
+  padding: 6px;
+  border-radius: 16px;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, rgba(255, 255, 255, 0.1));
+  background: color-mix(in srgb, var(--surface) 94%, var(--canvas));
+  box-shadow: 0 22px 54px rgba(0, 10, 7, 0.45);
+  backdrop-filter: blur(22px) saturate(1.4);
+  -webkit-backdrop-filter: blur(22px) saturate(1.4);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  z-index: 25;
+}
+
+:root[data-theme='light'] .pd-more-menu {
+  background: rgba(252, 253, 249, 0.96);
+  box-shadow: 0 18px 46px rgba(6, 45, 32, 0.16);
+}
+
+.pd-more-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.14s ease, opacity 0.14s ease;
+}
+
+.pd-more-item > svg {
+  margin-top: 2px;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.pd-more-item > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pd-more-item strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.pd-more-item small {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+}
+
+.pd-more-item.is-danger > svg,
+.pd-more-item.is-danger strong {
+  color: var(--rejected);
+}
+
+.pd-more-item:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--surface-elevated) 85%, transparent);
+}
+
+.pd-more-item.is-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--rejected) 12%, transparent);
+}
+
+.pd-more-item:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.pd-danger-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 24px 12px;
+  padding: 13px 16px;
+  border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--rejected) 40%, var(--border));
+  background: color-mix(in srgb, var(--rejected) 9%, var(--panel));
+  flex-shrink: 0;
+}
+
+.pd-danger-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.pd-danger-copy strong {
+  font-size: 13.5px;
+  color: var(--rejected);
+}
+
+.pd-danger-copy small {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+
+.pd-danger-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pd-danger-controls input {
+  flex: 1 1 220px;
+  min-width: 0;
+  padding: 8px 11px;
+  border-radius: 11px;
+  border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.pd-danger-btns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 760px) {
+  .pd-danger-sheet {
+    margin: 0 14px 12px;
+    padding: 12px;
+  }
+
+  .pd-danger-btns {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
 /* ==========================================================================
    Right-side Inspector Drawer (uses exact same iOS-vibe Emerald interface)
    ========================================================================== */

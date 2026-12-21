@@ -24,8 +24,10 @@ import {
 } from 'node:crypto'
 import {
   apply,
+  canDeleteProject,
   mediaTypes,
   current,
+  projectFileIds,
   requireValid,
   type Role,
   type User,
@@ -78,8 +80,10 @@ type Store = {
   listProjects: () => Project[]
   getProject: (id: string) => Project | undefined
   saveProject: (p: Project) => void
+  deleteProject: (id: string) => void
   getFile: (id: string) => { mime: string; content: Buffer } | undefined
   saveFile: (id: string, mime: string, content: Buffer) => void
+  deleteFile: (id: string) => void
   getAccountPrefs: (accountId: string) => StoredPrefs | undefined
   saveAccountPrefs: (
     accountId: string,
@@ -105,10 +109,12 @@ async function openStore(dbPath: string): Promise<Store> {
     const listRecords = db.prepare('SELECT body FROM library ORDER BY rowid')
     const insertRecord = db.prepare('INSERT INTO library VALUES (?,?)')
     const saveStmt = db.prepare('INSERT OR REPLACE INTO projects VALUES (?,?)')
+    const deleteProjectStmt = db.prepare('DELETE FROM projects WHERE id=?')
     const listStmt = db.prepare('SELECT body FROM projects ORDER BY rowid DESC')
     const getStmt = db.prepare('SELECT body FROM projects WHERE id=?')
     const fileGetStmt = db.prepare('SELECT mime, content FROM files WHERE id=?')
     const fileSaveStmt = db.prepare('INSERT OR REPLACE INTO files VALUES (?,?,?)')
+    const fileDeleteStmt = db.prepare('DELETE FROM files WHERE id=?')
     const prefGetStmt = db.prepare(
       'SELECT body, updated_at FROM account_prefs WHERE id=?',
     )
@@ -133,6 +139,9 @@ async function openStore(dbPath: string): Promise<Store> {
       saveProject: (p) => {
         saveStmt.run(p.id, JSON.stringify(p))
       },
+      deleteProject: (id) => {
+        deleteProjectStmt.run(id)
+      },
       getFile: (id) => {
         const row = fileGetStmt.get(id)
         if (!row) return undefined
@@ -143,6 +152,9 @@ async function openStore(dbPath: string): Promise<Store> {
       },
       saveFile: (id, mime, content) => {
         fileSaveStmt.run(id, mime, content)
+      },
+      deleteFile: (id) => {
+        fileDeleteStmt.run(id)
       },
       getAccountPrefs: (accountId) => {
         const row = prefGetStmt.get(accountId)
@@ -192,9 +204,15 @@ async function openStore(dbPath: string): Promise<Store> {
         projects.delete(p.id)
         projects.set(p.id, p)
       },
+      deleteProject: (id) => {
+        projects.delete(id)
+      },
       getFile: (id) => files.get(id),
       saveFile: (id, mime, content) => {
         files.set(id, { mime, content })
+      },
+      deleteFile: (id) => {
+        files.delete(id)
       },
       getAccountPrefs: (accountId) => prefsMap.get(accountId),
       saveAccountPrefs: (accountId, prefs) => {
@@ -906,6 +924,50 @@ export async function createApp(options: AppOptions = {}) {
     const id=randomUUID()
     await store.saveDraft(id,((typeof req.body.title==='string'&&req.body.title)||form.title||form.sku||form.request||'Untitled').slice(0,120),{form,files})
     res.json({id})
+  })
+  app.delete('/api/projects/:id', async (req, res) => {
+    if (res.locals.user.role !== 'Marketing') return res.sendStatus(403)
+    const targetId = String(req.params.id || '').trim()
+    if (!targetId || targetId.length > 128) {
+      return res.status(400).json({ error: 'Invalid workflow identifier.' })
+    }
+    try {
+      const outcome = await store.transaction(async (tx: Tx) => {
+        const existing = await tx.getProject(targetId)
+        if (!existing) return { status: 404 as const, error: 'Workflow not found.' }
+        const allProjects = await tx.listProjects()
+        const check = canDeleteProject(existing, allProjects)
+        if (!check.ok) {
+          return { status: 409 as const, error: check.reason || 'Workflow cannot be deleted.' }
+        }
+        const candidateFiles = projectFileIds(existing)
+        await tx.deleteProject(existing.id)
+        if (candidateFiles.length) {
+          const retainedFiles = new Set<string>()
+          for (const proj of allProjects) {
+            if (proj.id === existing.id) continue
+            for (const fId of projectFileIds(proj)) retainedFiles.add(fId)
+          }
+          for (const fId of candidateFiles) {
+            if (!retainedFiles.has(fId)) await tx.deleteFile(fId)
+          }
+        }
+        return { status: 200 as const, id: existing.id }
+      })
+      if (outcome.status !== 200) {
+        return res.status(outcome.status).json({ error: outcome.error })
+      }
+      return res.json({ ok: true, id: outcome.id })
+    } catch (e) {
+      if (store.kind === 'postgres' && e instanceof Error && 'code' in e) {
+        return res
+          .status(503)
+          .json({ error: 'Database write failed. No changes were saved.' })
+      }
+      return res
+        .status(400)
+        .json({ error: e instanceof Error ? e.message : 'Unable to delete workflow' })
+    }
   })
   app.post(
     '/api/projects',

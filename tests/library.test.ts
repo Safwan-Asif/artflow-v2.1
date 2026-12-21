@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { catalog, sampleLibrary, validateRecord } from '../src/libraryData.ts'
 import { examples } from '../server/examples.ts'
 import { createApp } from '../server/app.ts'
+import { dateInput } from '../src/metrics.ts'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -144,4 +145,118 @@ test('Signed-in Admin can read both directories but only Marketing can register 
     data.library.map((r: { kind: string }) => r.kind),
     ['supplier', 'product'],
   )
+})
+
+test('Only Marketing can delete workflows and reviewed workflows are protected', async (t) => {
+  const { app } = await createApp({ demo: true, empty: true, dbPath: ':memory:' })
+  const server = app.listen(0, '127.0.0.1')
+  t.after(() => {
+    server.close()
+  })
+  await new Promise((resolve) => server.once('listening', resolve))
+  const baseUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+  const headers = (role: 'Admin' | 'Marketing' | 'Guest') => ({
+    'X-Artflow': '1',
+    'X-Demo-Role': role,
+    'Content-Type': 'application/json',
+  })
+
+  const tinyPng =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
+  const createRes = await fetch(baseUrl + '/api/projects', {
+    method: 'POST',
+    headers: headers('Marketing'),
+    body: JSON.stringify({
+      kind: 'create',
+      file: tinyPng,
+      fields: {
+        title: 'Mistake Workflow',
+        brand: 'Zain',
+        sku: 'FGOFR901',
+        supplier: 'Panda Printing',
+        company: 'QFI',
+        category: 'Labels',
+      },
+      meta: {
+        workflowType: 'digital_proof',
+        selectedReviewDepts: ['Design', 'Quality'],
+        attachmentFileName: 'proof.png',
+      },
+    }),
+  })
+  assert.equal(createRes.status, 200)
+  const mistake = await createRes.json()
+  const attachedId = mistake.workflow?.attachmentId
+  assert.ok(attachedId)
+
+  // Admin and Guest cannot delete workflows
+  for (const role of ['Admin', 'Guest'] as const) {
+    const res = await fetch(baseUrl + '/api/projects/' + encodeURIComponent(mistake.id), {
+      method: 'DELETE',
+      headers: headers(role),
+    })
+    assert.equal(res.status, 403)
+  }
+
+  // Marketing can delete an unreviewed workflow and orphan files are cleaned up
+  const delOk = await fetch(baseUrl + '/api/projects/' + encodeURIComponent(mistake.id), {
+    method: 'DELETE',
+    headers: headers('Marketing'),
+  })
+  assert.equal(delOk.status, 200)
+  const fileAfter = await fetch(baseUrl + '/api/files/' + encodeURIComponent(attachedId), {
+    headers: headers('Admin'),
+  })
+  assert.equal(fileAfter.status, 404)
+
+  // Create second workflow and record a decision on it
+  const twoNow = Date.now()
+  const createTwo = await fetch(baseUrl + '/api/projects', {
+    method: 'POST',
+    headers: headers('Marketing'),
+    body: JSON.stringify({
+      kind: 'create',
+      file: tinyPng,
+      fields: {
+        title: 'Reviewed Workflow',
+        brand: 'Zain',
+        sku: 'FGOFR902',
+        supplier: 'Panda Printing',
+        company: 'QFI',
+        category: 'Labels',
+        received: dateInput(twoNow - 60000),
+        deadline: dateInput(twoNow + 86400000),
+      },
+      meta: {
+        workflowType: 'digital_proof',
+        selectedReviewDepts: ['Design', 'Quality'],
+        historical: true,
+      },
+    }),
+  })
+  const reviewed = await createTwo.json()
+  const approveRes = await fetch(baseUrl + '/api/projects', {
+    method: 'POST',
+    headers: headers('Marketing'),
+    body: JSON.stringify({
+      kind: 'decision',
+      id: reviewed.id,
+      item: 0,
+      revision: reviewed.log.length,
+      fields: {
+        owner: 'Design',
+        status: 'Approved',
+        reviewer: 'Nazir Abbas',
+        response: dateInput(twoNow - 5000),
+      },
+    }),
+  })
+  assert.equal(approveRes.status, 200)
+
+  const blocked = await fetch(
+    baseUrl + '/api/projects/' + encodeURIComponent(reviewed.id),
+    { method: 'DELETE', headers: headers('Marketing') },
+  )
+  assert.equal(blocked.status, 409)
 })

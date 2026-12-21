@@ -191,8 +191,15 @@ export function pgRecords(q: Sql) {
         [p.id, p.productId || null, key(p.supplier) || null, JSON.stringify(p)],
       )
     },
+    async deleteProject(id: string) {
+      await q('delete from artflow.history where project_id=$1', [id])
+      await q('delete from artflow.projects where id=$1', [id])
+    },
     async saveFile(id: string, mime: string, content: Buffer) {
       await q('insert into artflow.files values($1,$2,$3)', [id, mime, content])
+    },
+    async deleteFile(id: string) {
+      await q('delete from artflow.files where id=$1', [id])
     },
     async getFile(id: string) {
       const row = (

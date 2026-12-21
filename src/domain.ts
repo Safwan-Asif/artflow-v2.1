@@ -123,7 +123,7 @@ export type Command = {
   batch?: {id:string; rows:Command[]}
   productId?: string
   draftId?: string
-  kind: 'create' | 'upload' | 'decision' | 'sign' | 'close'
+  kind: 'create' | 'upload' | 'decision' | 'sign' | 'close' | 'cancel'
   id?: string
   revision?: number
   item?: number
@@ -562,8 +562,107 @@ export function apply(
     p.closed = p.workflow?.historical ? p.communicated : now
     log(p, 'Approval communicated to Procurement', p.communicated)
     log(p, 'Ticket closed', p.closed)
+  } else if (c.kind === 'cancel') {
+    const reason = value('reason')
+    p.state = 'Cancelled'
+    for (const item of p.items) {
+      for (const ver of item.versions) {
+        for (const g of ver.gates) {
+          if (g.status === 'Pending') {
+            g.status = 'Cancelled'
+            g.end = now
+          }
+        }
+        if (ver.correction?.status === 'Pending') {
+          ver.correction.status = 'Cancelled'
+          ver.correction.end = now
+        }
+      }
+    }
+    log(
+      p,
+      reason ? `Workflow cancelled · ${reason}` : 'Workflow cancelled',
+      now,
+    )
   } else throw new Error('Invalid workflow transition')
   return p
+}
+
+export function canDeleteProject(
+  p: Project,
+  allProjects: Project[] = [],
+): { ok: boolean; reason?: string } {
+  if (p.signed || p.communicated || p.closed) {
+    return {
+      ok: false,
+      reason:
+        'Signed or closed workflows cannot be deleted. Keep the record for audit history.',
+    }
+  }
+  if (
+    p.workflow?.previousId ||
+    (p.workflow?.nextStages?.length ?? 0) > 0 ||
+    allProjects.some(
+      (other) =>
+        other.id !== p.id &&
+        (other.workflow?.previousId === p.id ||
+          other.workflow?.nextStages?.some((n) => n.id === p.id)),
+    )
+  ) {
+    return {
+      ok: false,
+      reason:
+        'Linked production stage workflows cannot be deleted. Cancel the workflow instead.',
+    }
+  }
+  if (p.items.some((item) => item.versions.length > 1)) {
+    return {
+      ok: false,
+      reason:
+        'Workflows with submitted revisions cannot be deleted. Cancel the workflow instead.',
+    }
+  }
+  if (
+    p.items.some((item) =>
+      item.versions.some(
+        (v) =>
+          v.gates.some(
+            (g) => g.status === 'Approved' || g.status === 'Rejected',
+          ) ||
+          (v.correction &&
+            (v.correction.status === 'Approved' ||
+              v.correction.status === 'Rejected')),
+      ),
+    )
+  ) {
+    return {
+      ok: false,
+      reason:
+        'Workflows with recorded department decisions cannot be deleted. Cancel the workflow instead.',
+    }
+  }
+  return { ok: true }
+}
+
+export function projectFileIds(p: Project): string[] {
+  const ids = new Set<string>()
+  const add = (id?: string) => {
+    if (!id) return
+    ids.add(id)
+    ids.add(id + '-thumb')
+  }
+  add(p.workflow?.attachmentId)
+  for (const extra of p.workflow?.additionalAttachments ?? []) {
+    add(extra.id)
+  }
+  for (const item of p.items) {
+    for (const v of item.versions) {
+      add(v.file)
+      for (const g of v.gates) add(g.evidence?.id)
+      add(v.correction?.evidence?.id)
+    }
+  }
+  return [...ids]
 }
 
 // A workflow can start at an existing Library stage number. File indexes stay local.

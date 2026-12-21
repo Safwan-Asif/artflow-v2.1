@@ -215,6 +215,7 @@ function Dashboard({
   sync,
   refresh,
   save,
+  removeProject,
   saveAccountPrefs,
   onSignOut,
   onThemeResolved,
@@ -225,6 +226,7 @@ function Dashboard({
   sync: SyncStatus
   refresh: () => void
   save: (c: Command) => Promise<Project>
+  removeProject: (id: string) => Promise<void>
   saveAccountPrefs: (next: AccountPreferences) => Promise<AccountPayload>
   onSignOut: () => void
   onThemeResolved?: (theme: 'dark' | 'light') => void
@@ -694,6 +696,10 @@ function Dashboard({
           const updated = await save(c)
           if (c.kind === 'create') open(updated,!inspector)
         }}
+        remove={marketing ? async (id) => {
+          await removeProject(id)
+          close()
+        } : undefined}
       />
     )
   return (
@@ -1327,6 +1333,26 @@ function App() {
     return p
   }
 
+  async function removeProject(id: string) {
+    const res = await fetch('/api/projects/' + encodeURIComponent(id), {
+      method: 'DELETE',
+      headers: buildHeaders(),
+    })
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}))
+      throw Error(body.error || 'Could not delete workflow')
+    }
+    request.current++
+    set(
+      (d) =>
+        d && {
+          ...d,
+          projects: d.projects.filter((old) => old.id !== id),
+        },
+    )
+    await refresh()
+  }
+
   async function saveAccountPrefs(
     next: AccountPreferences,
   ): Promise<AccountPayload> {
@@ -1412,6 +1438,7 @@ function App() {
               void refresh()
             }}
             save={save}
+            removeProject={removeProject}
             saveAccountPrefs={saveAccountPrefs}
             onSignOut={() => {
               void handleSignOut()

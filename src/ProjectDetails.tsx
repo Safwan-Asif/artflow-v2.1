@@ -8,6 +8,7 @@ import {
 import { motion, AnimatePresence } from 'motion/react'
 import {
   AlertCircle,
+  Ban,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -19,12 +20,15 @@ import {
   Maximize2,
   Minimize2,
   Minus,
+  MoreHorizontal,
   Paperclip,
   Plus,
+  Trash2,
   X,
 } from 'lucide-react'
 import {
   actions,
+  canDeleteProject,
   current,
   day,
   departments,
@@ -704,6 +708,7 @@ export function ProjectDetails({
   visit,
   close,
   save,
+  remove,
 }: {
   p: Project
   projects: Project[]
@@ -716,6 +721,7 @@ export function ProjectDetails({
   visit: (id: string) => void
   close: () => void
   save: Save
+  remove?: (id: string) => Promise<void>
 }) {
   const isDrawer = variant === 'drawer'
   const isMarketing = user.role === 'Marketing'
@@ -763,6 +769,13 @@ export function ProjectDetails({
   } | null>(null)
   const [notice, setNotice] = useState('')
   const [expandedActivity, setExpandedActivity] = useState<number | null>(null)
+  const [moreOpen, setMoreOpen] = useState(false)
+  const [dangerMode, setDangerMode] = useState<'cancel' | 'delete' | null>(null)
+  const [cancelReason, setCancelReason] = useState('')
+  const [deleteTyped, setDeleteTyped] = useState('')
+  const [dangerBusy, setDangerBusy] = useState(false)
+  const [dangerError, setDangerError] = useState('')
+  const moreRef = useRef<HTMLDivElement>(null)
 
   const safeVersionIdx = Math.min(
     Math.max(0, versionIdx),
@@ -879,6 +892,32 @@ export function ProjectDetails({
     return () => clearTimeout(id)
   }, [notice])
 
+  useEffect(() => {
+    if (!moreOpen) return
+    const onPointerDown = (e: MouseEvent) => {
+      if (!moreRef.current?.contains(e.target as Node)) setMoreOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    return () => document.removeEventListener('mousedown', onPointerDown)
+  }, [moreOpen])
+
+  useEffect(() => {
+    setMoreOpen(false)
+    setDangerMode(null)
+    setCancelReason('')
+    setDeleteTyped('')
+    setDangerError('')
+  }, [p.id])
+
+  const deleteEligibility = useMemo(
+    () => canDeleteProject(p, projects),
+    [p, projects],
+  )
+  const confirmPhrase = p.sku.trim() || 'DELETE'
+  const canSubmitDelete =
+    deleteTyped.trim().toLowerCase() === confirmPhrase.toLowerCase()
+  const showSecondaryMenu = isMarketing && !isDrawer && (Boolean(remove) || (!p.closed && !p.state))
+
   const metaParts = isDrawer
     ? [p.sku || 'Item code pending', stageName, versionLabel].filter(Boolean)
     : [
@@ -906,6 +945,69 @@ export function ProjectDetails({
         {/* Top app bar */}
         <header className="pd-topbar">
           <div className="pd-topbar-actions">
+            {showSecondaryMenu && (
+              <div className="pd-more-wrap" ref={moreRef}>
+                <button
+                  type="button"
+                  className="pd-close-btn"
+                  aria-label="Workflow actions"
+                  aria-haspopup="menu"
+                  aria-expanded={moreOpen}
+                  title="Workflow actions"
+                  onClick={() => setMoreOpen((v) => !v)}
+                >
+                  <MoreHorizontal size={16} />
+                </button>
+                {moreOpen && (
+                  <div className="pd-more-menu" role="menu" aria-label="Workflow options">
+                    {!p.closed && !p.state && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="pd-more-item"
+                        onClick={() => {
+                          setMoreOpen(false)
+                          setDangerError('')
+                          setCancelReason('')
+                          setDangerMode('cancel')
+                        }}
+                      >
+                        <Ban size={15} />
+                        <div>
+                          <strong>Cancel workflow</strong>
+                          <small>Stop active review &amp; keep audit trail</small>
+                        </div>
+                      </button>
+                    )}
+                    {remove && (
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="pd-more-item is-danger"
+                        disabled={!deleteEligibility.ok}
+                        onClick={() => {
+                          if (!deleteEligibility.ok) return
+                          setMoreOpen(false)
+                          setDangerError('')
+                          setDeleteTyped('')
+                          setDangerMode('delete')
+                        }}
+                      >
+                        <Trash2 size={15} />
+                        <div>
+                          <strong>Delete workflow</strong>
+                          <small>
+                            {deleteEligibility.ok
+                              ? 'Remove accidental or duplicate entry'
+                              : deleteEligibility.reason}
+                          </small>
+                        </div>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
             {isDrawer && expand && (
               <button
                 type="button"
@@ -927,6 +1029,120 @@ export function ProjectDetails({
             </button>
           </div>
         </header>
+
+        {/* Inline secondary confirmation banner (never adjacent to Approve/Decline) */}
+        <AnimatePresence initial={false}>
+          {dangerMode && isMarketing && !isDrawer && (
+            <motion.form
+              className="pd-danger-sheet"
+              initial={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.16 }}
+              onSubmit={async (e) => {
+                e.preventDefault()
+                if (dangerBusy) return
+                setDangerBusy(true)
+                setDangerError('')
+                try {
+                  if (dangerMode === 'cancel') {
+                    await save({
+                      kind: 'cancel',
+                      id: p.id,
+                      revision: p.log.length,
+                      fields: { reason: cancelReason.trim() },
+                    })
+                    setDangerMode(null)
+                    setNotice('Workflow cancelled')
+                  } else if (dangerMode === 'delete' && remove) {
+                    if (!canSubmitDelete) {
+                      setDangerError(`Type ${confirmPhrase} to confirm deletion.`)
+                      setDangerBusy(false)
+                      return
+                    }
+                    await remove(p.id)
+                  }
+                } catch (err) {
+                  setDangerError(
+                    err instanceof Error ? err.message : 'Action failed. Try again.',
+                  )
+                } finally {
+                  setDangerBusy(false)
+                }
+              }}
+            >
+              <div className="pd-danger-copy">
+                <strong>
+                  {dangerMode === 'delete'
+                    ? 'Delete this workflow permanently?'
+                    : 'Cancel this workflow?'}
+                </strong>
+                <small>
+                  {dangerMode === 'delete'
+                    ? `This removes the workflow and its unshared draft files from the board. Type ${confirmPhrase} to confirm.`
+                    : 'Pending reviews will close as Cancelled while keeping the full audit history intact.'}
+                </small>
+              </div>
+              <div className="pd-danger-controls">
+                {dangerMode === 'delete' ? (
+                  <input
+                    type="text"
+                    className="pd-tabular"
+                    aria-label={`Type ${confirmPhrase} to confirm deletion`}
+                    placeholder={`Type ${confirmPhrase}`}
+                    value={deleteTyped}
+                    onChange={(e) => setDeleteTyped(e.target.value)}
+                    autoFocus
+                  />
+                ) : (
+                  <input
+                    type="text"
+                    aria-label="Cancellation reason (optional)"
+                    placeholder="Reason for cancellation (optional)"
+                    maxLength={160}
+                    value={cancelReason}
+                    onChange={(e) => setCancelReason(e.target.value)}
+                    autoFocus
+                  />
+                )}
+                <div className="pd-danger-btns">
+                  <button
+                    type="button"
+                    className="pd-btn-ghost"
+                    disabled={dangerBusy}
+                    onClick={() => {
+                      setDangerMode(null)
+                      setDangerError('')
+                    }}
+                  >
+                    Keep workflow
+                  </button>
+                  <button
+                    type="submit"
+                    className="pd-btn-confirm is-decline"
+                    disabled={
+                      dangerBusy || (dangerMode === 'delete' && !canSubmitDelete)
+                    }
+                  >
+                    {dangerBusy
+                      ? dangerMode === 'delete'
+                        ? 'Deleting…'
+                        : 'Cancelling…'
+                      : dangerMode === 'delete'
+                        ? 'Delete permanently'
+                        : 'Confirm cancel'}
+                  </button>
+                </div>
+              </div>
+              {dangerError && (
+                <p className="pd-df-error" role="alert">
+                  <AlertCircle size={14} />
+                  <span>{dangerError}</span>
+                </p>
+              )}
+            </motion.form>
+          )}
+        </AnimatePresence>
 
         {/* Title, status & compact metadata */}
         <div className="pd-head">
