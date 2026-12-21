@@ -1142,9 +1142,10 @@ function App() {
   }, [signedOut, data, account, loginTheme])
 
   useEffect(() => {
+    if (splashPhase !== 'loading' || splashMinElapsed) return
     const id = window.setTimeout(() => setSplashMinElapsed(true), 1600)
     return () => window.clearTimeout(id)
-  }, [])
+  }, [splashPhase, splashMinElapsed])
 
   // Determine authentication mode and active session on mount
   useEffect(() => {
@@ -1388,6 +1389,8 @@ function App() {
     }
     inMemoryAuthToken = body.token
     pendingThemeSyncRef.current = loginTheme === 'light' ? 'Light' : 'Dark'
+    setSplashMinElapsed(false)
+    setSplashPhase('loading')
     setAuthenticated(true)
     setSignedOut(false)
   }
@@ -1423,6 +1426,8 @@ function App() {
           }}
           onPinLogin={handlePinLogin}
           onReconnectBasic={() => {
+            setSplashMinElapsed(false)
+            setSplashPhase('loading')
             setSignedOut(false)
             void refresh()
           }}
@@ -1459,11 +1464,13 @@ function App() {
             Retry
           </button>
         </Empty>
-      ) : splashPhase === 'done' ? (
-        <PageLoader label="Opening workspace" />
       ) : null}
       <BrandSplash
-        phase={splashPhase}
+        phase={
+          !showLoginScreen && !ready && !warning && splashPhase === 'done'
+            ? 'loading'
+            : splashPhase
+        }
         stillFetching={!showLoginScreen && !ready && !warning}
       />
     </>
