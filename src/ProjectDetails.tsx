@@ -9,6 +9,7 @@ import { motion, AnimatePresence } from 'motion/react'
 import {
   AlertCircle,
   Ban,
+  CalendarClock,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -31,9 +32,11 @@ import {
   canDeleteProject,
   current,
   day,
+  defaultReviewerName,
   departments,
   displayVersion,
   hour,
+  INTERNAL_DESIGN_OWNER,
   stage,
   workflowStart,
   type Gate,
@@ -162,6 +165,276 @@ function buildTracker(p: Project, allProjects: Project[]): StageNode[] {
 }
 
 /* ==========================================================================
+   Inline Master Artwork Revision Form (appends v.2 / v.3 directly onto Master)
+   ========================================================================== */
+function ReviseMasterArtworkForm({
+  p,
+  itemIndex,
+  nextVersion,
+  save,
+  onDone,
+}: {
+  p: Project
+  itemIndex: number
+  nextVersion: number
+  save: Save
+  onDone: (msg: string) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [file, setFile] = useState<File | null>(null)
+  const [link, setLink] = useState('')
+  const [remarks, setRemarks] = useState('')
+  const [customTime, setCustomTime] = useState(false)
+  const [pickedDate, setPickedDate] = useState(() =>
+    dateInput(Date.now() - 60_000).slice(0, 10),
+  )
+  const [pickedTime, setPickedTime] = useState(() =>
+    dateInput(Date.now() - 60_000).slice(11, 16),
+  )
+  const [owners, setOwners] = useState<Owner[]>(() =>
+    p.items[itemIndex]?.versions.at(-1)?.gates.map((g) => g.owner) ||
+    p.workflow?.selectedReviewDepts || ['Quality', 'Arabic'],
+  )
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  function toggleOwner(owner: Owner) {
+    setOwners((prev) =>
+      prev.includes(owner)
+        ? prev.filter((o) => o !== owner)
+        : [...prev, owner],
+    )
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (busy) return
+    if (!file && !link.trim()) {
+      setError('Attach a revised artwork file or provide an HTTPS link.')
+      return
+    }
+    if (!owners.length) {
+      setError('Select at least one review department.')
+      return
+    }
+    let timestamp = 'auto'
+    let dueValue = 'auto'
+    if (customTime) {
+      if (!pickedDate) {
+        setError('Choose a date.')
+        return
+      }
+      const tp = pickedTime || '12:00'
+      const combined = `${pickedDate}T${tp.length === 5 ? `${tp}:00` : tp}`
+      const ms = Date.parse(combined + '+03:00')
+      if (!Number.isFinite(ms)) {
+        setError('Enter a valid date and time.')
+        return
+      }
+      if (ms > Date.now()) {
+        setError('Date and time cannot be in the future.')
+        return
+      }
+      const slaHours =
+        p.workflow?.priority === 'Urgent'
+          ? 12
+          : p.workflow?.priority === 'High'
+            ? 24
+            : 48
+      timestamp = combined
+      dueValue = dateInput(ms + slaHours * hour)
+    }
+
+    setBusy(true)
+    setError('')
+    try {
+      const encoded = file ? await attachment(file) : {}
+      await save({
+        kind: 'revise',
+        id: p.id,
+        item: itemIndex,
+        revision: p.log.length,
+        owners,
+        fields: {
+          artwork: timestamp,
+          review: timestamp,
+          due: dueValue,
+          remarks: remarks.trim(),
+        },
+        ...encoded,
+        meta: {
+          attachmentFileName: file?.name,
+          attachmentLink: link.trim() || undefined,
+        },
+      })
+      setOpen(false)
+      setFile(null)
+      setLink('')
+      setRemarks('')
+      onDone(`Master Artwork v.${nextVersion} submitted for review`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not submit revision.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className="pd-btn-ghost"
+        onClick={() => setOpen(true)}
+      >
+        <Plus size={14} />
+        <span>Revise Master Artwork (v.{nextVersion})</span>
+      </button>
+    )
+  }
+
+  return (
+    <div className="pd-action-box">
+      <form className="pd-wf-form" onSubmit={submit}>
+        <div className="pd-wf-head">
+          <h3>Revise Master Artwork · v.{nextVersion}</h3>
+          <small>
+            Appends v.{nextVersion} directly on this Master Artwork while keeping
+            all existing v.1–v.{nextVersion - 1} files and supplier proof links intact.
+          </small>
+        </div>
+
+        <div className="pd-time-toggle" role="group" aria-label="Revision timestamp">
+          <button
+            type="button"
+            aria-pressed={!customTime}
+            className={!customTime ? 'is-active' : undefined}
+            onClick={() => {
+              setCustomTime(false)
+              setError('')
+            }}
+          >
+            Now (Auto)
+          </button>
+          <button
+            type="button"
+            aria-pressed={customTime}
+            className={customTime ? 'is-active' : undefined}
+            onClick={() => {
+              setCustomTime(true)
+              setError('')
+            }}
+          >
+            <CalendarClock size={12} />
+            <span>Pick date &amp; time</span>
+          </button>
+        </div>
+
+        {customTime && (
+          <div className="pd-df-grid">
+            <label className="pd-df-field">
+              <span>Date</span>
+              <input
+                type="date"
+                className="pd-tabular"
+                max={dateInput(Date.now()).slice(0, 10)}
+                value={pickedDate}
+                onChange={(e) => setPickedDate(e.target.value)}
+              />
+            </label>
+            <label className="pd-df-field">
+              <span>Time (Qatar)</span>
+              <input
+                type="time"
+                className="pd-tabular"
+                value={pickedTime}
+                onChange={(e) => setPickedTime(e.target.value)}
+              />
+            </label>
+          </div>
+        )}
+
+        <label className="pd-df-attach">
+          <Paperclip size={14} />
+          <span>
+            {file
+              ? file.name
+              : 'Upload revised Master Artwork (PDF or image · max 5 MB)'}
+          </span>
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp,application/pdf"
+            onChange={(e) => setFile(e.target.files?.[0] || null)}
+          />
+        </label>
+
+        <label className="pd-df-field">
+          <span>Or HTTPS artwork link (optional)</span>
+          <input
+            type="url"
+            placeholder="https://"
+            value={link}
+            onChange={(e) => setLink(e.target.value)}
+          />
+        </label>
+
+        <label className="pd-df-field">
+          <span>Revision summary (optional)</span>
+          <textarea
+            rows={2}
+            maxLength={200}
+            value={remarks}
+            onChange={(e) => setRemarks(e.target.value)}
+            placeholder="What changed in this revision…"
+          />
+        </label>
+
+        <div className="pd-wf-depts">
+          <span>Review departments</span>
+          <div className="pd-dept-picks" role="group" aria-label="Review departments">
+            {departments.map((o) => {
+              const active = owners.includes(o)
+              return (
+                <button
+                  key={o}
+                  type="button"
+                  aria-pressed={active}
+                  className={`pd-dept-pick ${active ? 'is-selected' : ''}`}
+                  onClick={() => toggleOwner(o)}
+                >
+                  {active && <Check size={12} strokeWidth={2.8} />}
+                  <span>{o}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {error && (
+          <p className="pd-df-error" role="alert">
+            <AlertCircle size={14} />
+            <span>{error}</span>
+          </p>
+        )}
+
+        <div className="pd-df-actions">
+          <button
+            type="button"
+            className="pd-btn-ghost"
+            disabled={busy}
+            onClick={() => setOpen(false)}
+          >
+            Cancel
+          </button>
+          <button type="submit" className="pd-btn-confirm is-approve" disabled={busy}>
+            {busy ? 'Submitting…' : `Submit Artwork v.${nextVersion}`}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}
+
+/* ==========================================================================
    Inline Decision Form (preserves values on failure, never double-submits)
    ========================================================================== */
 function InlineDecisionForm({
@@ -183,16 +456,20 @@ function InlineDecisionForm({
   onDone: (msg: string) => void
   save: Save
 }) {
-  const defaultReviewer =
-    gate.reviewer || p.workflow?.assignedApprovers?.[gate.owner]?.userName || ''
-  const [reviewer, setReviewer] = useState(defaultReviewer)
+  const autoReviewer = defaultReviewerName(gate.owner, p, gate)
   const [comment, setComment] = useState('')
-  const [responseAt, setResponseAt] = useState(() => dateInput(Date.now()))
+  const [customTime, setCustomTime] = useState(() =>
+    Boolean(p.workflow?.historical),
+  )
+  const [decisionDate, setDecisionDate] = useState(() =>
+    dateInput(Math.max(gate.start, Date.now() - 60_000)).slice(0, 10),
+  )
+  const [decisionTime, setDecisionTime] = useState(() =>
+    dateInput(Math.max(gate.start, Date.now() - 60_000)).slice(11, 16),
+  )
   const [correctionOwner, setCorrectionOwner] = useState<Owner>(
     p.workflow?.workflowType === 'artwork' ? 'Design' : 'Supplier',
   )
-  const [sentAt, setSentAt] = useState(() => dateInput(Date.now()))
-  const [dueAt, setDueAt] = useState(() => dateInput(Date.now() + 2 * day))
   const [evidenceFile, setEvidenceFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -205,15 +482,33 @@ function InlineDecisionForm({
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (busy) return
-    const cleanReviewer = reviewer.trim()
     const cleanComment = comment.trim()
-    if (!cleanReviewer) {
-      setError('Enter the reviewer name.')
-      return
-    }
-    if (declined && !cleanComment) {
-      setError('A reason is required to decline.')
-      return
+    let responseValue = 'auto'
+    let sentValue = 'auto'
+    let dueValue = 'auto'
+    if (customTime) {
+      if (!decisionDate) {
+        setError('Choose a date.')
+        return
+      }
+      const timePart = decisionTime || '12:00'
+      const combined = `${decisionDate}T${timePart.length === 5 ? `${timePart}:00` : timePart}`
+      const ms = Date.parse(combined + '+03:00')
+      if (!Number.isFinite(ms)) {
+        setError('Enter a valid date and time.')
+        return
+      }
+      if (ms > Date.now()) {
+        setError('Date and time cannot be in the future.')
+        return
+      }
+      if (ms < gate.start) {
+        setError(`Must be on or after review started (${date(gate.start)}).`)
+        return
+      }
+      responseValue = combined
+      sentValue = combined
+      dueValue = dateInput(ms + 2 * day)
     }
     setBusy(true)
     setError('')
@@ -221,14 +516,14 @@ function InlineDecisionForm({
       const fields: Record<string, string> = {
         owner: gate.owner,
         status: declined ? 'Rejected' : 'Approved',
-        reviewer: cleanReviewer,
+        reviewer: autoReviewer,
         comment: cleanComment,
-        response: responseAt,
+        response: responseValue,
       }
       if (declined) {
         fields.correction = correctionOwner
-        fields.sent = sentAt
-        fields.due = dueAt
+        fields.sent = sentValue
+        fields.due = dueValue
       }
       let encoded: { file?: string; thumb?: string } = {}
       if (evidenceFile && evidenceFile.size > 0) {
@@ -268,35 +563,64 @@ function InlineDecisionForm({
         <strong>
           {declined ? 'Decline' : 'Approve'} {gate.owner}
         </strong>
-        <span className="pd-tabular">{versionLabel}</span>
+        <span className="pd-tabular">
+          {autoReviewer} · {versionLabel}
+        </span>
       </div>
 
-      <div className="pd-df-grid">
-        <label className="pd-df-field">
-          <span>Reviewer</span>
-          <input
-            type="text"
-            value={reviewer}
-            onChange={(e) => setReviewer(e.target.value)}
-            placeholder="Name of reviewer"
-            required
-          />
-        </label>
-        <label className="pd-df-field">
-          <span>Decision time (Qatar)</span>
-          <input
-            type="datetime-local"
-            step="1"
-            className="pd-tabular"
-            value={responseAt}
-            onChange={(e) => setResponseAt(e.target.value)}
-            required
-          />
-        </label>
+      <div className="pd-time-toggle" role="group" aria-label="Decision timestamp">
+        <button
+          type="button"
+          aria-pressed={!customTime}
+          className={!customTime ? 'is-active' : undefined}
+          onClick={() => {
+            setCustomTime(false)
+            setError('')
+          }}
+        >
+          Now (Auto)
+        </button>
+        <button
+          type="button"
+          aria-pressed={customTime}
+          className={customTime ? 'is-active' : undefined}
+          onClick={() => {
+            setCustomTime(true)
+            setError('')
+          }}
+        >
+          <CalendarClock size={12} />
+          <span>Pick date &amp; time</span>
+        </button>
       </div>
+
+      {customTime && (
+        <div className="pd-df-grid">
+          <label className="pd-df-field">
+            <span>Responded date</span>
+            <input
+              type="date"
+              className="pd-tabular"
+              min={dateInput(gate.start).slice(0, 10)}
+              max={dateInput(Date.now()).slice(0, 10)}
+              value={decisionDate}
+              onChange={(e) => setDecisionDate(e.target.value)}
+            />
+          </label>
+          <label className="pd-df-field">
+            <span>Time (Qatar)</span>
+            <input
+              type="time"
+              className="pd-tabular"
+              value={decisionTime}
+              onChange={(e) => setDecisionTime(e.target.value)}
+            />
+          </label>
+        </div>
+      )}
 
       <label className="pd-df-field">
-        <span>{declined ? 'Reason for decline *' : 'Remarks (optional)'}</span>
+        <span>Remarks (optional)</span>
         <textarea
           rows={2}
           maxLength={200}
@@ -304,49 +628,26 @@ function InlineDecisionForm({
           onChange={(e) => setComment(e.target.value)}
           placeholder={
             declined
-              ? 'Explain what needs to be revised…'
-              : 'Optional note from Outlook email…'
+              ? 'Optional note on what needs to change…'
+              : 'Optional note…'
           }
-          required={declined}
         />
       </label>
 
       {declined && (
-        <div className="pd-df-grid pd-df-grid-3">
-          <label className="pd-df-field">
-            <span>Correction owner</span>
-            <select
-              value={correctionOwner}
-              onChange={(e) => setCorrectionOwner(e.target.value as Owner)}
-            >
-              {departments.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="pd-df-field">
-            <span>Requested (Qatar)</span>
-            <input
-              type="datetime-local"
-              step="1"
-              className="pd-tabular"
-              value={sentAt}
-              onChange={(e) => setSentAt(e.target.value)}
-            />
-          </label>
-          <label className="pd-df-field">
-            <span>Due (Qatar)</span>
-            <input
-              type="datetime-local"
-              step="1"
-              className="pd-tabular"
-              value={dueAt}
-              onChange={(e) => setDueAt(e.target.value)}
-            />
-          </label>
-        </div>
+        <label className="pd-df-field">
+          <span>Send correction to</span>
+          <select
+            value={correctionOwner}
+            onChange={(e) => setCorrectionOwner(e.target.value as Owner)}
+          >
+            {departments.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
 
       <label className="pd-df-attach">
@@ -918,13 +1219,19 @@ export function ProjectDetails({
     deleteTyped.trim().toLowerCase() === confirmPhrase.toLowerCase()
   const showSecondaryMenu = isMarketing && !isDrawer && (Boolean(remove) || (!p.closed && !p.state))
 
+  const ownerLabel =
+    p.supplier ||
+    (p.workflow?.workflowType === 'artwork'
+      ? `${INTERNAL_DESIGN_OWNER}${!isGuest && p.workflow.intendedSupplier ? ` · Intended: ${p.workflow.intendedSupplier}` : ''}`
+      : '')
+
   const metaParts = isDrawer
     ? [p.sku || 'Item code pending', stageName, versionLabel].filter(Boolean)
     : [
         p.sku || 'Item code pending',
         p.company,
         p.workflow?.packaging || p.workflow?.packSize || p.category,
-        p.supplier,
+        ownerLabel,
         versionLabel,
       ].filter(Boolean)
 
@@ -1145,7 +1452,14 @@ export function ProjectDetails({
         </AnimatePresence>
 
         {/* Title, status & compact metadata */}
-        <div className="pd-head">
+        <div
+          className="pd-head"
+          onDoubleClick={(e) => {
+            if (!isDrawer || !expand) return
+            if ((e.target as HTMLElement).closest('button, input, a')) return
+            expand()
+          }}
+        >
           <div className="pd-head-row">
             <h1>{p.title}</h1>
             <span className={`pd-status ${stageToneClass(stageText)}`}>
@@ -1157,7 +1471,34 @@ export function ProjectDetails({
             {p.productId && !p.sku && isMarketing && (
               <AssignCode id={p.productId} />
             )}
+            {p.workflow?.sharedFrom && !isGuest && (
+              <button
+                type="button"
+                className="pd-inline-chip"
+                onClick={() => visit(p.workflow!.sharedFrom!.artworkId)}
+              >
+                Linked to Master Artwork v.{p.workflow.sharedFrom.artworkVersion} ↗
+              </button>
+            )}
           </div>
+          {!isGuest &&
+            p.workflow?.workflowType === 'artwork' &&
+            (p.workflow.nextStages?.length || 0) > 0 && (
+              <div className="pd-branch-links">
+                <span>Shared with:</span>
+                {p.workflow.nextStages!.map((ns) => (
+                  <button
+                    key={ns.id}
+                    type="button"
+                    className="pd-inline-chip"
+                    onClick={() => visit(ns.id)}
+                  >
+                    {ns.supplier}
+                    {ns.artworkVersion ? ` (v.${ns.artworkVersion})` : ''} ↗
+                  </button>
+                ))}
+              </div>
+            )}
           {p.items.length > 1 && (
             <div className="pd-deliverable-switch">
               {p.items.map((it, idx) => (
@@ -1374,9 +1715,9 @@ export function ProjectDetails({
                             : isPending && now >= g.start
                               ? duration(now - g.start)
                               : '—'
-                        const reviewerName =
-                          g.reviewer ||
-                          p.workflow?.assignedApprovers?.[g.owner]?.userName
+                        const reviewerName = isPending
+                          ? defaultReviewerName(g.owner, p, g)
+                          : g.reviewer || defaultReviewerName(g.owner, p, g)
                         const selectedChoice =
                           activeDecision?.owner === g.owner
                             ? activeDecision.declined
@@ -1542,6 +1883,23 @@ export function ProjectDetails({
                           suppliers={suppliers}
                         />
                       )}
+                      {p.workflow?.workflowType === 'artwork' &&
+                        !!p.signed &&
+                        !p.state &&
+                        proof?.correction?.status !== 'Pending' &&
+                        gates.every((g) => g.status === 'Approved') && (
+                          <ReviseMasterArtworkForm
+                            key={p.id + '-revise-' + itemIdx + '-' + item.versions.length}
+                            p={p}
+                            itemIndex={itemIdx}
+                            nextVersion={displayVersion(p, item.versions.length + 1)}
+                            save={async (c) => {
+                              await save(c)
+                              setVersionIdx(item.versions.length)
+                            }}
+                            onDone={(msg) => setNotice(msg)}
+                          />
+                        )}
                       {(!proof ||
                         proof.correction?.status === 'Pending' ||
                         stage(p) === 'Sign-off') && (

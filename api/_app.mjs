@@ -20,6 +20,16 @@ var departments = [
   "Supplier",
   "Procurement"
 ];
+var DEFAULT_DEPT_REVIEWERS = {
+  Design: "Nazir Abbas",
+  Quality: "Quality",
+  Arabic: "Shadi"
+};
+function isInternalDesignName(name) {
+  if (!name) return false;
+  const norm = name.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  return norm === "design" || norm === "design studio" || norm === "nazir" || norm === "nazir abbas" || norm === "design nazir abbas" || norm === "design nazir" || norm === "designer";
+}
 var hour = 36e5;
 var day = 24 * hour;
 function workflowStart(p) {
@@ -85,6 +95,9 @@ function actions(p) {
 }
 function requireValid(ok, message) {
   if (!ok) throw new Error(message);
+}
+function defaultReviewerName(owner, project, gate) {
+  return DEFAULT_DEPT_REVIEWERS[owner] || gate?.reviewer?.trim() || project?.workflow?.assignedApprovers?.[owner]?.userName?.trim() || owner;
 }
 function apply(previous, c, operator, now = Date.now()) {
   const f = c.fields;
@@ -157,6 +170,25 @@ function apply(previous, c, operator, now = Date.now()) {
         "Invalid workflow attachments"
       );
     }
+    const isNewArtwork = wfType === "artwork" && meta?.artworkSubtype === "New";
+    const rawSupplier = value("supplier");
+    requireValid(
+      isNewArtwork || !isInternalDesignName(rawSupplier),
+      "Design \xB7 Nazir Abbas is an internal stage owner, not an external supplier."
+    );
+    const rawIntended = (value("intendedSupplier") || meta?.intendedSupplier || "").trim().slice(0, 200);
+    const intendedSupplier = rawIntended && !isInternalDesignName(rawIntended) ? rawIntended : void 0;
+    const assignedSupplier = isNewArtwork ? "" : rawSupplier;
+    const mergedApprovers = meta?.assignedApprovers || isNewArtwork ? {
+      ...meta?.assignedApprovers || {},
+      ...wfType === "artwork" ? {
+        Design: meta?.assignedApprovers?.Design || {
+          userId: "usr_des_nazir",
+          userName: "Nazir Abbas",
+          email: "nazir@zad.qa"
+        }
+      } : {}
+    } : void 0;
     const sharedFileId = wfType && c.file ? crypto.randomUUID() : void 0;
     const p2 = {
       id,
@@ -164,7 +196,7 @@ function apply(previous, c, operator, now = Date.now()) {
       company: value("company"),
       brand: value("brand"),
       sku: value("sku"),
-      supplier: value("supplier"),
+      supplier: assignedSupplier,
       urgent: f.urgent === "on" || priority === "Urgent" || priority === "High",
       category,
       registered: Math.floor(now / 1e3) * 1e3,
@@ -181,12 +213,13 @@ function apply(previous, c, operator, now = Date.now()) {
               image: c.file?.startsWith("data:image/"),
               thumbnail: !!c.thumb
             } : {},
+            ...meta?.sharedFrom?.artworkVersion ? { artworkVersion: meta.sharedFrom.artworkVersion } : {},
             gates: depts.map((owner) => ({
               owner,
               start: reviewAt,
               due: deadline,
               status: "Pending",
-              reviewer: meta?.assignedApprovers?.[owner]?.userName
+              reviewer: mergedApprovers?.[owner]?.userName
             }))
           }
         ] : []
@@ -198,6 +231,8 @@ function apply(previous, c, operator, now = Date.now()) {
           workflowType: wfType,
           artworkSubtype: meta?.artworkSubtype,
           proofSubtype: meta?.proofSubtype,
+          intendedSupplier: wfType === "artwork" ? intendedSupplier : void 0,
+          sharedFrom: meta?.sharedFrom,
           priority,
           packSize: meta?.packSize || value("packSize") || void 0,
           subcategory: value("subcategory"),
@@ -208,7 +243,7 @@ function apply(previous, c, operator, now = Date.now()) {
           subStatus: isParallelProof ? "in_parallel_review" : "awaiting_design_upload",
           referenceCode,
           selectedReviewDepts: depts,
-          assignedApprovers: meta?.assignedApprovers,
+          assignedApprovers: mergedApprovers,
           additionalAttachments: c.additionalFiles?.map((f2) => ({
             id: crypto.randomUUID(),
             name: f2.name
@@ -239,7 +274,7 @@ function apply(previous, c, operator, now = Date.now()) {
     return p2;
   }
   requireValid(
-    previous && !previous.closed && !previous.state,
+    previous && !previous.state && (!previous.closed || c.kind === "revise" && previous.workflow?.workflowType === "artwork" && !!previous.signed),
     "Project unavailable"
   );
   const p = structuredClone(previous);
@@ -250,6 +285,61 @@ function apply(previous, c, operator, now = Date.now()) {
   const idx = c.item ?? 0, item = p.items[idx];
   requireValid(item, "Select a deliverable");
   const v = current(item);
+  if (c.kind === "revise") {
+    requireValid(
+      p.workflow?.workflowType === "artwork" && !!previous.signed,
+      "Master Artwork can only be revised after sign-off."
+    );
+    const owners = c.owners;
+    requireValid(
+      owners?.length && new Set(owners).size === owners.length && owners.every((o) => departments.includes(o)),
+      "Choose review departments"
+    );
+    const minAt = Math.max(previous.signed, v?.at ?? 0, p.received ?? p.registered);
+    const rawArtwork = value("artwork");
+    const rawReview = value("review");
+    const at = rawArtwork && rawArtwork !== "auto" ? time("artwork", minAt) : rawReview && rawReview !== "auto" ? Math.max(minAt, time("review", minAt)) : value("received") ? time("received", minAt) : Math.max(now, minAt);
+    const start = !rawReview || rawReview === "auto" ? at : time("review", at);
+    requireValid(start <= now, "Review requested cannot be in the future (Qatar time).");
+    const slaHours = p.workflow.priority === "Urgent" ? 12 : p.workflow.priority === "High" ? 24 : 48;
+    const rawDue = value("due") || value("deadline");
+    const due = !rawDue || rawDue === "auto" ? start + slaHours * hour : value("due") ? time("due", start + 1, Infinity) : time("deadline", start + 1, Infinity);
+    requireValid(
+      c.file || c.meta?.attachmentLink || value("reuse") === "on",
+      "Upload a revised Master Artwork file or provide an HTTPS link."
+    );
+    const nextVersion = displayVersion(p, item.versions.length + 1);
+    const proof = {
+      at,
+      type: "Artwork (Revision)",
+      gates: owners.map((owner) => ({
+        owner,
+        start,
+        due,
+        status: "Pending",
+        reviewer: defaultReviewerName(owner, p)
+      }))
+    };
+    if (c.file) {
+      proof.file = crypto.randomUUID();
+      proof.image = c.file.startsWith("data:image/");
+      proof.thumbnail = !!c.thumb;
+    } else if (value("reuse") === "on") {
+      proof.file = v?.file || p.workflow.attachmentId;
+      proof.image = v?.image;
+      proof.thumbnail = v?.thumbnail;
+    }
+    item.versions.push(proof);
+    p.signed = void 0;
+    p.communicated = void 0;
+    p.closed = void 0;
+    p.workflow.subStatus = "in_parallel_review";
+    if (c.meta?.attachmentLink) p.workflow.attachmentLink = c.meta.attachmentLink;
+    if (value("remarks")) p.workflow.remarks = value("remarks");
+    log(p, `Master artwork revision submitted \xB7 v.${nextVersion}`, at, idx, item.versions.length);
+    log(p, "Review requested \xB7 " + owners.join(", "), start, idx, item.versions.length);
+    return p;
+  }
   if (c.kind === "upload") {
     requireValid(
       !v || v.correction?.status === "Pending",
@@ -260,11 +350,10 @@ function apply(previous, c, operator, now = Date.now()) {
       owners?.length && new Set(owners).size === owners.length && owners.every((o) => departments.includes(o)),
       "Choose review departments"
     );
-    const at = time(
-      "artwork",
-      v?.correction?.start ?? p.received ?? p.registered
-    );
-    const start = time("review", 1, Infinity);
+    const rawArtwork = value("artwork");
+    const at = !rawArtwork || rawArtwork === "auto" ? Math.max(now, v?.correction?.start ?? p.received ?? p.registered) : time("artwork", v?.correction?.start ?? p.received ?? p.registered);
+    const rawReview = value("review");
+    const start = !rawReview || rawReview === "auto" ? at : time("review", 1, Infinity);
     requireValid(
       start >= at,
       "Review requested cannot be before artwork received."
@@ -273,7 +362,9 @@ function apply(previous, c, operator, now = Date.now()) {
       start <= now,
       "Review requested cannot be in the future (Qatar time)."
     );
-    const due = time("due", 1, Infinity);
+    const slaHours = p.workflow?.priority === "Urgent" ? 12 : p.workflow?.priority === "High" ? 24 : 48;
+    const rawDue = value("due");
+    const due = !rawDue || rawDue === "auto" ? start + slaHours * hour : time("due", 1, Infinity);
     requireValid(
       due > start,
       "Review deadline must be after the review request."
@@ -283,9 +374,10 @@ function apply(previous, c, operator, now = Date.now()) {
       v.correction.status = "Approved";
       log(p, "Correction received", at, idx, item.versions.length);
     }
+    const proofType = value("proof") || v?.type || (p.workflow?.workflowType === "artwork" ? "Artwork" : "Digital proof");
     const proof = {
       at,
-      type: required("proof"),
+      type: proofType,
       gates: owners.map((owner) => ({ owner, start, due, status: "Pending" }))
     };
     if (c.file) {
@@ -321,14 +413,15 @@ function apply(previous, c, operator, now = Date.now()) {
       (g) => g.owner === f.owner && g.status === "Pending"
     );
     requireValid(gate && v, "Review unavailable");
-    const at = time("response", gate.start);
+    const rawResponse = value("response");
+    const at = !rawResponse || rawResponse === "auto" ? Math.max(now, gate.start) : time("response", gate.start);
     requireValid(
       f.status === "Approved" || f.status === "Rejected",
       "Invalid decision"
     );
     gate.end = at;
     gate.status = f.status;
-    gate.reviewer = required("reviewer");
+    gate.reviewer = value("reviewer") || defaultReviewerName(gate.owner, previous, gate);
     gate.operator = operator;
     gate.comment = value("comment");
     if (c.file)
@@ -344,10 +437,10 @@ function apply(previous, c, operator, now = Date.now()) {
       item.versions.length
     );
     if (f.status === "Rejected") {
-      requireValid(gate.comment, "Enter a reason for declining this proof.");
       const owner = required("correction");
       requireValid(departments.includes(owner), "Invalid correction owner");
-      const start = time("sent", at);
+      const rawSent = value("sent");
+      const start = !rawSent || rawSent === "auto" ? Math.max(at, ...v.gates.map((g) => g.end ?? 0)) : time("sent", at);
       requireValid(
         v.gates.every((g) => !g.end || g.end <= start),
         "Correction cannot predate another recorded decision"
@@ -357,10 +450,12 @@ function apply(previous, c, operator, now = Date.now()) {
           g.status = "Cancelled";
           g.end = start;
         }
+      const rawDue = value("due");
+      const due = !rawDue || rawDue === "auto" ? start + 2 * day : time("due", start + 1, Infinity);
       v.correction = {
         owner,
         start,
-        due: time("due", start + 1, Infinity),
+        due,
         status: "Pending"
       };
       log(
@@ -372,15 +467,94 @@ function apply(previous, c, operator, now = Date.now()) {
       );
     }
   } else if (c.kind === "sign" && stage(p) === "Sign-off" && !p.signed) {
-    p.signed = time("signed", actions(p)[0].gate.start);
+    const rawSigned = value("signed");
+    p.signed = !rawSigned || rawSigned === "auto" ? Math.max(now, actions(p)[0].gate.start) : time("signed", actions(p)[0].gate.start);
     log(p, "Final sign-off", p.signed);
   } else if (c.kind === "close" && p.signed && stage(p) === "Sign-off") {
-    p.communicated = time("communicated", p.signed);
+    const rawCommunicated = value("communicated");
+    p.communicated = !rawCommunicated || rawCommunicated === "auto" ? Math.max(now, p.signed) : time("communicated", p.signed);
     p.closed = p.workflow?.historical ? p.communicated : now;
     log(p, "Approval communicated to Procurement", p.communicated);
     log(p, "Ticket closed", p.closed);
+  } else if (c.kind === "cancel") {
+    const reason = value("reason");
+    p.state = "Cancelled";
+    for (const item2 of p.items) {
+      for (const ver of item2.versions) {
+        for (const g of ver.gates) {
+          if (g.status === "Pending") {
+            g.status = "Cancelled";
+            g.end = now;
+          }
+        }
+        if (ver.correction?.status === "Pending") {
+          ver.correction.status = "Cancelled";
+          ver.correction.end = now;
+        }
+      }
+    }
+    log(
+      p,
+      reason ? `Workflow cancelled \xB7 ${reason}` : "Workflow cancelled",
+      now
+    );
   } else throw new Error("Invalid workflow transition");
   return p;
+}
+function canDeleteProject(p, allProjects = []) {
+  if (p.signed || p.communicated || p.closed) {
+    return {
+      ok: false,
+      reason: "Signed or closed workflows cannot be deleted. Keep the record for audit history."
+    };
+  }
+  if (p.workflow?.previousId || (p.workflow?.nextStages?.length ?? 0) > 0 || allProjects.some(
+    (other) => other.id !== p.id && (other.workflow?.previousId === p.id || other.workflow?.nextStages?.some((n) => n.id === p.id))
+  )) {
+    return {
+      ok: false,
+      reason: "Linked production stage workflows cannot be deleted. Cancel the workflow instead."
+    };
+  }
+  if (p.items.some((item) => item.versions.length > 1)) {
+    return {
+      ok: false,
+      reason: "Workflows with submitted revisions cannot be deleted. Cancel the workflow instead."
+    };
+  }
+  if (p.items.some(
+    (item) => item.versions.some(
+      (v) => v.gates.some(
+        (g) => g.status === "Approved" || g.status === "Rejected"
+      ) || v.correction && (v.correction.status === "Approved" || v.correction.status === "Rejected")
+    )
+  )) {
+    return {
+      ok: false,
+      reason: "Workflows with recorded department decisions cannot be deleted. Cancel the workflow instead."
+    };
+  }
+  return { ok: true };
+}
+function projectFileIds(p) {
+  const ids = /* @__PURE__ */ new Set();
+  const add = (id) => {
+    if (!id) return;
+    ids.add(id);
+    ids.add(id + "-thumb");
+  };
+  add(p.workflow?.attachmentId);
+  for (const extra of p.workflow?.additionalAttachments ?? []) {
+    add(extra.id);
+  }
+  for (const item of p.items) {
+    for (const v of item.versions) {
+      add(v.file);
+      for (const g of v.gates) add(g.evidence?.id);
+      add(v.correction?.evidence?.id);
+    }
+  }
+  return [...ids];
 }
 function displayVersion(p, local) {
   const start = Number(p.workflow?.stageVersion.match(/\d+/)?.[0]) || 1;
@@ -401,16 +575,29 @@ function officialCode(value) {
   return !!value.trim() && value.length <= 80 && !/[\u0000-\u001f]/.test(value) && !/^(?:pending|item[ -]?code pending|tbd|n\/?a|unknown|to be assigned|-+)$/i.test(value.trim());
 }
 var recordId = (r) => r.kind === "product" ? r.productId || productId(r.company, r.sku) : "supplier:" + key(r.name);
+function projectStatus(p, itemIdx) {
+  const v = p.items[itemIdx]?.versions.at(-1);
+  const rejected = v?.gates.some((g) => g.status === "Rejected");
+  const approved = p.signed || p.closed;
+  return {
+    v,
+    approved,
+    status: p.state || (approved ? "Approved" : rejected ? "Declined" : !v ? "Awaiting upload" : v.gates.some((g) => g.status === "Pending") ? "In review" : "Sign-off")
+  };
+}
 function catalog(records, projects) {
   const codes = /* @__PURE__ */ new Map();
   const products = /* @__PURE__ */ new Map(), suppliers = /* @__PURE__ */ new Map();
+  const artworkSubs = /* @__PURE__ */ new Map();
   function supplier(name) {
-    const id = key(name);
+    const clean = name.trim();
+    if (!clean || isInternalDesignName(clean)) return void 0;
+    const id = key(clean);
     if (!suppliers.has(id))
       suppliers.set(id, {
         id,
         kind: "supplier",
-        name,
+        name: clean,
         contact: "",
         email: "",
         phone: "",
@@ -424,27 +611,38 @@ function catalog(records, projects) {
     const id = data.productId || data.sku && codes.get(key(data.sku)) || recordId(data);
     if (data.sku) codes.set(key(data.sku), id);
     if (!products.has(id))
-      products.set(id, { ...data, id, journeys: [], last: 0 });
+      products.set(id, { ...data, id, journeys: [], branches: [], last: 0 });
     return products.get(id);
   }
   function journey(row, name, component) {
-    if (name) {
-      const s = supplier(name);
-      if (!s.products.includes(row)) s.products.push(row);
+    const clean = isInternalDesignName(name) ? "" : name.trim();
+    if (clean) {
+      const s = supplier(clean);
+      if (s && !s.products.includes(row)) s.products.push(row);
     }
-    let j = row.journeys.find((j2) => key(j2.supplier) === key(name));
+    let j = row.journeys.find((j2) => key(j2.supplier) === key(clean));
     if (!j) {
-      j = { supplier: name, component: row.packaging || component, history: [] };
+      j = { supplier: clean, component: row.packaging || component, history: [] };
       row.journeys.push(j);
     }
     return j;
   }
   for (const r of records) {
-    if (r.kind === "supplier") Object.assign(supplier(r.name), r);
-    else product(r);
+    if (r.kind === "supplier") {
+      const s = supplier(r.name);
+      if (s) Object.assign(s, r);
+    } else {
+      const cleanSup = isInternalDesignName(r.supplier) ? "" : r.supplier || "";
+      const pr = product({ ...r, supplier: cleanSup });
+      if (cleanSup) {
+        const s = supplier(cleanSup);
+        if (s && !s.products.includes(pr)) s.products.push(pr);
+      }
+    }
   }
   for (const p of [...projects].sort((a, b) => b.registered - a.registered)) {
-    const name = p.supplier.trim();
+    const rawName = (p.supplier || "").trim();
+    const name = isInternalDesignName(rawName) ? "" : rawName;
     const s = name ? supplier(name) : void 0;
     if (s) {
       s.projects.push(p);
@@ -469,33 +667,43 @@ function catalog(records, projects) {
       packaging: w?.packaging || "",
       supplier: name
     });
-    p.items.forEach((item, index) => {
-      const v = item.versions.at(-1);
+    const itemList = p.items.length ? p.items : [{ name: w?.packaging || "Master artwork", versions: [] }];
+    itemList.forEach((item, index) => {
+      const { v, approved, status } = projectStatus(p, index);
       const type = v?.type.toLowerCase() || "";
-      const stage2 = type.includes("cylinder") ? 3 : type.includes("cromalin") ? 2 : type.includes("digital") ? 1 : type.includes("artwork") ? 0 : w ? types.indexOf(w.workflowType) : 0;
-      const rejected = v?.gates.some((g) => g.status === "Rejected");
-      const approved = p.signed || p.closed;
-      const status = p.state || (approved ? "Approved" : rejected ? "Declined" : !v ? "Awaiting upload" : v.gates.some((g) => g.status === "Pending") ? "In review" : "Sign-off");
-      const number = displayVersion(p, item.versions.length);
-      journey(row, name, item.name).history.push({
+      const stage2 = type.includes("cylinder") ? 3 : type.includes("cromalin") ? 2 : type.includes("digital") ? 1 : type.includes("artwork") ? 0 : w ? Math.max(0, types.indexOf(w.workflowType)) : 0;
+      const number = displayVersion(p, Math.max(1, item.versions.length));
+      const sub = {
         p,
         item: index,
         stage: stage2,
         number,
         approved,
         status,
-        at: v?.at || p.registered
-      });
+        at: v?.at || p.received || p.registered
+      };
+      if (stage2 === 0) {
+        const list = artworkSubs.get(row.id) || [];
+        list.push(sub);
+        artworkSubs.set(row.id, list);
+      }
+      if (name || stage2 > 0) {
+        journey(row, name, item.name).history.push(sub);
+      }
       row.last = Math.max(row.last, approved || 0);
     });
   }
   for (const row of products.values()) {
-    if (row.supplier && !row.journeys.some((j) => key(j.supplier) === key(row.supplier)))
-      journey(row, row.supplier, "");
-    const artworks = row.journeys.flatMap((j) => j.history).filter((h) => h.stage === 0 && h.approved);
+    const cleanRowSup = isInternalDesignName(row.supplier) ? "" : (row.supplier || "").trim();
+    if (cleanRowSup && !row.journeys.some((j) => key(j.supplier) === key(cleanRowSup)))
+      journey(row, cleanRowSup, "");
+    const rawArtworks = (artworkSubs.get(row.id) || []).slice().sort((a, b) => b.at - a.at);
+    const signedArtworks = rawArtworks.filter((h) => h.approved);
     for (const j of row.journeys) {
-      const parents = new Set(j.history.map((h) => h.p.workflow?.previousId).filter(Boolean));
-      for (const artwork of artworks) {
+      const parents = new Set(
+        j.history.flatMap((h) => [h.p.workflow?.sharedFrom?.artworkId, h.p.workflow?.previousId]).filter(Boolean)
+      );
+      for (const artwork of signedArtworks) {
         if (parents.has(artwork.p.id) && !j.history.includes(artwork)) j.history.push(artwork);
       }
     }
@@ -503,6 +711,113 @@ function catalog(records, projects) {
     row.journeys.sort(
       (a, b) => (b.history[0]?.at || 0) - (a.history[0]?.at || 0)
     );
+    if (rawArtworks.length > 0) {
+      const allVersions = [];
+      const seenSubKey = /* @__PURE__ */ new Set();
+      const uniqueArtSubs = [];
+      const seenProjectItem = /* @__PURE__ */ new Set();
+      for (const sub of rawArtworks) {
+        const dedupKey = `${sub.p.id}:${sub.item}`;
+        if (seenProjectItem.has(dedupKey)) continue;
+        seenProjectItem.add(dedupKey);
+        uniqueArtSubs.push(sub);
+      }
+      for (const sub of uniqueArtSubs) {
+        const it = sub.p.items[sub.item];
+        const versions = it?.versions || [];
+        if (!versions.length) {
+          const vk = `${sub.p.id}:${sub.item}:0`;
+          if (!seenSubKey.has(vk)) {
+            seenSubKey.add(vk);
+            allVersions.push({
+              submission: sub,
+              versionNumber: displayVersion(sub.p, 1),
+              localIndex: 0,
+              at: sub.at,
+              status: sub.status,
+              fileId: sub.p.workflow?.attachmentId,
+              signed: sub.approved,
+              gates: []
+            });
+          }
+          continue;
+        }
+        versions.forEach((ver, localIndex) => {
+          const vk = `${sub.p.id}:${sub.item}:${localIndex}`;
+          if (seenSubKey.has(vk)) return;
+          seenSubKey.add(vk);
+          const verNum = displayVersion(sub.p, localIndex + 1);
+          const isLatest = localIndex === versions.length - 1;
+          const verApproved = ver.gates.length > 0 && ver.gates.every((g) => g.status === "Approved");
+          const verDeclined = ver.gates.some((g) => g.status === "Rejected");
+          const verStatus = isLatest ? sub.status : verDeclined ? "Declined" : verApproved ? "Approved" : "Closed";
+          allVersions.push({
+            submission: sub,
+            versionNumber: verNum,
+            localIndex,
+            at: ver.at,
+            status: verStatus,
+            fileId: ver.file || sub.p.workflow?.attachmentId,
+            signed: isLatest ? sub.approved : verApproved ? Math.max(...ver.gates.map((g) => g.end || ver.at)) : void 0,
+            gates: ver.gates
+          });
+        });
+      }
+      allVersions.sort((a, b) => b.at - a.at || b.versionNumber - a.versionNumber);
+      const primary = uniqueArtSubs.find((a) => !a.p.supplier.trim()) || uniqueArtSubs[0];
+      const intendedSupplier = uniqueArtSubs.map((a) => a.p.workflow?.intendedSupplier).find(Boolean);
+      const latestVersion = Math.max(1, ...allVersions.map((v) => v.versionNumber));
+      const latestSignedVersion = Math.max(
+        0,
+        ...allVersions.filter((v) => !!v.signed).map((v) => v.versionNumber)
+      );
+      row.master = {
+        submissions: uniqueArtSubs,
+        primary,
+        versions: allVersions,
+        latestVersion,
+        latestSignedVersion,
+        intendedSupplier,
+        status: primary?.status || allVersions[0]?.status || "Pending"
+      };
+    }
+    const branches = [];
+    for (const j of row.journeys) {
+      if (!j.supplier) continue;
+      const proofSubs = j.history.filter((h) => h.stage > 0);
+      const s1 = proofSubs.find((h) => h.stage === 1);
+      const s2 = proofSubs.find((h) => h.stage === 2);
+      const s3 = proofSubs.find((h) => h.stage === 3);
+      const refSub = proofSubs.find((h) => h.p.workflow?.sharedFrom || h.p.workflow?.previousId);
+      const sf = refSub?.p.workflow?.sharedFrom;
+      const prevId = sf?.artworkId || refSub?.p.workflow?.previousId;
+      const artMatch = (prevId ? row.master?.submissions.find((a) => a.p.id === prevId) : void 0) || j.history.find((h) => h.stage === 0) || row.master?.primary;
+      const pinnedVer = sf?.artworkVersion ?? artMatch?.p.workflow?.nextStages?.find((n) => key(n.supplier) === key(j.supplier))?.artworkVersion ?? artMatch?.number;
+      const pinnedFileId = sf?.artworkFileId ?? artMatch?.p.workflow?.nextStages?.find((n) => key(n.supplier) === key(j.supplier))?.artworkFileId ?? artMatch?.p.items[artMatch.item]?.versions.at(-1)?.file ?? artMatch?.p.workflow?.attachmentId;
+      const sharedArtwork = artMatch && pinnedVer ? {
+        projectId: artMatch.p.id,
+        version: pinnedVer,
+        fileId: pinnedFileId,
+        sharedAt: sf?.sharedAt || refSub?.p.received || artMatch.approved,
+        submission: artMatch
+      } : void 0;
+      const openSub = proofSubs.find((h) => !h.p.closed && !h.p.state);
+      const allProofsDone = Boolean(s1?.approved) && Boolean(s2?.approved) && Boolean(s3?.approved);
+      const branchStatus = openSub?.status || (allProofsDone ? "Production active" : proofSubs[0]?.status || "Allocated");
+      const outdated = Boolean(
+        sharedArtwork && row.master && row.master.latestSignedVersion > sharedArtwork.version
+      );
+      branches.push({
+        supplier: j.supplier,
+        component: j.component,
+        stages: [s1, s2, s3],
+        history: proofSubs,
+        sharedArtwork,
+        outdated,
+        status: branchStatus
+      });
+    }
+    row.branches = branches;
   }
   return {
     products: [...products.values()],
@@ -518,6 +833,10 @@ function validateRecord(input, directory) {
   };
   if (input.kind === "supplier") {
     const name = field("name"), email = field("email", false);
+    requireValid(
+      !isInternalDesignName(name),
+      "Design \xB7 Nazir Abbas is an internal stage owner and cannot be registered as an external supplier."
+    );
     requireValid(
       !directory.suppliers.some((s) => s.id === key(name)),
       "This supplier already exists."
@@ -542,7 +861,7 @@ function validateRecord(input, directory) {
     "This Itemcode already exists in the Library."
   );
   requireValid(
-    !supplier || directory.suppliers.some((s) => s.id === key(supplier)),
+    !supplier || !isInternalDesignName(supplier) && directory.suppliers.some((s) => s.id === key(supplier)),
     "Choose a registered supplier."
   );
   return {
@@ -841,9 +1160,31 @@ function advance(previous, c, operator, now = Date.now()) {
   const supplier = (w.workflowType === "artwork" ? c.fields.supplier : previous.supplier || c.fields.supplier)?.trim();
   requireValid(supplier && supplier.length <= 200, "Enter a supplier.");
   requireValid(
-    !w.nextStages?.some((s) => key(s.supplier) === key(supplier)),
-    "This supplier already has a linked proof."
+    !isInternalDesignName(supplier),
+    "Choose a printing supplier rather than internal Design."
   );
+  const maxVersion = Math.max(
+    ...previous.items.map((i) => displayVersion(previous, i.versions.length))
+  );
+  const requestedArtVer = c.meta?.sharedFrom?.artworkVersion ?? (c.fields.artworkVersion ? Number(c.fields.artworkVersion) : void 0);
+  const artworkVersion = requestedArtVer && Number.isFinite(requestedArtVer) && requestedArtVer >= 1 && requestedArtVer <= maxVersion ? requestedArtVer : maxVersion;
+  const existingForSupplier = (w.nextStages || []).filter(
+    (s) => key(s.supplier) === key(supplier)
+  );
+  if (w.workflowType === "artwork") {
+    const alreadySameOrNewer = existingForSupplier.some(
+      (s) => (s.artworkVersion ?? maxVersion) >= artworkVersion
+    );
+    requireValid(
+      !alreadySameOrNewer,
+      "This supplier already has a linked proof for artwork v." + artworkVersion + "."
+    );
+  } else {
+    requireValid(
+      existingForSupplier.length === 0,
+      "This supplier already has a linked proof."
+    );
+  }
   requireValid(
     c.file || c.meta?.attachmentLink,
     "Attach the new proof or provide an HTTPS link."
@@ -858,9 +1199,19 @@ function advance(previous, c, operator, now = Date.now()) {
     operator,
     now
   );
-  const version = Math.max(
-    ...previous.items.map((i) => displayVersion(previous, i.versions.length))
+  const primaryItem = previous.items[0];
+  const startVer = Number(w.stageVersion?.match(/\d+/)?.[0]) || 1;
+  const localVerIdx = Math.max(
+    0,
+    Math.min((primaryItem?.versions.length || 1) - 1, artworkVersion - startVer)
   );
+  const artworkFileId = primaryItem?.versions[localVerIdx]?.file || w.attachmentId;
+  const sharedFrom = w.workflowType === "artwork" ? {
+    artworkId: previous.id,
+    artworkVersion,
+    artworkFileId,
+    sharedAt: 0
+  } : w.sharedFrom;
   const child = apply(
     void 0,
     {
@@ -885,12 +1236,13 @@ function advance(previous, c, operator, now = Date.now()) {
       meta: {
         workflowType: next.type,
         historical: c.meta?.historical === true,
-        stageVersion: "v." + version,
+        stageVersion: c.meta?.stageVersion || (w.workflowType === "artwork" ? "v." + artworkVersion : "v." + maxVersion),
+        sharedFrom,
         productCategory: w.productCategory,
         packSize: w.packSize,
         artworkChannel: w.artworkChannel,
         priority: w.priority,
-        proofSubtype: "New",
+        proofSubtype: w.workflowType === "artwork" && existingForSupplier.length > 0 ? "Revision" : "New",
         attachmentFileName: c.meta?.attachmentFileName,
         attachmentLink: c.meta?.attachmentLink
       }
@@ -904,21 +1256,29 @@ function advance(previous, c, operator, now = Date.now()) {
   );
   child.productId = previous.productId;
   child.workflow.previousId = previous.id;
+  if (child.workflow?.sharedFrom && !child.workflow.sharedFrom.sharedAt) {
+    child.workflow.sharedFrom.sharedAt = child.received;
+  }
   parent.workflow.nextStages = [
     ...w.nextStages || [],
-    { id: child.id, supplier, type: next.type }
+    {
+      id: child.id,
+      supplier,
+      type: next.type,
+      ...w.workflowType === "artwork" ? { artworkVersion, artworkFileId, sharedAt: child.received } : {}
+    }
   ];
   parent.log.push({
     at: child.received,
     recorded: now,
     operator,
-    label: next.label + " started \xB7 " + supplier
+    label: next.label + " started \xB7 " + supplier + (w.workflowType === "artwork" ? ` (Artwork v.${artworkVersion})` : "")
   });
   child.log.push({
     at: child.received,
     recorded: now,
     operator,
-    label: "Continued from " + w.referenceCode
+    label: "Continued from " + w.referenceCode + (w.workflowType === "artwork" ? ` \xB7 Artwork v.${artworkVersion}` : "")
   });
   return { parent, child };
 }
@@ -1306,11 +1666,12 @@ function pgRecords(q) {
     getProject: async (id) => (await q(readProjects + " where id=$1 for update", [id]))[0]?.body,
     async saveProject(p) {
       const w = p.workflow;
-      if (p.supplier)
+      const externalSupplier = p.supplier && !isInternalDesignName(p.supplier) ? p.supplier.trim() : "";
+      if (externalSupplier)
         await register(
           {
             kind: "supplier",
-            name: p.supplier,
+            name: externalSupplier,
             contact: "",
             email: "",
             phone: ""
@@ -1318,7 +1679,7 @@ function pgRecords(q) {
           true
         );
       if (p.productId) {
-        if (p.supplier) await allocate(p.productId, p.supplier);
+        if (externalSupplier) await allocate(p.productId, externalSupplier);
       } else if (p.sku)
         p.productId = await register(
           {
@@ -1331,17 +1692,51 @@ function pgRecords(q) {
             subcategory: w?.subcategory || "",
             pack: w?.packSize || "",
             packaging: w?.packaging || "",
-            supplier: p.supplier
+            supplier: externalSupplier
           },
           true
         );
       await q(
         "insert into artflow.projects(id,product_id,name_key,body) values($1,$2,$3,$4) on conflict(id) do update set body=excluded.body,updated_at=now()",
-        [p.id, p.productId || null, key(p.supplier) || null, JSON.stringify(p)]
+        [p.id, p.productId || null, externalSupplier ? key(externalSupplier) : null, JSON.stringify(p)]
       );
+      if (w?.sharedFrom?.artworkId && externalSupplier) {
+        const [{ exists }] = await q(
+          "select to_regclass('artflow.artwork_shares') is not null as exists"
+        );
+        if (exists) {
+          await q(
+            `insert into artflow.artwork_shares(
+              id, product_id, artwork_project_id, artwork_version, supplier_key, proof_project_id, artwork_file_id, shared_at
+            ) values($1,$2,$3,$4,$5,$6,$7,$8)
+            on conflict(proof_project_id) do update set
+              artwork_project_id=excluded.artwork_project_id,
+              artwork_version=excluded.artwork_version,
+              artwork_file_id=excluded.artwork_file_id,
+              shared_at=excluded.shared_at`,
+            [
+              `${p.id}:v${w.sharedFrom.artworkVersion}`,
+              p.productId || null,
+              w.sharedFrom.artworkId,
+              w.sharedFrom.artworkVersion,
+              key(externalSupplier),
+              p.id,
+              w.sharedFrom.artworkFileId || null,
+              w.sharedFrom.sharedAt || p.received || p.registered
+            ]
+          );
+        }
+      }
+    },
+    async deleteProject(id) {
+      await q("delete from artflow.history where project_id=$1", [id]);
+      await q("delete from artflow.projects where id=$1", [id]);
     },
     async saveFile(id, mime, content) {
       await q("insert into artflow.files values($1,$2,$3)", [id, mime, content]);
+    },
+    async deleteFile(id) {
+      await q("delete from artflow.files where id=$1", [id]);
     },
     async getFile(id) {
       const row = (await q("select mime,content from artflow.files where id=$1", [id]))[0];
@@ -1915,7 +2310,7 @@ function collectKnownCompanies(projects) {
 }
 function collectKnownSuppliers(projects) {
   return uniqueStrings([
-    ...projects.map((p) => p.supplier),
+    ...projects.map((p) => p.supplier).filter((s) => !isInternalDesignName(s)),
     ...SUPPLIER_PRESETS
   ]);
 }
@@ -2281,10 +2676,12 @@ async function openStore(dbPath) {
     const listRecords = db.prepare("SELECT body FROM library ORDER BY rowid");
     const insertRecord = db.prepare("INSERT INTO library VALUES (?,?)");
     const saveStmt = db.prepare("INSERT OR REPLACE INTO projects VALUES (?,?)");
+    const deleteProjectStmt = db.prepare("DELETE FROM projects WHERE id=?");
     const listStmt = db.prepare("SELECT body FROM projects ORDER BY rowid DESC");
     const getStmt = db.prepare("SELECT body FROM projects WHERE id=?");
     const fileGetStmt = db.prepare("SELECT mime, content FROM files WHERE id=?");
     const fileSaveStmt = db.prepare("INSERT OR REPLACE INTO files VALUES (?,?,?)");
+    const fileDeleteStmt = db.prepare("DELETE FROM files WHERE id=?");
     const prefGetStmt = db.prepare(
       "SELECT body, updated_at FROM account_prefs WHERE id=?"
     );
@@ -2316,6 +2713,9 @@ async function openStore(dbPath) {
       saveProject: (p) => {
         saveStmt.run(p.id, JSON.stringify(p));
       },
+      deleteProject: (id) => {
+        deleteProjectStmt.run(id);
+      },
       getFile: (id) => {
         const row = fileGetStmt.get(id);
         if (!row) return void 0;
@@ -2326,6 +2726,9 @@ async function openStore(dbPath) {
       },
       saveFile: (id, mime, content) => {
         fileSaveStmt.run(id, mime, content);
+      },
+      deleteFile: (id) => {
+        fileDeleteStmt.run(id);
       },
       getAccountPrefs: (accountId) => {
         const row = prefGetStmt.get(accountId);
@@ -2381,9 +2784,15 @@ async function openStore(dbPath) {
         projects.delete(p.id);
         projects.set(p.id, p);
       },
+      deleteProject: (id) => {
+        projects.delete(id);
+      },
       getFile: (id) => files.get(id),
       saveFile: (id, mime, content) => {
         files.set(id, { mime, content });
+      },
+      deleteFile: (id) => {
+        files.delete(id);
       },
       getAccountPrefs: (accountId) => prefsMap.get(accountId),
       saveAccountPrefs: (accountId, prefs) => {
@@ -2830,21 +3239,81 @@ async function createApp(options = {}) {
     const projects = await store.listProjects();
     res.json(await dailyBrief(projects, Date.now()));
   });
+  function sanitizeProjectForGuest(p) {
+    const cleanGate = (g) => ({
+      owner: g.owner,
+      start: g.start,
+      due: g.due,
+      status: g.status,
+      end: g.end
+    });
+    return {
+      ...p,
+      items: p.items.map((item) => ({
+        name: item.name,
+        versions: item.versions.map((v) => ({
+          sample: v.sample,
+          type: v.type,
+          at: v.at,
+          gates: v.gates.map(cleanGate),
+          correction: v.correction ? cleanGate(v.correction) : void 0
+        }))
+      })),
+      log: p.log.map((entry) => ({
+        label: entry.label.split(" \xB7 ")[0] || entry.label,
+        at: entry.at,
+        recorded: entry.recorded,
+        operator: "",
+        item: entry.item,
+        version: entry.version
+      })),
+      workflow: p.workflow ? {
+        workflowType: p.workflow.workflowType,
+        artworkSubtype: p.workflow.artworkSubtype,
+        proofSubtype: p.workflow.proofSubtype,
+        priority: p.workflow.priority,
+        packSize: p.workflow.packSize,
+        stageVersion: p.workflow.stageVersion,
+        subcategory: p.workflow.subcategory,
+        packaging: p.workflow.packaging,
+        productCategory: p.workflow.productCategory,
+        artworkChannel: p.workflow.artworkChannel,
+        subStatus: p.workflow.subStatus,
+        referenceCode: p.workflow.referenceCode,
+        selectedReviewDepts: p.workflow.selectedReviewDepts,
+        historical: p.workflow.historical,
+        designFirst: p.workflow.designFirst,
+        previousId: p.workflow.previousId
+      } : void 0
+    };
+  }
   app.get("/api/projects", async (_req, res) => {
-    if (store.kind === "postgres" && res.locals.user.role === "Guest") {
-      return res.json({ user: res.locals.user, library: [], libraryDemo: true, projects: examples(Date.now()), logo: false, now: Date.now() });
+    const isGuest = res.locals.user.role === "Guest";
+    if (store.kind === "postgres" && isGuest) {
+      return res.json({
+        user: res.locals.user,
+        library: [],
+        libraryDemo: true,
+        projects: examples(Date.now()).map(sanitizeProjectForGuest),
+        logo: false,
+        now: Date.now()
+      });
     }
+    const rawProjects = await store.listProjects();
     res.json({
       user: res.locals.user,
-      library: await store.registrations(),
-      temporaryStorage: Boolean(process.env.VERCEL && !demo && store.kind !== "postgres"),
+      library: isGuest ? [] : await store.registrations(),
+      temporaryStorage: Boolean(
+        process.env.VERCEL && !demo && store.kind !== "postgres"
+      ),
       libraryDemo: demo && !empty,
-      projects: await store.listProjects(),
+      projects: isGuest ? rawProjects.map(sanitizeProjectForGuest) : rawProjects,
       logo: existsSync("dist/qfi.png") || existsSync("public/qfi.png"),
       now: Date.now()
     });
   });
   app.get("/api/files/:id", async (req, res) => {
+    if (res.locals.user.role === "Guest") return res.sendStatus(403);
     const file = await store.getFile(req.params.id);
     if (!file) return res.sendStatus(404);
     res.set("X-Content-Type-Options", "nosniff").set("Content-Security-Policy", "sandbox").type(file.mime).send(file.content);
@@ -2889,6 +3358,46 @@ async function createApp(options = {}) {
     const id = randomUUID();
     await store.saveDraft(id, (typeof req.body.title === "string" && req.body.title || form.title || form.sku || form.request || "Untitled").slice(0, 120), { form, files });
     res.json({ id });
+  });
+  app.delete("/api/projects/:id", async (req, res) => {
+    if (res.locals.user.role !== "Marketing") return res.sendStatus(403);
+    const targetId = String(req.params.id || "").trim();
+    if (!targetId || targetId.length > 128) {
+      return res.status(400).json({ error: "Invalid workflow identifier." });
+    }
+    try {
+      const outcome = await store.transaction(async (tx) => {
+        const existing = await tx.getProject(targetId);
+        if (!existing) return { status: 404, error: "Workflow not found." };
+        const allProjects = await tx.listProjects();
+        const check = canDeleteProject(existing, allProjects);
+        if (!check.ok) {
+          return { status: 409, error: check.reason || "Workflow cannot be deleted." };
+        }
+        const candidateFiles = projectFileIds(existing);
+        await tx.deleteProject(existing.id);
+        if (candidateFiles.length) {
+          const retainedFiles = /* @__PURE__ */ new Set();
+          for (const proj of allProjects) {
+            if (proj.id === existing.id) continue;
+            for (const fId of projectFileIds(proj)) retainedFiles.add(fId);
+          }
+          for (const fId of candidateFiles) {
+            if (!retainedFiles.has(fId)) await tx.deleteFile(fId);
+          }
+        }
+        return { status: 200, id: existing.id };
+      });
+      if (outcome.status !== 200) {
+        return res.status(outcome.status).json({ error: outcome.error });
+      }
+      return res.json({ ok: true, id: outcome.id });
+    } catch (e) {
+      if (store.kind === "postgres" && e instanceof Error && "code" in e) {
+        return res.status(503).json({ error: "Database write failed. No changes were saved." });
+      }
+      return res.status(400).json({ error: e instanceof Error ? e.message : "Unable to delete workflow" });
+    }
   });
   app.post(
     "/api/projects",
@@ -2957,8 +3466,8 @@ async function createApp(options = {}) {
                 p.log.push({ label: "Batch launched \xB7 " + batchId, at: p.registered, recorded: Date.now(), operator: res.locals.user.name });
               }
             }
-            if ((c.kind === "upload" || c.kind === "create") && c.file) {
-              const id = c.kind === "upload" ? current(p.items[c.item])?.file : p.workflow?.attachmentId;
+            if ((c.kind === "upload" || c.kind === "create" || c.kind === "revise") && c.file) {
+              const id = c.kind === "upload" || c.kind === "revise" ? current(p.items[c.item ?? 0])?.file : p.workflow?.attachmentId;
               if (!id) throw new Error("Attachment requires a workflow or proof");
               let size = await storeFile(tx, id, c.file);
               if (c.kind === "create") {

@@ -40,7 +40,10 @@ import {
 } from './batch'
 import type { ExtractedWorkflow } from '../server/extractWorkflow'
 import {
+  day,
   hour,
+  INTERNAL_DESIGN_OWNER,
+  isInternalDesignName,
   mediaTypes,
   type ApproverInfo,
   type Command,
@@ -115,6 +118,7 @@ export type DraftState = {
   packSize: string
   stageVersion: string
   supplier: string
+  intendedSupplier: string
   productCategory: string
   deliverables: string
   priority: PriorityLevel
@@ -222,6 +226,7 @@ function makeDefaultDraft(now: number): DraftState {
     packSize: '',
     stageVersion: 'v.1',
     supplier: '',
+    intendedSupplier: '',
     productCategory: '',
     deliverables: '',
     priority: 'Normal',
@@ -269,6 +274,7 @@ function sharedFromForm(form: DraftState): BatchSettings {
   return {
     workflowType: form.workflowType,
     supplier: form.supplier,
+    intendedSupplier: form.intendedSupplier,
     priority: form.priority,
     historical: form.historical,
     receivedAt: form.receivedAt,
@@ -458,9 +464,11 @@ export function NewWorkflowPage({
   const [form, setForm] = useState<DraftState>(() => {
     const draft = loadDraft(now, draftKey)
     if (!start || draft.title || draft.sku || draft.batch) return draft
+    const startSupplier = isInternalDesignName(start.supplier) ? '' : start.supplier
     const fields = {
       ...productFields(start.product),
-      supplier: start.supplier,
+      supplier: startSupplier,
+      intendedSupplier: startSupplier,
       deliverables: start.component || start.product.packaging,
     }
     return {
@@ -506,6 +514,10 @@ export function NewWorkflowPage({
   const category = categoryForChannel(form.artworkChannel)
   const isLabels = category === 'Labels'
   const isBatch = isLabels && !!form.batch && form.batch.rows.length >= 2
+  const isNewArtwork = form.workflowType === 'artwork' && form.artworkSubtype === 'New'
+  const isModifyArtwork = form.workflowType === 'artwork' && form.artworkSubtype === 'Modify'
+  const requiresSupplier = form.workflowType !== 'artwork'
+  const effectiveSupplier = isNewArtwork ? '' : form.supplier.trim()
 
   const hasSingleSelection =
     isLabels &&
@@ -627,7 +639,9 @@ export function NewWorkflowPage({
 
   const sortedSuppliers = useMemo(
     () =>
-      [...directory.suppliers].sort((a, b) => a.name.localeCompare(b.name)),
+      directory.suppliers
+        .filter((s) => !isInternalDesignName(s.name))
+        .sort((a, b) => a.name.localeCompare(b.name)),
     [directory.suppliers],
   )
 
@@ -696,12 +710,12 @@ export function NewWorkflowPage({
 
   const conflict = useMemo(() => {
     if (!isLabels || isBatch || !matched) return undefined
-    return activeMatch(projects, matched, form.supplier, form.workflowType)
-  }, [form.supplier, form.workflowType, isBatch, isLabels, matched, projects])
+    return activeMatch(projects, matched, effectiveSupplier, form.workflowType)
+  }, [effectiveSupplier, form.workflowType, isBatch, isLabels, matched, projects])
 
   const recommendedVersion = useMemo(
-    () => recommendedVersionFor(matched, form.supplier, form.workflowType),
-    [form.supplier, form.workflowType, matched],
+    () => recommendedVersionFor(matched, effectiveSupplier, form.workflowType),
+    [effectiveSupplier, form.workflowType, matched],
   )
 
   const effectiveVersion =
@@ -768,17 +782,23 @@ export function NewWorkflowPage({
   // Check if supplier matches known directory entry
   const selectedSupplierObj = useMemo(
     () =>
-      directory.suppliers.find(
+      sortedSuppliers.find(
         (s) => key(s.name) === key(form.supplier || ''),
       ),
-    [directory.suppliers, form.supplier],
+    [sortedSuppliers, form.supplier],
   )
 
   useEffect(() => {
-    if (form.supplier && !selectedSupplierObj && sortedSuppliers.length > 0) {
+    if (
+      !isNewArtwork &&
+      form.supplier &&
+      !isInternalDesignName(form.supplier) &&
+      !selectedSupplierObj &&
+      sortedSuppliers.length > 0
+    ) {
       setCustomSupplierMode(true)
     }
-  }, [form.supplier, selectedSupplierObj, sortedSuppliers.length])
+  }, [form.supplier, isNewArtwork, selectedSupplierObj, sortedSuppliers.length])
 
   function updateField<K extends keyof DraftState>(
     field: K,
@@ -833,15 +853,24 @@ export function NewWorkflowPage({
     setForm((prev) => {
       const shared = sharedFromForm(prev)
       if (selectedEntries.length === 0) {
+        const prodSup = nextEntry.productId
+          ? directory.products.find((p) => p.productId === nextEntry.productId)
+              ?.supplier || ''
+          : ''
+        const cleanProdSup = isInternalDesignName(prodSup) ? '' : prodSup
         const nextSupplier =
-          !prev.touched.includes('supplier') && nextEntry.productId
-            ? directory.products.find((p) => p.productId === nextEntry.productId)
-                ?.supplier || prev.supplier
+          !prev.touched.includes('supplier') && cleanProdSup
+            ? cleanProdSup
             : prev.supplier
+        const nextIntended =
+          !prev.touched.includes('intendedSupplier') && cleanProdSup
+            ? cleanProdSup
+            : prev.intendedSupplier
         return {
           ...prev,
           ...entryToFormFields(nextEntry),
           supplier: nextSupplier,
+          intendedSupplier: nextIntended,
           batch: undefined,
           stageVersion: 'v.1',
           touched: [
@@ -1093,12 +1122,16 @@ export function NewWorkflowPage({
   function selectPriority(level: PriorityLevel) {
     setError('')
     setForm((prev) => {
+      const baseMs = prev.historical
+        ? Date.parse((prev.reviewAt || prev.receivedAt) + '+03:00')
+        : now
+      const anchor = Number.isFinite(baseMs) ? baseMs : now
       const next: DraftState = {
         ...prev,
         priority: level,
         deadlineAt: prev.touched.includes('deadlineAt')
           ? prev.deadlineAt
-          : dateInput(now + prioritySlaHours(level) * hour),
+          : dateInput(anchor + prioritySlaHours(level) * hour),
         touched: [...new Set([...prev.touched, 'priority'])],
       }
       if (prev.batch) {
@@ -1275,6 +1308,12 @@ export function NewWorkflowPage({
       return ''
     }
     if (index === 2) {
+      if (requiresSupplier && !form.supplier.trim()) {
+        return 'Select or enter a printing supplier for this proof stage.'
+      }
+      if (!isNewArtwork && isInternalDesignName(form.supplier)) {
+        return 'Design · Nazir Abbas is internal. Choose an external printing supplier.'
+      }
       const received = Date.parse(form.receivedAt + '+03:00')
       const review =
         form.historical && !awaitingDesign && form.reviewAt
@@ -1426,7 +1465,7 @@ export function NewWorkflowPage({
             : '',
           subcategory: matched?.subcategory || form.subcategory || '',
           packaging: matched?.packaging || form.packaging || '',
-          supplier: form.supplier.trim(),
+          supplier: effectiveSupplier,
           packSize: form.packSize.trim(),
           productCategory: form.productCategory.trim(),
           received: form.receivedAt,
@@ -1451,6 +1490,10 @@ export function NewWorkflowPage({
             form.workflowType === 'artwork' ? form.artworkSubtype : undefined,
           proofSubtype:
             form.workflowType !== 'artwork' ? form.proofSubtype : undefined,
+          intendedSupplier:
+            isNewArtwork && form.intendedSupplier.trim()
+              ? form.intendedSupplier.trim()
+              : undefined,
           priority: form.priority,
           packSize: form.packSize.trim() || undefined,
           stageVersion: effectiveVersion,
@@ -2153,7 +2196,7 @@ export function NewWorkflowPage({
                           activeMatch(
                             projects,
                             rowProd,
-                            form.supplier,
+                            effectiveSupplier,
                             form.workflowType,
                           )
                         const codeLabel =
@@ -2277,84 +2320,143 @@ export function NewWorkflowPage({
           </div>
         )}
 
-        {/* SLIDE 3: SUPPLIER & PRIORITY */}
+        {/* SLIDE 3: OWNER / SUPPLIER & PRIORITY */}
         {step === 2 && (
           <div className="nw-slide">
             <div className="nw-slide-head">
-              <h2>Supplier &amp; Timing</h2>
+              <h2>
+                {isNewArtwork ? 'Artwork Owner & Timing' : 'Supplier & Timing'}
+              </h2>
               <p>
-                {isBatch
-                  ? 'These settings apply to every SKU in the batch. Override individual items below if needed.'
-                  : 'Assign the supplier or printer and set your SLA priority.'}
+                {isNewArtwork
+                  ? 'New Master Artwork starts internally with Design Studio before selective sharing to printing suppliers.'
+                  : isBatch
+                    ? 'These settings apply to every SKU in the batch. Override individual items below if needed.'
+                    : 'Assign the printing supplier and set your SLA priority.'}
               </p>
             </div>
 
-            <div className="nw-group">
-              <div className="nw-label-row">
-                <label htmlFor="nw-supplier" className="nw-label">
-                  Supplier / Printer
-                </label>
-                {sortedSuppliers.length > 0 && (
-                  <button
-                    type="button"
-                    className="nw-inline-link"
-                    onClick={() => {
-                      setCustomSupplierMode((v) => !v)
-                      if (!customSupplierMode) updateField('supplier', '')
-                    }}
-                  >
-                    {customSupplierMode
-                      ? 'Choose from directory'
-                      : '+ Add new supplier'}
-                  </button>
-                )}
-              </div>
+            {isNewArtwork ? (
+              <div className="nw-group">
+                <div className="nw-owner-box">
+                  <div className="nw-owner-badge">
+                    <span className="nw-label">First-stage owner</span>
+                    <strong>{INTERNAL_DESIGN_OWNER} (Internal)</strong>
+                    <small>
+                      Master Artwork will sit under Design until approved and
+                      ready to share with printing vendors.
+                    </small>
+                  </div>
+                </div>
 
-              {!customSupplierMode && sortedSuppliers.length > 0 ? (
-                <>
+                <div className="nw-field">
+                  <label htmlFor="nw-intended-supplier">
+                    Intended Supplier (if known, optional)
+                  </label>
                   <select
-                    id="nw-supplier"
-                    value={selectedSupplierObj?.name || form.supplier}
-                    onChange={(e) => updateField('supplier', e.target.value)}
+                    id="nw-intended-supplier"
+                    value={form.intendedSupplier}
+                    onChange={(e) =>
+                      updateField('intendedSupplier', e.target.value)
+                    }
                   >
-                    <option value="">Internal / Not assigned yet</option>
+                    <option value="">
+                      Not decided yet — choose when sharing
+                    </option>
                     {sortedSuppliers.map((s) => (
                       <option key={s.id} value={s.name}>
                         {s.name}
                       </option>
                     ))}
                   </select>
-                  {selectedSupplierObj &&
-                    (selectedSupplierObj.contact || selectedSupplierObj.email) && (
-                      <small className="nw-muted-copy">
-                        {[selectedSupplierObj.contact, selectedSupplierObj.email]
-                          .filter(Boolean)
-                          .join(' · ')}
-                      </small>
-                    )}
-                </>
-              ) : (
-                <div className="nw-grid-2">
-                  <div className="nw-field">
-                    <input
-                      id="nw-supplier"
-                      type="text"
-                      placeholder="New supplier or printer name"
-                      value={form.supplier}
-                      onChange={(e) => updateField('supplier', e.target.value)}
-                    />
-                  </div>
-                  <div className="nw-field">
-                    <input
-                      type="text"
-                      placeholder="Contact name or email (optional)"
-                      value={customSupplierNote}
-                      onChange={(e) => setCustomSupplierNote(e.target.value)}
-                    />
-                  </div>
+                  <small className="nw-muted-copy">
+                    Optional pre-selection only — does not initiate a supplier
+                    proof workflow until Master Artwork is signed off.
+                  </small>
                 </div>
-              )}
-            </div>
+              </div>
+            ) : (
+              <div className="nw-group">
+                <div className="nw-label-row">
+                  <label htmlFor="nw-supplier" className="nw-label">
+                    Printing Supplier {requiresSupplier ? '*' : '(optional)'}
+                  </label>
+                  {sortedSuppliers.length > 0 && (
+                    <button
+                      type="button"
+                      className="nw-inline-link"
+                      onClick={() => {
+                        setCustomSupplierMode((v) => !v)
+                        if (!customSupplierMode) updateField('supplier', '')
+                      }}
+                    >
+                      {customSupplierMode
+                        ? 'Choose from directory'
+                        : '+ Add new supplier'}
+                    </button>
+                  )}
+                </div>
+
+                {!customSupplierMode && sortedSuppliers.length > 0 ? (
+                  <>
+                    <select
+                      id="nw-supplier"
+                      required={requiresSupplier}
+                      value={selectedSupplierObj?.name || form.supplier}
+                      onChange={(e) => updateField('supplier', e.target.value)}
+                    >
+                      <option value="">
+                        {requiresSupplier
+                          ? 'Select printing supplier…'
+                          : isModifyArtwork
+                            ? 'Internal / No supplier assigned'
+                            : 'Select printing supplier…'}
+                      </option>
+                      {sortedSuppliers.map((s) => (
+                        <option key={s.id} value={s.name}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                    {selectedSupplierObj &&
+                      (selectedSupplierObj.contact ||
+                        selectedSupplierObj.email) && (
+                        <small className="nw-muted-copy">
+                          {[
+                            selectedSupplierObj.contact,
+                            selectedSupplierObj.email,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </small>
+                      )}
+                  </>
+                ) : (
+                  <div className="nw-grid-2">
+                    <div className="nw-field">
+                      <input
+                        id="nw-supplier"
+                        type="text"
+                        required={requiresSupplier}
+                        placeholder="New printing supplier name"
+                        value={form.supplier}
+                        onChange={(e) =>
+                          updateField('supplier', e.target.value)
+                        }
+                      />
+                    </div>
+                    <div className="nw-field">
+                      <input
+                        type="text"
+                        placeholder="Contact name or email (optional)"
+                        value={customSupplierNote}
+                        onChange={(e) => setCustomSupplierNote(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
 
             <div className="nw-group">
               <span className="nw-label">Priority &amp; SLA</span>
@@ -2383,73 +2485,234 @@ export function NewWorkflowPage({
               </small>
             </div>
 
-            {/* Quiet collapsible timing, historical mode, version */}
+            {/* Timing: Live vs Past / Custom date & time */}
+            <div className="nw-group">
+              <span className="nw-label">Received timing (Qatar)</span>
+              <div className="nw-subtoggle nw-subtoggle-inline">
+                <button
+                  type="button"
+                  aria-pressed={!form.historical}
+                  onClick={() => {
+                    const freshNow = dateInput(Date.now() - 60_000)
+                    setError('')
+                    setForm((prev) => {
+                      const next: DraftState = {
+                        ...prev,
+                        historical: false,
+                        receivedAt: freshNow,
+                        reviewAt: freshNow,
+                        deadlineAt: dateInput(
+                          Date.now() + prioritySlaHours(prev.priority) * hour,
+                        ),
+                      }
+                      if (prev.batch) {
+                        next.batch = { ...prev.batch, shared: sharedFromForm(next) }
+                      }
+                      return next
+                    })
+                  }}
+                >
+                  Live (Now)
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={!!form.historical}
+                  onClick={() => {
+                    setError('')
+                    setForm((prev) => {
+                      const next: DraftState = {
+                        ...prev,
+                        historical: true,
+                        reviewAt: prev.reviewAt || prev.receivedAt,
+                      }
+                      if (prev.batch) {
+                        next.batch = { ...prev.batch, shared: sharedFromForm(next) }
+                      }
+                      return next
+                    })
+                  }}
+                >
+                  Past / Custom date
+                </button>
+              </div>
+
+              {form.historical && (
+                <div className="nw-grid-2">
+                  <div className="nw-field">
+                    <label htmlFor="nw-received-date">Received date</label>
+                    <input
+                      id="nw-received-date"
+                      className="nw-tabular"
+                      type="date"
+                      max={dateInput(Date.now()).slice(0, 10)}
+                      value={form.receivedAt.slice(0, 10)}
+                      onChange={(e) => {
+                        const d = e.target.value
+                        if (!d) return
+                        const t = form.receivedAt.slice(11, 16) || '10:00'
+                        const nextReceived = `${d}T${t}:00`
+                        const recMs = Date.parse(nextReceived + '+03:00')
+                        setError('')
+                        setForm((prev) => {
+                          const next: DraftState = {
+                            ...prev,
+                            receivedAt: nextReceived,
+                            reviewAt: prev.touched.includes('reviewAt')
+                              ? prev.reviewAt
+                              : nextReceived,
+                            deadlineAt:
+                              !prev.touched.includes('deadlineAt') &&
+                              Number.isFinite(recMs)
+                                ? dateInput(
+                                    recMs +
+                                      prioritySlaHours(prev.priority) * hour,
+                                  )
+                                : prev.deadlineAt,
+                            touched: [
+                              ...new Set([...prev.touched, 'receivedAt']),
+                            ],
+                          }
+                          if (prev.batch) {
+                            next.batch = {
+                              ...prev.batch,
+                              shared: sharedFromForm(next),
+                            }
+                          }
+                          return next
+                        })
+                      }}
+                    />
+                  </div>
+                  <div className="nw-field">
+                    <label htmlFor="nw-received-time">Time (Qatar)</label>
+                    <input
+                      id="nw-received-time"
+                      className="nw-tabular"
+                      type="time"
+                      value={form.receivedAt.slice(11, 16)}
+                      onChange={(e) => {
+                        const t = e.target.value || '10:00'
+                        const d =
+                          form.receivedAt.slice(0, 10) ||
+                          dateInput(Date.now()).slice(0, 10)
+                        const nextReceived = `${d}T${t}:00`
+                        const recMs = Date.parse(nextReceived + '+03:00')
+                        setError('')
+                        setForm((prev) => {
+                          const next: DraftState = {
+                            ...prev,
+                            receivedAt: nextReceived,
+                            reviewAt: prev.touched.includes('reviewAt')
+                              ? prev.reviewAt
+                              : nextReceived,
+                            deadlineAt:
+                              !prev.touched.includes('deadlineAt') &&
+                              Number.isFinite(recMs)
+                                ? dateInput(
+                                    recMs +
+                                      prioritySlaHours(prev.priority) * hour,
+                                  )
+                                : prev.deadlineAt,
+                            touched: [
+                              ...new Set([...prev.touched, 'receivedAt']),
+                            ],
+                          }
+                          if (prev.batch) {
+                            next.batch = {
+                              ...prev.batch,
+                              shared: sharedFromForm(next),
+                            }
+                          }
+                          return next
+                        })
+                      }}
+                    />
+                  </div>
+                  <div className="nw-field">
+                    <label htmlFor="nw-deadline-date">Deadline date</label>
+                    <input
+                      id="nw-deadline-date"
+                      className="nw-tabular"
+                      type="date"
+                      value={form.deadlineAt.slice(0, 10)}
+                      onChange={(e) => {
+                        const d = e.target.value
+                        if (!d) return
+                        const t = form.deadlineAt.slice(11, 16) || '18:00'
+                        updateField('deadlineAt', `${d}T${t}:00`)
+                      }}
+                    />
+                  </div>
+                  <div className="nw-field">
+                    <label htmlFor="nw-deadline-time">Deadline time</label>
+                    <input
+                      id="nw-deadline-time"
+                      className="nw-tabular"
+                      type="time"
+                      value={form.deadlineAt.slice(11, 16)}
+                      onChange={(e) => {
+                        const t = e.target.value || '18:00'
+                        const d =
+                          form.deadlineAt.slice(0, 10) ||
+                          dateInput(Date.now() + 2 * day).slice(0, 10)
+                        updateField('deadlineAt', `${d}T${t}:00`)
+                      }}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Quiet collapsible version & deliverables */}
             <details className="nw-disclosure">
               <summary>
-                <span>Timing, version &amp; historical entry</span>
+                <span>Stage version &amp; deliverables</span>
                 <ChevronDown size={15} />
               </summary>
               <div className="nw-disclosure-body">
-                <div className="nw-subtoggle nw-subtoggle-inline">
-                  <button
-                    type="button"
-                    aria-pressed={!form.historical}
-                    onClick={() => updateField('historical', false)}
-                  >
-                    Live workflow
-                  </button>
-                  <button
-                    type="button"
-                    aria-pressed={!!form.historical}
-                    onClick={() => updateField('historical', true)}
-                  >
-                    Historical entry
-                  </button>
-                </div>
-
                 <div className="nw-grid-2">
-                  <div className="nw-field">
-                    <label htmlFor="nw-received">Received (Qatar)</label>
-                    <input
-                      id="nw-received"
-                      className="nw-tabular"
-                      type="datetime-local"
-                      step="1"
-                      value={form.receivedAt}
-                      onChange={(e) =>
-                        updateField('receivedAt', e.target.value)
-                      }
-                    />
-                  </div>
-                  <div className="nw-field">
-                    <label htmlFor="nw-deadline">Deadline (Qatar)</label>
-                    <input
-                      id="nw-deadline"
-                      className="nw-tabular"
-                      type="datetime-local"
-                      step="1"
-                      value={form.deadlineAt}
-                      onChange={(e) =>
-                        updateField('deadlineAt', e.target.value)
-                      }
-                    />
-                  </div>
                   {form.historical && !awaitingDesign && (
-                    <div className="nw-field">
-                      <label htmlFor="nw-review-time">
-                        Review requested (Qatar)
-                      </label>
-                      <input
-                        id="nw-review-time"
-                        className="nw-tabular"
-                        type="datetime-local"
-                        step="1"
-                        value={form.reviewAt || form.receivedAt}
-                        onChange={(e) =>
-                          updateField('reviewAt', e.target.value)
-                        }
-                      />
-                    </div>
+                    <>
+                      <div className="nw-field">
+                        <label htmlFor="nw-review-date">
+                          Review requested date
+                        </label>
+                        <input
+                          id="nw-review-date"
+                          className="nw-tabular"
+                          type="date"
+                          max={dateInput(Date.now()).slice(0, 10)}
+                          value={(form.reviewAt || form.receivedAt).slice(0, 10)}
+                          onChange={(e) => {
+                            const d = e.target.value
+                            if (!d) return
+                            const base = form.reviewAt || form.receivedAt
+                            const t = base.slice(11, 16) || '10:00'
+                            updateField('reviewAt', `${d}T${t}:00`)
+                          }}
+                        />
+                      </div>
+                      <div className="nw-field">
+                        <label htmlFor="nw-review-time">
+                          Review time (Qatar)
+                        </label>
+                        <input
+                          id="nw-review-time"
+                          className="nw-tabular"
+                          type="time"
+                          value={(form.reviewAt || form.receivedAt).slice(
+                            11,
+                            16,
+                          )}
+                          onChange={(e) => {
+                            const t = e.target.value || '10:00'
+                            const base = form.reviewAt || form.receivedAt
+                            const d = base.slice(0, 10)
+                            updateField('reviewAt', `${d}T${t}:00`)
+                          }}
+                        />
+                      </div>
+                    </>
                   )}
                   {!isBatch && (
                     <div className="nw-field">
@@ -2505,24 +2768,26 @@ export function NewWorkflowPage({
                           <small>{row.sku || 'Code pending'}</small>
                         </div>
                         <div className="nw-override-controls">
-                          <select
-                            aria-label={`Supplier for ${row.title}`}
-                            value={row.override.supplier ?? ''}
-                            onChange={(e) =>
-                              updateBatchOverride(row.id, {
-                                supplier: e.target.value || undefined,
-                              })
-                            }
-                          >
-                            <option value="">
-                              Default ({form.supplier || 'Internal'})
-                            </option>
-                            {sortedSuppliers.map((s) => (
-                              <option key={s.id} value={s.name}>
-                                {s.name}
+                          {!isNewArtwork && (
+                            <select
+                              aria-label={`Supplier for ${row.title}`}
+                              value={row.override.supplier ?? ''}
+                              onChange={(e) =>
+                                updateBatchOverride(row.id, {
+                                  supplier: e.target.value || undefined,
+                                })
+                              }
+                            >
+                              <option value="">
+                                Default ({effectiveSupplier || 'Internal'})
                               </option>
-                            ))}
-                          </select>
+                              {sortedSuppliers.map((s) => (
+                                <option key={s.id} value={s.name}>
+                                  {s.name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
                           <select
                             aria-label={`Priority for ${row.title}`}
                             value={row.override.priority ?? ''}
@@ -2900,8 +3165,19 @@ export function NewWorkflowPage({
                       </dd>
                     </div>
                     <div>
-                      <dt>Supplier</dt>
-                      <dd>{form.supplier.trim() || 'Internal / Unassigned'}</dd>
+                      <dt>{isNewArtwork ? 'First-stage Owner' : 'Supplier'}</dt>
+                      <dd>
+                        {isNewArtwork ? (
+                          <>
+                            {INTERNAL_DESIGN_OWNER} (Internal)
+                            {form.intendedSupplier.trim()
+                              ? ` · Intended: ${form.intendedSupplier.trim()}`
+                              : ''}
+                          </>
+                        ) : (
+                          form.supplier.trim() || 'Internal / Not assigned yet'
+                        )}
+                      </dd>
                     </div>
                     <div>
                       <dt>Priority &amp; Due</dt>
@@ -2959,7 +3235,10 @@ export function NewWorkflowPage({
                                   r.mode === 'pending'
                                     ? 'Code pending'
                                     : r.sku || '—',
-                                  s.supplier || 'Internal',
+                                  s.workflowType === 'artwork' &&
+                                  s.artworkSubtype === 'New'
+                                    ? `${INTERNAL_DESIGN_OWNER}${s.intendedSupplier ? ` → ${s.intendedSupplier}` : ''}`
+                                    : s.supplier || 'Internal',
                                   s.priority,
                                   version,
                                   r.files.length

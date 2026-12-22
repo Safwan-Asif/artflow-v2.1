@@ -95,7 +95,7 @@ test('historical review respects original SLA and records actual entry time', ()
   )
   assert.throws(() => proceed(start, 'Printer', 5), /Sign off/)
 })
-test('decline requires reason and keeps evidence on the rejected version', () => {
+test('decline allows optional remarks and keeps evidence on the rejected version', () => {
   const fields = {
     owner: 'Marketing',
     status: 'Rejected',
@@ -105,7 +105,9 @@ test('decline requires reason and keeps evidence on the rejected version', () =>
     due: date(8),
     correction: 'Design',
   }
-  assert.throws(() => record(start, 'decision', fields), /reason/)
+  const optionalDecline = record(start, 'decision', fields)
+  assert.equal(optionalDecline.items[0].versions[0].gates[0].status, 'Rejected')
+  assert.equal(optionalDecline.items[0].versions[0].gates[0].comment, '')
   const rejected = apply(
     start,
     {

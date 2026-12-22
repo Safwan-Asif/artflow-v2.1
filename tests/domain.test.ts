@@ -5,6 +5,7 @@ import {
   actions,
   canDeleteProject,
   day,
+  defaultReviewerName,
   hour,
   stage,
   type Command,
@@ -342,4 +343,159 @@ test('cancel closes pending reviews while preserving log and canDeleteProject bl
   assert.equal(cancelled.items[0].versions[0].gates[0].status, 'Cancelled')
   assert.match(cancelled.log.at(-1)?.label || '', /Workflow cancelled/)
 })
+
+test('decision autofills Design/Quality/Arabic reviewers, automatic timestamps, and optional decline remarks', () => {
+  assert.equal(defaultReviewerName('Design'), 'Nazir Abbas')
+  assert.equal(defaultReviewerName('Quality'), 'Quality')
+  assert.equal(defaultReviewerName('Arabic'), 'Shadi')
+
+  const created = apply(undefined, create, 'Marketing', now)
+  const uploaded = apply(
+    created,
+    {
+      ...upload,
+      owners: ['Design', 'Quality', 'Arabic'],
+      revision: created.log.length,
+    },
+    'Marketing',
+    now + hour,
+  )
+
+  const qualityApproved = apply(
+    uploaded,
+    {
+      kind: 'decision',
+      revision: uploaded.log.length,
+      fields: {
+        owner: 'Quality',
+        status: 'Approved',
+        response: 'auto',
+      },
+    },
+    'Marketing',
+    now + 2 * hour,
+  )
+  const qGate = qualityApproved.items[0].versions[0].gates.find(
+    (g) => g.owner === 'Quality',
+  )!
+  assert.equal(qGate.reviewer, 'Quality')
+  assert.equal(qGate.end, now + 2 * hour)
+
+  const arabicApproved = apply(
+    qualityApproved,
+    {
+      kind: 'decision',
+      revision: qualityApproved.log.length,
+      fields: {
+        owner: 'Arabic',
+        status: 'Approved',
+        response: 'auto',
+        comment: 'Looks good',
+      },
+    },
+    'Marketing',
+    now + 3 * hour,
+  )
+  const aGate = arabicApproved.items[0].versions[0].gates.find(
+    (g) => g.owner === 'Arabic',
+  )!
+  assert.equal(aGate.reviewer, 'Shadi')
+  assert.equal(aGate.end, now + 3 * hour)
+  assert.equal(aGate.comment, 'Looks good')
+
+  const designDeclined = apply(
+    arabicApproved,
+    {
+      kind: 'decision',
+      revision: arabicApproved.log.length,
+      fields: {
+        owner: 'Design',
+        status: 'Rejected',
+        response: 'auto',
+        correction: 'Supplier',
+        sent: 'auto',
+        due: 'auto',
+      },
+    },
+    'Marketing',
+    now + 4 * hour,
+  )
+  const dGate = designDeclined.items[0].versions[0].gates.find(
+    (g) => g.owner === 'Design',
+  )!
+  assert.equal(dGate.reviewer, 'Nazir Abbas')
+  assert.equal(dGate.end, now + 4 * hour)
+  assert.equal(dGate.comment, '')
+  assert.equal(designDeclined.items[0].versions[0].correction?.start, now + 4 * hour)
+  assert.equal(
+    designDeclined.items[0].versions[0].correction?.due,
+    now + 4 * hour + 2 * day,
+  )
+
+  const revised = apply(
+    designDeclined,
+    {
+      kind: 'upload',
+      revision: designDeclined.log.length,
+      owners: ['Design', 'Quality'],
+      fields: {
+        artwork: 'auto',
+        review: 'auto',
+        due: 'auto',
+      },
+    },
+    'Marketing',
+    now + 5 * hour,
+  )
+  const v2 = revised.items[0].versions[1]
+  assert.equal(v2.type, 'Digital')
+  assert.equal(v2.at, now + 5 * hour)
+  assert.equal(v2.gates[0].start, now + 5 * hour)
+  assert.equal(v2.gates[0].due, now + 5 * hour + 2 * day)
+
+  const g1 = apply(
+    revised,
+    {
+      kind: 'decision',
+      revision: revised.log.length,
+      fields: { owner: 'Design', status: 'Approved', response: 'auto' },
+    },
+    'Marketing',
+    now + 6 * hour,
+  )
+  const g2 = apply(
+    g1,
+    {
+      kind: 'decision',
+      revision: g1.log.length,
+      fields: { owner: 'Quality', status: 'Approved', response: 'auto' },
+    },
+    'Marketing',
+    now + 7 * hour,
+  )
+  const signed = apply(
+    g2,
+    {
+      kind: 'sign',
+      revision: g2.log.length,
+      fields: { signed: 'auto' },
+    },
+    'Marketing',
+    now + 8 * hour,
+  )
+  assert.equal(signed.signed, now + 8 * hour)
+  const closed = apply(
+    signed,
+    {
+      kind: 'close',
+      revision: signed.log.length,
+      fields: { communicated: 'auto' },
+    },
+    'Marketing',
+    now + 9 * hour,
+  )
+  assert.equal(closed.communicated, now + 9 * hour)
+  assert.equal(closed.closed, now + 9 * hour)
+})
+
 

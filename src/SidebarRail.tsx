@@ -117,6 +117,7 @@ export function SidebarRail({
   const flyoutRef = useRef<HTMLDivElement>(null)
   const flyoutOpenTimer = useRef<number | undefined>(undefined)
   const flyoutCloseTimer = useRef<number | undefined>(undefined)
+  const flyoutItemTimer = useRef<number | undefined>(undefined)
 
   const [urgentOpen, setUrgentOpen] = useState(false)
   const [flyoutPos, setFlyoutPos] = useState<{ left: number; top: number }>({
@@ -152,6 +153,7 @@ export function SidebarRail({
   function clearFlyoutTimers() {
     window.clearTimeout(flyoutOpenTimer.current)
     window.clearTimeout(flyoutCloseTimer.current)
+    window.clearTimeout(flyoutItemTimer.current)
   }
 
   useEffect(() => {
@@ -421,26 +423,44 @@ export function SidebarRail({
                   const first = row.pending[0]
                   const isOver = row.due < now
                   const delta = Math.abs(row.due - now)
+                  const openRow = (full: boolean) => {
+                    setUrgentOpen(false)
+                    const itemIdx = first?.item
+                      ? row.p.items.indexOf(first.item)
+                      : -1
+                    const verIdx =
+                      first?.item && first.item.versions.length > 0
+                        ? first.item.versions.length - 1
+                        : undefined
+                    onInspect(
+                      row.p,
+                      full,
+                      itemIdx >= 0 ? itemIdx : undefined,
+                      verIdx,
+                    )
+                  }
                   return (
                     <button
                       key={row.p.id}
                       type="button"
                       className={'sb-flyout-item ' + (isOver ? 'overdue' : '')}
-                      onClick={() => {
-                        setUrgentOpen(false)
-                        const itemIdx = first?.item
-                          ? row.p.items.indexOf(first.item)
-                          : -1
-                        const verIdx =
-                          first?.item && first.item.versions.length > 0
-                            ? first.item.versions.length - 1
-                            : undefined
-                        onInspect(
-                          row.p,
-                          false,
-                          itemIdx >= 0 ? itemIdx : undefined,
-                          verIdx,
-                        )
+                      onClick={(e) => {
+                        window.clearTimeout(flyoutItemTimer.current)
+                        if (
+                          e.detail === 0 ||
+                          matchMedia('(pointer: coarse)').matches
+                        ) {
+                          openRow(e.shiftKey)
+                        } else if (e.detail === 1) {
+                          flyoutItemTimer.current = window.setTimeout(
+                            () => openRow(false),
+                            210,
+                          )
+                        }
+                      }}
+                      onDoubleClick={() => {
+                        window.clearTimeout(flyoutItemTimer.current)
+                        openRow(true)
                       }}
                     >
                       <div className="sb-flyout-item-top">

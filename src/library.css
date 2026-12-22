@@ -1148,6 +1148,389 @@ button.lib-kpi[aria-pressed='true'] {
   color: var(--text-secondary);
 }
 
+/* Connected Node Tree (Product Library) */
+.lib-node-tree {
+  display: flex;
+  flex-direction: column;
+  padding-top: 12px;
+}
+
+.lib-tree-root {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.lib-master-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--tone) 34%, var(--lib-edge));
+}
+
+.lib-master-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.lib-master-id {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.lib-node-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--lib-accent);
+}
+
+.lib-master-owner {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.lib-master-meta {
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.lib-master-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lib-share-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--lib-accent);
+  background: var(--lib-open-bg);
+  color: var(--lib-accent);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s var(--lib-ease);
+}
+
+.lib-share-btn:hover {
+  background: color-mix(in srgb, var(--lib-accent) 18%, transparent);
+}
+
+.lib-master-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.lib-master-inspect {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--lib-edge);
+  background: var(--lib-recessed);
+  transition: border-color 0.15s var(--lib-ease), background-color 0.15s var(--lib-ease);
+}
+
+.lib-master-inspect:has(.lib-master-inspect-btn:hover),
+.lib-master-inspect:has(.lib-master-inspect-btn:focus-visible) {
+  border-color: var(--lib-accent);
+  background: var(--lib-hover);
+}
+
+.lib-master-inspect-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lib-master-inspect-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.lib-master-inspect-copy strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.lib-master-inspect-copy small {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.lib-ver-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lib-ver-strip-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.lib-ver-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  border: 1px solid color-mix(in srgb, var(--tone) 35%, var(--lib-edge));
+  background: var(--lib-recessed);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.lib-ver-chip strong {
+  color: var(--text-primary);
+}
+
+.lib-ver-chip span {
+  color: var(--tone);
+  font-weight: 600;
+}
+
+.lib-ver-chip:hover {
+  border-color: var(--tone);
+}
+
+.lib-tree-stem {
+  width: 1px;
+  height: 16px;
+  margin-left: 24px;
+  background: var(--lib-edge);
+}
+
+.lib-branches {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding-left: 24px;
+  position: relative;
+}
+
+.lib-branches::before {
+  content: '';
+  position: absolute;
+  left: 24px;
+  top: 0;
+  bottom: 24px;
+  width: 1px;
+  background: var(--lib-edge);
+}
+
+.lib-branch-card {
+  position: relative;
+  margin-left: 16px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--lib-edge);
+  background: var(--panel);
+}
+
+.lib-branch-card::before {
+  content: '';
+  position: absolute;
+  left: -17px;
+  top: 22px;
+  width: 16px;
+  height: 1px;
+  background: var(--lib-edge);
+}
+
+.lib-branch-card + .lib-branch-card {
+  border-top: 1px solid var(--lib-edge);
+  padding-top: 12px;
+}
+
+.lib-subject-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.lib-shared-ver-tag,
+.lib-update-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.lib-shared-ver-tag {
+  border: 1px solid var(--lib-edge);
+  background: var(--lib-recessed);
+  color: var(--lib-link);
+}
+
+.lib-shared-ver-tag:hover {
+  border-color: var(--lib-accent);
+}
+
+.lib-update-tag {
+  border: 1px solid color-mix(in srgb, var(--lib-pending) 45%, var(--lib-edge));
+  background: color-mix(in srgb, var(--lib-pending) 12%, transparent);
+  color: var(--lib-pending);
+}
+
+.lib-branch-collapse {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.lib-branch-collapse:hover {
+  background: var(--lib-hover);
+  color: var(--text-primary);
+}
+
+.lib-branch-collapse[aria-expanded='true'] svg {
+  transform: rotate(180deg);
+}
+
+.lib-stages.lib-stages-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* Supplier cross-links */
+.lib-linked-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.lib-linked-title {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 10px;
+  font-size: 13px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+  padding: 4px 6px;
+  margin-left: -6px;
+  border-radius: 8px;
+  transition: background-color 0.14s var(--lib-ease);
+}
+
+.lib-linked-title:hover {
+  background: var(--lib-hover);
+}
+
+.lib-linked-title b {
+  color: var(--lib-link);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.lib-linked-links {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.lib-mini-link,
+.lib-peer-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--lib-edge);
+  background: var(--panel);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--lib-link);
+  cursor: pointer;
+}
+
+.lib-mini-link:hover,
+.lib-peer-link:hover {
+  border-color: var(--lib-accent);
+  color: var(--lib-accent);
+}
+
+.lib-peer-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.lib-peer-label {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+@container library (max-width: 680px) {
+  .lib-branches {
+    padding-left: 12px;
+  }
+  .lib-branches::before {
+    left: 12px;
+  }
+  .lib-branch-card {
+    margin-left: 12px;
+    padding: 10px;
+  }
+  .lib-branch-card::before {
+    left: -13px;
+    width: 12px;
+  }
+  .lib-stages.lib-stages-3 {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* Pagination footer */
 .lib-foot {
   display: flex;

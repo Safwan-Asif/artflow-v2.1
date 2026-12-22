@@ -3,7 +3,7 @@ import { X509Certificate } from 'node:crypto'
 import tls from 'node:tls'
 import { Pool } from 'pg'
 import { key, type RecordData } from '../src/libraryData.ts'
-import type { Project } from '../src/domain.ts'
+import { isInternalDesignName, type Project } from '../src/domain.ts'
 import type { AccountPreferences } from '../src/account.ts'
 
 export type Sql = (
@@ -157,11 +157,13 @@ export function pgRecords(q: Sql) {
         Project | undefined,
     async saveProject(p: Project) {
       const w = p.workflow
-      if (p.supplier)
+      const externalSupplier =
+        p.supplier && !isInternalDesignName(p.supplier) ? p.supplier.trim() : ''
+      if (externalSupplier)
         await register(
           {
             kind: 'supplier',
-            name: p.supplier,
+            name: externalSupplier,
             contact: '',
             email: '',
             phone: '',
@@ -169,7 +171,7 @@ export function pgRecords(q: Sql) {
           true,
         )
       if (p.productId) {
-        if (p.supplier) await allocate(p.productId, p.supplier)
+        if (externalSupplier) await allocate(p.productId, externalSupplier)
       } else if (p.sku)
         p.productId = await register(
           {
@@ -182,14 +184,41 @@ export function pgRecords(q: Sql) {
             subcategory: w?.subcategory || '',
             pack: w?.packSize || '',
             packaging: w?.packaging || '',
-            supplier: p.supplier,
+            supplier: externalSupplier,
           },
           true,
         )
       await q(
         'insert into artflow.projects(id,product_id,name_key,body) values($1,$2,$3,$4) on conflict(id) do update set body=excluded.body,updated_at=now()',
-        [p.id, p.productId || null, key(p.supplier) || null, JSON.stringify(p)],
+        [p.id, p.productId || null, externalSupplier ? key(externalSupplier) : null, JSON.stringify(p)],
       )
+      if (w?.sharedFrom?.artworkId && externalSupplier) {
+        const [{ exists }] = await q(
+          "select to_regclass('artflow.artwork_shares') is not null as exists",
+        )
+        if (exists) {
+          await q(
+            `insert into artflow.artwork_shares(
+              id, product_id, artwork_project_id, artwork_version, supplier_key, proof_project_id, artwork_file_id, shared_at
+            ) values($1,$2,$3,$4,$5,$6,$7,$8)
+            on conflict(proof_project_id) do update set
+              artwork_project_id=excluded.artwork_project_id,
+              artwork_version=excluded.artwork_version,
+              artwork_file_id=excluded.artwork_file_id,
+              shared_at=excluded.shared_at`,
+            [
+              `${p.id}:v${w.sharedFrom.artworkVersion}`,
+              p.productId || null,
+              w.sharedFrom.artworkId,
+              w.sharedFrom.artworkVersion,
+              key(externalSupplier),
+              p.id,
+              w.sharedFrom.artworkFileId || null,
+              w.sharedFrom.sharedAt || p.received || p.registered,
+            ],
+          )
+        }
+      }
     },
     async deleteProject(id: string) {
       await q('delete from artflow.history where project_id=$1', [id])

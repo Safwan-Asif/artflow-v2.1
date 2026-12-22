@@ -837,7 +837,6 @@ export async function createApp(options: AppOptions = {}) {
             historical: p.workflow.historical,
             designFirst: p.workflow.designFirst,
             previousId: p.workflow.previousId,
-            nextStages: p.workflow.nextStages,
           }
         : undefined,
     }
@@ -1042,10 +1041,10 @@ export async function createApp(options: AppOptions = {}) {
             p.log.push({label:'Batch launched · '+batchId,at:p.registered,recorded:Date.now(),operator:res.locals.user.name})
           }
         }
-        if ((c.kind === 'upload' || c.kind === 'create') && c.file) {
+        if ((c.kind === 'upload' || c.kind === 'create' || c.kind === 'revise') && c.file) {
           const id =
-            c.kind === 'upload'
-              ? current(p.items[c.item!])?.file
+            c.kind === 'upload' || c.kind === 'revise'
+              ? current(p.items[c.item ?? 0])?.file
               : p.workflow?.attachmentId
           if (!id) throw new Error('Attachment requires a workflow or proof')
           let size = await storeFile(tx, id, c.file)

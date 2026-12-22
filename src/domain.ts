@@ -19,6 +19,25 @@ export const departments = [
   'Supplier',
   'Procurement',
 ] as const
+export const DEFAULT_DEPT_REVIEWERS: Partial<Record<Owner, string>> = {
+  Design: 'Nazir Abbas',
+  Quality: 'Quality',
+  Arabic: 'Shadi',
+}
+export const INTERNAL_DESIGN_OWNER = 'Design · Nazir Abbas'
+export function isInternalDesignName(name?: string): boolean {
+  if (!name) return false
+  const norm = name.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()
+  return (
+    norm === 'design' ||
+    norm === 'design studio' ||
+    norm === 'nazir' ||
+    norm === 'nazir abbas' ||
+    norm === 'design nazir abbas' ||
+    norm === 'design nazir' ||
+    norm === 'designer'
+  )
+}
 export const stages = [
   'New requests',
   'In review',
@@ -49,6 +68,7 @@ export type Proof = {
   image?: boolean
   thumbnail?: boolean
   at: number
+  artworkVersion?: number
   gates: Gate[]
   correction?: Gate
 }
@@ -69,13 +89,29 @@ export type ApproverInfo = {
   userName: string
   email?: string
 }
+export type SharedStageLink = {
+  id: string
+  supplier: string
+  type: WorkflowType
+  artworkVersion?: number
+  artworkFileId?: string
+  sharedAt?: number
+}
+export type SharedArtworkRef = {
+  artworkId: string
+  artworkVersion: number
+  artworkFileId?: string
+  sharedAt: number
+}
 export type WorkflowMeta = {
   batchId?: string
   batchFingerprint?: string
   historical?: boolean
   designFirst?: boolean
   previousId?: string
-  nextStages?: { id: string; supplier: string; type: WorkflowType }[]
+  nextStages?: SharedStageLink[]
+  intendedSupplier?: string
+  sharedFrom?: SharedArtworkRef
   workflowType: WorkflowType
   artworkSubtype?: 'New' | 'Modify'
   proofSubtype?: 'New' | 'Revision'
@@ -123,7 +159,7 @@ export type Command = {
   batch?: {id:string; rows:Command[]}
   productId?: string
   draftId?: string
-  kind: 'create' | 'upload' | 'decision' | 'sign' | 'close' | 'cancel'
+  kind: 'create' | 'upload' | 'revise' | 'decision' | 'sign' | 'close' | 'cancel'
   id?: string
   revision?: number
   item?: number
@@ -207,6 +243,18 @@ export function actions(p: Project): Action[] {
 }
 export function requireValid(ok: unknown, message: string): asserts ok {
   if (!ok) throw new Error(message)
+}
+export function defaultReviewerName(
+  owner: Owner,
+  project?: Project,
+  gate?: Gate,
+): string {
+  return (
+    DEFAULT_DEPT_REVIEWERS[owner] ||
+    gate?.reviewer?.trim() ||
+    project?.workflow?.assignedApprovers?.[owner]?.userName?.trim() ||
+    owner
+  )
 }
 export function apply(
   previous: Project | undefined,
@@ -319,6 +367,31 @@ export function apply(
         'Invalid workflow attachments',
       )
     }
+    const isNewArtwork = wfType === 'artwork' && meta?.artworkSubtype === 'New'
+    const rawSupplier = value('supplier')
+    requireValid(
+      isNewArtwork || !isInternalDesignName(rawSupplier),
+      'Design · Nazir Abbas is an internal stage owner, not an external supplier.',
+    )
+    const rawIntended = (value('intendedSupplier') || meta?.intendedSupplier || '').trim().slice(0, 200)
+    const intendedSupplier =
+      rawIntended && !isInternalDesignName(rawIntended) ? rawIntended : undefined
+    const assignedSupplier = isNewArtwork ? '' : rawSupplier
+    const mergedApprovers: Partial<Record<Owner, ApproverInfo>> | undefined =
+      meta?.assignedApprovers || isNewArtwork
+        ? {
+            ...(meta?.assignedApprovers || {}),
+            ...(wfType === 'artwork'
+              ? {
+                  Design: meta?.assignedApprovers?.Design || {
+                    userId: 'usr_des_nazir',
+                    userName: 'Nazir Abbas',
+                    email: 'nazir@zad.qa',
+                  },
+                }
+              : {}),
+          }
+        : undefined
     const sharedFileId = wfType && c.file ? crypto.randomUUID() : undefined
     const p: Project = {
       id,
@@ -326,7 +399,7 @@ export function apply(
       company: value('company'),
       brand: value('brand'),
       sku: value('sku'),
-      supplier: value('supplier'),
+      supplier: assignedSupplier,
       urgent: f.urgent === 'on' || priority === 'Urgent' || priority === 'High',
       category,
       registered: Math.floor(now / 1000) * 1000,
@@ -348,12 +421,15 @@ export function apply(
                       thumbnail: !!c.thumb,
                     }
                   : {}),
+                ...(meta?.sharedFrom?.artworkVersion
+                  ? { artworkVersion: meta.sharedFrom.artworkVersion }
+                  : {}),
                 gates: depts.map((owner) => ({
                   owner,
                   start: reviewAt,
                   due: deadline,
                   status: 'Pending' as const,
-                  reviewer: meta?.assignedApprovers?.[owner]?.userName,
+                  reviewer: mergedApprovers?.[owner]?.userName,
                 })),
               },
             ]
@@ -367,6 +443,8 @@ export function apply(
               workflowType: wfType,
               artworkSubtype: meta?.artworkSubtype,
               proofSubtype: meta?.proofSubtype,
+              intendedSupplier: wfType === 'artwork' ? intendedSupplier : undefined,
+              sharedFrom: meta?.sharedFrom,
               priority,
               packSize: meta?.packSize || value('packSize') || undefined,
               subcategory: value('subcategory'),
@@ -380,7 +458,7 @@ export function apply(
                 : 'awaiting_design_upload',
               referenceCode,
               selectedReviewDepts: depts,
-              assignedApprovers: meta?.assignedApprovers,
+              assignedApprovers: mergedApprovers,
               additionalAttachments: c.additionalFiles?.map((f) => ({
                 id: crypto.randomUUID(),
                 name: f.name,
@@ -413,7 +491,12 @@ export function apply(
     return p
   }
   requireValid(
-    previous && !previous.closed && !previous.state,
+    previous &&
+      !previous.state &&
+      (!previous.closed ||
+        (c.kind === 'revise' &&
+          previous.workflow?.workflowType === 'artwork' &&
+          !!previous.signed)),
     'Project unavailable',
   )
   const p = structuredClone(previous)
@@ -425,6 +508,83 @@ export function apply(
     item = p.items[idx]
   requireValid(item, 'Select a deliverable')
   const v = current(item)
+  if (c.kind === 'revise') {
+    requireValid(
+      p.workflow?.workflowType === 'artwork' && !!previous.signed,
+      'Master Artwork can only be revised after sign-off.',
+    )
+    const owners = c.owners
+    requireValid(
+      owners?.length &&
+        new Set(owners).size === owners.length &&
+        owners.every((o) => departments.includes(o)),
+      'Choose review departments',
+    )
+    const minAt = Math.max(previous.signed, v?.at ?? 0, p.received ?? p.registered)
+    const rawArtwork = value('artwork')
+    const rawReview = value('review')
+    const at =
+      rawArtwork && rawArtwork !== 'auto'
+        ? time('artwork', minAt)
+        : rawReview && rawReview !== 'auto'
+          ? Math.max(minAt, time('review', minAt))
+          : value('received')
+            ? time('received', minAt)
+            : Math.max(now, minAt)
+    const start =
+      !rawReview || rawReview === 'auto'
+        ? at
+        : time('review', at)
+    requireValid(start <= now, 'Review requested cannot be in the future (Qatar time).')
+    const slaHours =
+      p.workflow.priority === 'Urgent'
+        ? 12
+        : p.workflow.priority === 'High'
+          ? 24
+          : 48
+    const rawDue = value('due') || value('deadline')
+    const due =
+      !rawDue || rawDue === 'auto'
+        ? start + slaHours * hour
+        : value('due')
+          ? time('due', start + 1, Infinity)
+          : time('deadline', start + 1, Infinity)
+    requireValid(
+      c.file || c.meta?.attachmentLink || value('reuse') === 'on',
+      'Upload a revised Master Artwork file or provide an HTTPS link.',
+    )
+    const nextVersion = displayVersion(p, item.versions.length + 1)
+    const proof: Proof = {
+      at,
+      type: 'Artwork (Revision)',
+      gates: owners.map((owner) => ({
+        owner,
+        start,
+        due,
+        status: 'Pending',
+        reviewer: defaultReviewerName(owner, p),
+      })),
+    }
+    if (c.file) {
+      proof.file = crypto.randomUUID()
+      proof.image = c.file.startsWith('data:image/')
+      proof.thumbnail = !!c.thumb
+    } else if (value('reuse') === 'on') {
+      proof.file = v?.file || p.workflow.attachmentId
+      proof.image = v?.image
+      proof.thumbnail = v?.thumbnail
+    }
+    item.versions.push(proof)
+    p.signed = undefined
+    p.communicated = undefined
+    p.closed = undefined
+    p.workflow.subStatus = 'in_parallel_review'
+    if (c.meta?.attachmentLink) p.workflow.attachmentLink = c.meta.attachmentLink
+    if (value('remarks')) p.workflow.remarks = value('remarks')
+    log(p, `Master artwork revision submitted · v.${nextVersion}`, at, idx, item.versions.length)
+    log(p, 'Review requested · ' + owners.join(', '), start, idx, item.versions.length)
+    return p
+  }
   if (c.kind === 'upload') {
     requireValid(
       !v || v.correction?.status === 'Pending',
@@ -437,12 +597,17 @@ export function apply(
         owners.every((o) => departments.includes(o)),
       'Choose review departments',
     )
-    const at = time(
-      'artwork',
-      v?.correction?.start ?? p.received ?? p.registered,
-    )
+    const rawArtwork = value('artwork')
+    const at =
+      !rawArtwork || rawArtwork === 'auto'
+        ? Math.max(now, v?.correction?.start ?? p.received ?? p.registered)
+        : time('artwork', v?.correction?.start ?? p.received ?? p.registered)
     // Historical requests can precede registration. The log retains the entry time.
-    const start = time('review', 1, Infinity)
+    const rawReview = value('review')
+    const start =
+      !rawReview || rawReview === 'auto'
+        ? at
+        : time('review', 1, Infinity)
     requireValid(
       start >= at,
       'Review requested cannot be before artwork received.',
@@ -451,7 +616,17 @@ export function apply(
       start <= now,
       'Review requested cannot be in the future (Qatar time).',
     )
-    const due = time('due', 1, Infinity)
+    const slaHours =
+      p.workflow?.priority === 'Urgent'
+        ? 12
+        : p.workflow?.priority === 'High'
+          ? 24
+          : 48
+    const rawDue = value('due')
+    const due =
+      !rawDue || rawDue === 'auto'
+        ? start + slaHours * hour
+        : time('due', 1, Infinity)
     requireValid(
       due > start,
       'Review deadline must be after the review request.',
@@ -461,9 +636,13 @@ export function apply(
       v.correction.status = 'Approved'
       log(p, 'Correction received', at, idx, item.versions.length)
     }
+    const proofType =
+      value('proof') ||
+      v?.type ||
+      (p.workflow?.workflowType === 'artwork' ? 'Artwork' : 'Digital proof')
     const proof: Proof = {
       at,
-      type: required('proof'),
+      type: proofType,
       gates: owners.map((owner) => ({ owner, start, due, status: 'Pending' })),
     }
     if (c.file) {
@@ -499,14 +678,19 @@ export function apply(
       (g) => g.owner === f.owner && g.status === 'Pending',
     )
     requireValid(gate && v, 'Review unavailable')
-    const at = time('response', gate.start)
+    const rawResponse = value('response')
+    const at =
+      !rawResponse || rawResponse === 'auto'
+        ? Math.max(now, gate.start)
+        : time('response', gate.start)
     requireValid(
       f.status === 'Approved' || f.status === 'Rejected',
       'Invalid decision',
     )
     gate.end = at
     gate.status = f.status
-    gate.reviewer = required('reviewer')
+    gate.reviewer =
+      value('reviewer') || defaultReviewerName(gate.owner, previous, gate)
     gate.operator = operator
     gate.comment = value('comment')
     if (c.file)
@@ -527,10 +711,13 @@ export function apply(
       item.versions.length,
     )
     if (f.status === 'Rejected') {
-      requireValid(gate.comment, 'Enter a reason for declining this proof.')
       const owner = required('correction') as Owner
       requireValid(departments.includes(owner), 'Invalid correction owner')
-      const start = time('sent', at)
+      const rawSent = value('sent')
+      const start =
+        !rawSent || rawSent === 'auto'
+          ? Math.max(at, ...v.gates.map((g) => g.end ?? 0))
+          : time('sent', at)
       requireValid(
         v.gates.every((g) => !g.end || g.end <= start),
         'Correction cannot predate another recorded decision',
@@ -540,10 +727,15 @@ export function apply(
           g.status = 'Cancelled'
           g.end = start
         }
+      const rawDue = value('due')
+      const due =
+        !rawDue || rawDue === 'auto'
+          ? start + 2 * day
+          : time('due', start + 1, Infinity)
       v.correction = {
         owner,
         start,
-        due: time('due', start + 1, Infinity),
+        due,
         status: 'Pending',
       }
       log(
@@ -555,10 +747,18 @@ export function apply(
       )
     }
   } else if (c.kind === 'sign' && stage(p) === 'Sign-off' && !p.signed) {
-    p.signed = time('signed', actions(p)[0].gate.start)
+    const rawSigned = value('signed')
+    p.signed =
+      !rawSigned || rawSigned === 'auto'
+        ? Math.max(now, actions(p)[0].gate.start)
+        : time('signed', actions(p)[0].gate.start)
     log(p, 'Final sign-off', p.signed)
   } else if (c.kind === 'close' && p.signed && stage(p) === 'Sign-off') {
-    p.communicated = time('communicated', p.signed)
+    const rawCommunicated = value('communicated')
+    p.communicated =
+      !rawCommunicated || rawCommunicated === 'auto'
+        ? Math.max(now, p.signed)
+        : time('communicated', p.signed)
     p.closed = p.workflow?.historical ? p.communicated : now
     log(p, 'Approval communicated to Procurement', p.communicated)
     log(p, 'Ticket closed', p.closed)

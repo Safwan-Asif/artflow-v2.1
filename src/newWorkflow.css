@@ -309,6 +309,8 @@
 /* Inputs & selects */
 .nw-page input[type='text'],
 .nw-page input[type='url'],
+.nw-page input[type='date'],
+.nw-page input[type='time'],
 .nw-page input[type='datetime-local'],
 .nw-page select,
 .nw-page textarea {
@@ -358,6 +360,31 @@
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+}
+
+.nw-owner-box {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent-primary) 42%, var(--border));
+  background: var(--accent-wash);
+}
+
+.nw-owner-badge {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.nw-owner-badge strong {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--text-primary);
+}
+
+.nw-owner-badge small {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
 }
 
 /* Choice cards (Channel, Type, Priority) */

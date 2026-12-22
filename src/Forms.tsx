@@ -1,9 +1,12 @@
 import { useState, type FormEvent } from 'react'
+import { Paperclip, Check, CalendarClock } from 'lucide-react'
 import {
   categories,
   current,
   day,
+  defaultReviewerName,
   departments,
+  hour,
   stage,
   type Command,
   type Project,
@@ -65,7 +68,15 @@ export function Workflow({
 }) {
   const rejected = !!decision?.declined
   const [busy, setBusy] = useState(false),
-    [error, setError] = useState('')
+    [error, setError] = useState(''),
+    [selectedFileName, setSelectedFileName] = useState(''),
+    [customTime, setCustomTime] = useState(() => Boolean(p?.workflow?.historical)),
+    [pickedDate, setPickedDate] = useState(() =>
+      dateInput(Date.now() - 60_000).slice(0, 10),
+    ),
+    [pickedTime, setPickedTime] = useState(() =>
+      dateInput(Date.now() - 60_000).slice(11, 16),
+    )
   const proof = p && current(p.items[item])
   const pending = proof?.gates.filter((g) => g.status === 'Pending')
   const kind = !p
@@ -77,6 +88,13 @@ export function Workflow({
       : !proof || proof.correction?.status === 'Pending'
         ? 'upload'
         : 'decision'
+  const initialOwners = (() => {
+    if (proof?.gates.length) return proof.gates.map((g) => g.owner)
+    if (p?.workflow?.selectedReviewDepts?.length)
+      return p.workflow.selectedReviewDepts
+    return ['Quality', 'Arabic'] as Owner[]
+  })()
+  const [selectedOwners, setSelectedOwners] = useState<Owner[]>(initialOwners)
   const title = {
     create: 'Create project',
     sign: 'Record final sign-off',
@@ -87,8 +105,39 @@ export function Workflow({
   if (p && (p.closed || p.state || (kind === 'decision' && !pending?.length)))
     return null
   if (kind === 'decision' && !decision) return null
+  function toggleOwner(owner: Owner) {
+    setSelectedOwners((prev) =>
+      prev.includes(owner)
+        ? prev.filter((o) => o !== owner)
+        : [...prev, owner],
+    )
+  }
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (busy) return
+    if (kind === 'upload' && !selectedOwners.length) {
+      setError('Select at least one review department.')
+      return
+    }
+    let customCombined = ''
+    let customMs = NaN
+    if (customTime && kind !== 'create') {
+      if (!pickedDate) {
+        setError('Choose a date.')
+        return
+      }
+      const tp = pickedTime || '12:00'
+      customCombined = `${pickedDate}T${tp.length === 5 ? `${tp}:00` : tp}`
+      customMs = Date.parse(customCombined + '+03:00')
+      if (!Number.isFinite(customMs)) {
+        setError('Enter a valid date and time.')
+        return
+      }
+      if (customMs > Date.now()) {
+        setError('Date and time cannot be in the future.')
+        return
+      }
+    }
     setBusy(true)
     setError('')
     try {
@@ -96,6 +145,27 @@ export function Workflow({
       const fields = Object.fromEntries(
         [...form].filter(([, v]) => typeof v === 'string'),
       ) as Record<string, string>
+      if (customTime && customCombined) {
+        if (kind === 'upload') {
+          const slaHours =
+            p?.workflow?.priority === 'Urgent'
+              ? 12
+              : p?.workflow?.priority === 'High'
+                ? 24
+                : 48
+          fields.artwork = customCombined
+          fields.review = customCombined
+          fields.due = dateInput(customMs + slaHours * hour)
+        } else if (kind === 'sign') {
+          fields.signed = customCombined
+        } else if (kind === 'close') {
+          fields.communicated = customCombined
+        } else if (kind === 'decision') {
+          fields.response = customCombined
+          fields.sent = customCombined
+          fields.due = dateInput(customMs + 2 * day)
+        }
+      }
       const file = form.get('file')
       if (kind === 'decision' && file instanceof File && file.size)
         fields.evidenceName = file.name
@@ -107,19 +177,76 @@ export function Workflow({
         item,
         id: p?.id,
         revision: p?.log.length,
-        owners: form.getAll('owners') as Owner[],
+        owners:
+          kind === 'upload'
+            ? selectedOwners
+            : (form.getAll('owners') as Owner[]),
         ...files,
       })
+      setSelectedFileName('')
     } catch (e) {
-      setError(String(e))
+      setError(e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
     }
   }
   return (
-    <form onSubmit={submit}>
-      <h3>{title}</h3>
-      <small>All times in Qatar · Record Outlook actions manually</small>
+    <form className="pd-wf-form" onSubmit={submit}>
+      <div className="pd-wf-head">
+        <h3>{title}</h3>
+      </div>
+      {kind !== 'create' && (
+        <>
+          <div className="pd-time-toggle" role="group" aria-label="Timestamp mode">
+            <button
+              type="button"
+              aria-pressed={!customTime}
+              className={!customTime ? 'is-active' : undefined}
+              onClick={() => {
+                setCustomTime(false)
+                setError('')
+              }}
+            >
+              Now (Auto)
+            </button>
+            <button
+              type="button"
+              aria-pressed={customTime}
+              className={customTime ? 'is-active' : undefined}
+              onClick={() => {
+                setCustomTime(true)
+                setError('')
+              }}
+            >
+              <CalendarClock size={12} />
+              <span>Pick date &amp; time</span>
+            </button>
+          </div>
+          {customTime && (
+            <div className="pd-df-grid">
+              <label className="pd-df-field">
+                <span>Date</span>
+                <input
+                  type="date"
+                  className="pd-tabular"
+                  max={dateInput(Date.now()).slice(0, 10)}
+                  value={pickedDate}
+                  onChange={(e) => setPickedDate(e.target.value)}
+                />
+              </label>
+              <label className="pd-df-field">
+                <span>Time (Qatar)</span>
+                <input
+                  type="time"
+                  className="pd-tabular"
+                  value={pickedTime}
+                  onChange={(e) => setPickedTime(e.target.value)}
+                />
+              </label>
+            </div>
+          )}
+        </>
+      )}
       {kind === 'create' && (
         <>
           <label>
@@ -164,54 +291,70 @@ export function Workflow({
       )}
       {kind === 'upload' && (
         <>
-          <label>
-            Proof type
-            <input
-              required
-              name="proof"
-              placeholder="Digital proof"
-              defaultValue={
-                proof?.type ||
-                (p?.workflow?.workflowType === 'artwork' ? 'Artwork' : '')
-              }
-            />
-          </label>
-          {!proof && p?.workflow?.attachmentId && (
-            <label>
-              <input type="checkbox" name="reuse" /> Use captured file if no
-              replacement is selected ·{' '}
-              {p.workflow.attachmentFileName || 'Original'}
+          <input type="hidden" name="artwork" value="auto" />
+          <input type="hidden" name="review" value="auto" />
+          <input type="hidden" name="due" value="auto" />
+          {proof ? (
+            <input type="hidden" name="proof" value={proof.type} />
+          ) : (
+            <label className="pd-df-field">
+              <span>Proof type</span>
+              <input
+                required
+                name="proof"
+                placeholder="Digital proof"
+                defaultValue={
+                  p?.workflow?.workflowType === 'artwork' ? 'Artwork' : 'Digital proof'
+                }
+              />
             </label>
           )}
-          <label>
-            Attachment · up to 5 MB
+          {!proof && p?.workflow?.attachmentId && (
+            <label className="pd-wf-reuse">
+              <input type="checkbox" name="reuse" defaultChecked />
+              <span>
+                Reuse original file ({p.workflow.attachmentFileName || 'Captured file'}) if no replacement selected
+              </span>
+            </label>
+          )}
+          <label className="pd-df-attach">
+            <Paperclip size={14} />
+            <span>
+              {selectedFileName
+                ? selectedFileName
+                : proof
+                  ? 'Upload revised file (PDF or image · max 5 MB)'
+                  : 'Upload proof file (PDF or image · max 5 MB)'}
+            </span>
             <input
               type="file"
               accept="image/png,image/jpeg,image/webp,application/pdf"
               name="file"
+              onChange={(e) =>
+                setSelectedFileName(e.target.files?.[0]?.name || '')
+              }
             />
           </label>
-          <DateField name="artwork" label="Artwork received" />
-          <DateField name="review" label="Review requested" />
-          <DateField name="due" label="Review deadline" offset={2 * day} />
-          <fieldset>
-            <legend>Required reviews</legend>
-            {departments.map((o) => (
-              <label key={o}>
-                <input
-                  type="checkbox"
-                  name="owners"
-                  value={o}
-                  defaultChecked={
-                    proof
-                      ? proof.gates.some((g) => g.owner === o)
-                      : p?.workflow?.selectedReviewDepts.includes(o)
-                  }
-                />
-                {o}
-              </label>
-            ))}
-          </fieldset>
+          <div className="pd-wf-depts">
+            <span>Review departments</span>
+            <div className="pd-dept-picks" role="group" aria-label="Review departments">
+              {departments.map((o) => {
+                const active = selectedOwners.includes(o)
+                return (
+                  <button
+                    key={o}
+                    type="button"
+                    aria-pressed={active}
+                    className={`pd-dept-pick ${active ? 'is-selected' : ''}`}
+                    onClick={() => toggleOwner(o)}
+                  >
+                    {active && <Check size={12} strokeWidth={2.8} />}
+                    <span>{o}</span>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
         </>
       )}
       {kind === 'decision' && decision && (
@@ -222,35 +365,41 @@ export function Workflow({
             name="status"
             value={rejected ? 'Rejected' : 'Approved'}
           />
-          <label>
-            {decision.owner} · {rejected ? 'Declined by' : 'Approved by'}
-            <input required name="reviewer" />
-          </label>
-          <label>
-            Supporting file · optional, up to 5 MB
+          <input
+            type="hidden"
+            name="reviewer"
+            value={defaultReviewerName(decision.owner, p)}
+          />
+          <input type="hidden" name="response" value="auto" />
+          <label className="pd-df-attach">
+            <Paperclip size={14} />
+            <span>
+              {selectedFileName || 'Supporting file · optional, up to 5 MB'}
+            </span>
             <input
               type="file"
               name="file"
               accept="application/pdf,image/png,image/jpeg,image/webp"
+              onChange={(e) =>
+                setSelectedFileName(e.target.files?.[0]?.name || '')
+              }
             />
           </label>
-          <label>
-            {rejected ? 'Rejection reason' : 'Review comment'}
+          <label className="pd-df-field">
+            <span>Remarks (optional)</span>
             <textarea
               name="comment"
-              required={rejected}
               maxLength={200}
               rows={2}
             />
           </label>
-          <DateField name="response" label="Actual response" />
           {rejected && (
             <>
               <small>
                 Rejection cancels other pending reviews on this proof.
               </small>
-              <label>
-                Correction owner
+              <label className="pd-df-field">
+                <span>Correction owner</span>
                 <select
                   name="correction"
                   defaultValue={
@@ -264,38 +413,36 @@ export function Workflow({
                   ))}
                 </select>
               </label>
-              <DateField name="sent" label="Correction requested" />
-              <DateField
-                name="due"
-                offset={2 * day}
-                label="Correction deadline"
-              />
+              <input type="hidden" name="sent" value="auto" />
+              <input type="hidden" name="due" value="auto" />
             </>
           )}
         </>
       )}
-      {kind === 'sign' && (
-        <DateField name="signed" label="Actual final approval" />
-      )}
+      {kind === 'sign' && <input type="hidden" name="signed" value="auto" />}
       {kind === 'close' && (
-        <DateField
-          name="communicated"
-          label="Approval communicated to Procurement"
-        />
+        <input type="hidden" name="communicated" value="auto" />
       )}
       {error && (
-        <p role="alert" className="bad">
+        <p role="alert" className="pd-df-error">
           {error}
         </p>
       )}
-      {decision && (
-        <button type="button" onClick={decision.cancel} disabled={busy}>
-          Cancel
+      <div className="pd-df-actions">
+        {decision && (
+          <button
+            type="button"
+            className="pd-btn-ghost"
+            onClick={decision.cancel}
+            disabled={busy}
+          >
+            Cancel
+          </button>
+        )}
+        <button className="pd-btn-confirm is-approve" disabled={busy}>
+          {busy ? 'Saving…' : title}
         </button>
-      )}
-      <button className="primary" disabled={busy}>
-        {busy ? 'Saving…' : title}
-      </button>
+      </div>
     </form>
   )
 }

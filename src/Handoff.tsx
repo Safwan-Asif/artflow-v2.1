@@ -1,6 +1,14 @@
-import {productLabel} from './productMatch.ts'
-import { useState, type FormEvent } from 'react'
-import { day, departments, type Owner, type Project } from './domain'
+import { productLabel } from './productMatch.ts'
+import { useMemo, useState, type FormEvent } from 'react'
+import {
+  day,
+  departments,
+  displayVersion,
+  isInternalDesignName,
+  type Owner,
+  type Project,
+} from './domain'
+import { key } from './libraryData'
 import { nextProof } from './progression'
 import { attachment, DateField, type Save } from './Forms'
 
@@ -8,37 +16,127 @@ export function Handoff({
   p,
   save,
   suppliers,
+  initialOpen = false,
+  initialSupplier,
+  buttonLabel,
+  onDone,
+  onCancel,
 }: {
   p: Project
   save: Save
   suppliers: string[]
+  initialOpen?: boolean
+  initialSupplier?: string
+  buttonLabel?: string
+  onDone?: () => void
+  onCancel?: () => void
 }) {
-  const [open, setOpen] = useState(false)
+  const w = p.workflow
+  const next = nextProof(p)
+  const isArtwork = w?.workflowType === 'artwork'
+  const cleanSuppliers = useMemo(
+    () =>
+      [...new Set(suppliers.filter((s) => !isInternalDesignName(s)))].sort(
+        (a, b) => a.localeCompare(b),
+      ),
+    [suppliers],
+  )
+
+  const signedVersions = useMemo(() => {
+    const primary = p.items[0]?.versions || []
+    const list: number[] = []
+    primary.forEach((v, idx) => {
+      const verNum = displayVersion(p, idx + 1)
+      const isLatest = idx === primary.length - 1
+      const isSigned = isLatest
+        ? Boolean(p.signed)
+        : v.gates.length > 0 && v.gates.every((g) => g.status === 'Approved')
+      if (isSigned) list.push(verNum)
+    })
+    if (!list.length) {
+      list.push(displayVersion(p, Math.max(1, primary.length)))
+    }
+    return [...new Set(list)].sort((a, b) => a - b)
+  }, [p])
+
+  const latestSignedVer = signedVersions.at(-1) ?? 1
+  const [selectedArtworkVer, setSelectedArtworkVer] =
+    useState<number>(latestSignedVer)
+
+  const sharedBySupplier = useMemo(() => {
+    const map = new Map<string, number>()
+    for (const s of w?.nextStages || []) {
+      const k = key(s.supplier)
+      const ver = s.artworkVersion ?? latestSignedVer
+      map.set(k, Math.max(map.get(k) || 0, ver))
+    }
+    return map
+  }, [latestSignedVer, w?.nextStages])
+
+  const staleSuppliers = useMemo(
+    () =>
+      (w?.nextStages || [])
+        .map((n) => n.supplier)
+        .filter((name, idx, arr) => arr.findIndex((x) => key(x) === key(name)) === idx)
+        .filter((name) => (sharedBySupplier.get(key(name)) || 0) < selectedArtworkVer),
+    [selectedArtworkVer, sharedBySupplier, w?.nextStages],
+  )
+
+  const defaultSupplier = useMemo(() => {
+    if (initialSupplier && !isInternalDesignName(initialSupplier)) {
+      return initialSupplier
+    }
+    if (isArtwork) {
+      const intended = w?.intendedSupplier?.trim()
+      if (
+        intended &&
+        !isInternalDesignName(intended) &&
+        (sharedBySupplier.get(key(intended)) || 0) < latestSignedVer
+      ) {
+        return intended
+      }
+      return ''
+    }
+    return p.supplier
+  }, [initialSupplier, isArtwork, latestSignedVer, p.supplier, sharedBySupplier, w?.intendedSupplier])
+
+  const [open, setOpen] = useState(initialOpen)
+  const [supplierInput, setSupplierInput] = useState(defaultSupplier)
   const [historical, setHistorical] = useState(!!p.workflow?.historical)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const next = nextProof(p)
-  const w = p.workflow
+
   if (!next || !w || (w.workflowType !== 'artwork' && w.nextStages?.length))
     return null
+
   if (!open)
     return (
-      <button className="primary" onClick={() => setOpen(true)}>
-        {w.nextStages?.length
-          ? 'Add another supplier proof'
-          : 'Proceed to ' + next.label + ' →'}
+      <button type="button" className="primary" onClick={() => setOpen(true)}>
+        {buttonLabel ||
+          (w.nextStages?.length
+            ? 'Add another supplier proof'
+            : 'Proceed to ' + next.label + ' →')}
       </button>
     )
+
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (busy) return
     setBusy(true)
     setError('')
     try {
+      const cleanSup = supplierInput.trim()
+      if (!cleanSup) throw Error('Choose a printing supplier.')
+      if (isInternalDesignName(cleanSup))
+        throw Error('Choose an external printing supplier rather than internal Design.')
       const data = new FormData(e.currentTarget)
       const fields = Object.fromEntries(
         [...data].filter(([, v]) => typeof v === 'string'),
       ) as Record<string, string>
+      fields.supplier = cleanSup
+      if (isArtwork) {
+        fields.artworkVersion = String(selectedArtworkVer)
+      }
       const file = data.get('file')
       const proof = file instanceof File && file.size ? file : null
       if (!proof && !fields.link.trim())
@@ -56,22 +154,80 @@ export function Handoff({
           historical,
           attachmentFileName: proof?.name,
           attachmentLink: fields.link.trim() || undefined,
+          ...(isArtwork
+            ? {
+                sharedFrom: {
+                  artworkId: p.id,
+                  artworkVersion: selectedArtworkVer,
+                  sharedAt: 0,
+                },
+              }
+            : {}),
         },
       })
+      setOpen(false)
+      onDone?.()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Could not start proof.')
     } finally {
       setBusy(false)
     }
   }
+
   return (
     <form className="handoff" onSubmit={submit}>
       <h3>
-        {next.label} · {productLabel(p)}
+        {isArtwork ? `Share with Supplier (${next.label})` : next.label} ·{' '}
+        {productLabel(p)}
       </h3>
       <small>
         {p.brand} · {p.title} · Qatar time
       </small>
+
+      {isArtwork && signedVersions.length > 1 && (
+        <label>
+          Master Artwork version to share
+          <select
+            name="artworkVersion"
+            value={selectedArtworkVer}
+            onChange={(e) => setSelectedArtworkVer(Number(e.target.value))}
+          >
+            {signedVersions
+              .slice()
+              .reverse()
+              .map((v) => (
+                <option key={v} value={v}>
+                  v.{v}
+                  {v === latestSignedVer ? ' (Latest signed)' : ''}
+                </option>
+              ))}
+          </select>
+        </label>
+      )}
+
+      {isArtwork && w.intendedSupplier && (
+        <small className="handoff-hint">
+          Intended supplier: {w.intendedSupplier}
+        </small>
+      )}
+
+      {isArtwork && staleSuppliers.length > 0 && (
+        <div className="handoff-quick">
+          <small>Share v.{selectedArtworkVer} update with:</small>
+          {staleSuppliers.map((name) => (
+            <button
+              key={name}
+              type="button"
+              className="pd-dept-pick"
+              onClick={() => setSupplierInput(name)}
+            >
+              {name} (v.{sharedBySupplier.get(key(name)) || 1} → v.
+              {selectedArtworkVer})
+            </button>
+          ))}
+        </div>
+      )}
+
       <label>
         Supplier
         <input
@@ -79,12 +235,13 @@ export function Handoff({
           list="proof-suppliers"
           required
           maxLength={200}
-          readOnly={w.workflowType !== 'artwork' && !!p.supplier}
-          defaultValue={w.nextStages?.length ? '' : p.supplier}
+          readOnly={!isArtwork && !!p.supplier}
+          value={supplierInput}
+          onChange={(e) => setSupplierInput(e.target.value)}
         />
       </label>
       <datalist id="proof-suppliers">
-        {suppliers.map((name) => (
+        {cleanSuppliers.map((name) => (
           <option key={name} value={name} />
         ))}
       </datalist>
@@ -144,10 +301,17 @@ export function Handoff({
           {error}
         </p>
       )}
-      <button className="primary" disabled={busy}>
+      <button type="submit" className="primary" disabled={busy}>
         {busy ? 'Saving…' : 'Start ' + next.label}
       </button>
-      <button type="button" disabled={busy} onClick={() => setOpen(false)}>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          setOpen(false)
+          onCancel?.()
+        }}
+      >
         Cancel
       </button>
     </form>

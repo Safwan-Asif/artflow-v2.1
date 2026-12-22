@@ -2,7 +2,9 @@ import {
   day,
   displayVersion,
   hour,
+  isInternalDesignName,
   requireValid,
+  type Gate,
   type Project,
   type Proof,
   type WorkflowType,
@@ -63,9 +65,45 @@ export type Journey = {
   component: string
   history: Submission[]
 }
+export type MasterArtworkVersion = {
+  submission: Submission
+  versionNumber: number
+  localIndex: number
+  at: number
+  status: string
+  fileId?: string
+  signed?: number
+  gates: Gate[]
+}
+export type MasterArtworkNode = {
+  submissions: Submission[]
+  primary?: Submission
+  versions: MasterArtworkVersion[]
+  latestVersion: number
+  latestSignedVersion: number
+  intendedSupplier?: string
+  status: string
+}
+export type SupplierBranch = {
+  supplier: string
+  component: string
+  stages: [Submission | undefined, Submission | undefined, Submission | undefined]
+  history: Submission[]
+  sharedArtwork?: {
+    projectId: string
+    version: number
+    fileId?: string
+    sharedAt?: number
+    submission?: Submission
+  }
+  outdated: boolean
+  status: string
+}
 export type ProductRow = Product & {
   id: string
   journeys: Journey[]
+  master?: MasterArtworkNode
+  branches: SupplierBranch[]
   last: number
 }
 export type SupplierRow = Supplier & {
@@ -75,17 +113,42 @@ export type SupplierRow = Supplier & {
   last: number
 }
 
+function projectStatus(p: Project, itemIdx: number) {
+  const v = p.items[itemIdx]?.versions.at(-1)
+  const rejected = v?.gates.some((g) => g.status === 'Rejected')
+  const approved = p.signed || p.closed
+  return {
+    v,
+    approved,
+    status:
+      p.state ||
+      (approved
+        ? 'Approved'
+        : rejected
+          ? 'Declined'
+          : !v
+            ? 'Awaiting upload'
+            : v.gates.some((g) => g.status === 'Pending')
+              ? 'In review'
+              : 'Sign-off'),
+  }
+}
+
 export function catalog(records: RecordData[], projects: Project[]) {
   const codes = new Map<string,string>()
   const products = new Map<string, ProductRow>(),
     suppliers = new Map<string, SupplierRow>()
+  const artworkSubs = new Map<string, Submission[]>()
+
   function supplier(name: string) {
-    const id = key(name)
+    const clean = name.trim()
+    if (!clean || isInternalDesignName(clean)) return undefined
+    const id = key(clean)
     if (!suppliers.has(id))
       suppliers.set(id, {
         id,
         kind: 'supplier',
-        name,
+        name: clean,
         contact: '',
         email: '',
         phone: '',
@@ -99,27 +162,40 @@ export function catalog(records: RecordData[], projects: Project[]) {
     const id = data.productId || (data.sku && codes.get(key(data.sku))) || recordId(data)
     if(data.sku)codes.set(key(data.sku),id)
     if (!products.has(id))
-      products.set(id, { ...data, id, journeys: [], last: 0 })
+      products.set(id, { ...data, id, journeys: [], branches: [], last: 0 })
     return products.get(id)!
   }
   function journey(row: ProductRow, name: string, component: string) {
-    if (name) {
-      const s = supplier(name)
-      if (!s.products.includes(row)) s.products.push(row)
+    const clean = isInternalDesignName(name) ? '' : name.trim()
+    if (clean) {
+      const s = supplier(clean)
+      if (s && !s.products.includes(row)) s.products.push(row)
     }
-    let j = row.journeys.find((j) => key(j.supplier) === key(name))
+    let j = row.journeys.find((j) => key(j.supplier) === key(clean))
     if (!j) {
-      j = { supplier: name, component: row.packaging || component, history: [] }
+      j = { supplier: clean, component: row.packaging || component, history: [] }
       row.journeys.push(j)
     }
     return j
   }
+
   for (const r of records) {
-    if (r.kind === 'supplier') Object.assign(supplier(r.name), r)
-    else product(r)
+    if (r.kind === 'supplier') {
+      const s = supplier(r.name)
+      if (s) Object.assign(s, r)
+    } else {
+      const cleanSup = isInternalDesignName(r.supplier) ? '' : r.supplier || ''
+      const pr = product({ ...r, supplier: cleanSup })
+      if (cleanSup) {
+        const s = supplier(cleanSup)
+        if (s && !s.products.includes(pr)) s.products.push(pr)
+      }
+    }
   }
+
   for (const p of [...projects].sort((a, b) => b.registered - a.registered)) {
-    const name = p.supplier.trim()
+    const rawName = (p.supplier || '').trim()
+    const name = isInternalDesignName(rawName) ? '' : rawName
     const s = name ? supplier(name) : undefined
     if (s) {
       s.projects.push(p)
@@ -133,7 +209,7 @@ export function catalog(records: RecordData[], projects: Project[]) {
     const w = p.workflow
     const row = product({
       kind: 'product',
-      productId:p.productId,
+      productId: p.productId,
       sku: p.sku,
       company: p.company,
       brand: p.brand,
@@ -144,8 +220,10 @@ export function catalog(records: RecordData[], projects: Project[]) {
       packaging: w?.packaging || '',
       supplier: name,
     })
-    p.items.forEach((item, index) => {
-      const v = item.versions.at(-1)
+
+    const itemList = p.items.length ? p.items : [{ name: w?.packaging || 'Master artwork', versions: [] }]
+    itemList.forEach((item, index) => {
+      const { v, approved, status } = projectStatus(p, index)
       const type = v?.type.toLowerCase() || ''
       const stage = type.includes('cylinder')
         ? 3
@@ -156,58 +234,214 @@ export function catalog(records: RecordData[], projects: Project[]) {
             : type.includes('artwork')
               ? 0
               : w
-                ? types.indexOf(w.workflowType)
+                ? Math.max(0, types.indexOf(w.workflowType))
                 : 0
-      const rejected = v?.gates.some((g) => g.status === 'Rejected')
-      const approved = p.signed || p.closed
-      const status =
-        p.state ||
-        (approved
-          ? 'Approved'
-          : rejected
-            ? 'Declined'
-            : !v
-              ? 'Awaiting upload'
-              : v.gates.some((g) => g.status === 'Pending')
-                ? 'In review'
-                : 'Sign-off')
-      const number = displayVersion(p, item.versions.length)
-      journey(row, name, item.name).history.push({
+      const number = displayVersion(p, Math.max(1, item.versions.length))
+      const sub: Submission = {
         p,
         item: index,
         stage,
         number,
         approved,
         status,
-        at: v?.at || p.registered,
-      })
+        at: v?.at || p.received || p.registered,
+      }
+      if (stage === 0) {
+        const list = artworkSubs.get(row.id) || []
+        list.push(sub)
+        artworkSubs.set(row.id, list)
+      }
+      if (name || stage > 0) {
+        journey(row, name, item.name).history.push(sub)
+      }
       row.last = Math.max(row.last, approved || 0)
     })
   }
+
   for (const row of products.values()) {
+    const cleanRowSup = isInternalDesignName(row.supplier)
+      ? ''
+      : (row.supplier || '').trim()
     if (
-      row.supplier &&
-      !row.journeys.some((j) => key(j.supplier) === key(row.supplier))
+      cleanRowSup &&
+      !row.journeys.some((j) => key(j.supplier) === key(cleanRowSup))
     )
-      journey(row, row.supplier, '')
-    // Share only the signed artwork referenced by each supplier's linked proof.
-    const artworks = row.journeys.flatMap(j=>j.history).filter(h=>h.stage===0 && h.approved)
+      journey(row, cleanRowSup, '')
+
+    const rawArtworks = (artworkSubs.get(row.id) || []).slice().sort((a, b) => b.at - a.at)
+    // Link signed artworks into journeys referenced via sharedFrom or previousId (preserving existing compatibility)
+    const signedArtworks = rawArtworks.filter((h) => h.approved)
     for (const j of row.journeys) {
-      const parents = new Set(j.history.map(h=>h.p.workflow?.previousId).filter(Boolean))
-      for (const artwork of artworks) {
-        if(parents.has(artwork.p.id) && !j.history.includes(artwork)) j.history.push(artwork)
+      const parents = new Set(
+        j.history
+          .flatMap((h) => [h.p.workflow?.sharedFrom?.artworkId, h.p.workflow?.previousId])
+          .filter(Boolean),
+      )
+      for (const artwork of signedArtworks) {
+        if (parents.has(artwork.p.id) && !j.history.includes(artwork)) j.history.push(artwork)
       }
     }
     for (const j of row.journeys) j.history.sort((a, b) => b.at - a.at)
     row.journeys.sort(
       (a, b) => (b.history[0]?.at || 0) - (a.history[0]?.at || 0),
     )
+
+    // Build unified centralized Master Artwork node (New Artwork + Modify Artwork combined cleanly)
+    if (rawArtworks.length > 0) {
+      const allVersions: MasterArtworkVersion[] = []
+      const seenSubKey = new Set<string>()
+      // Deduplicate by project+item when multiple supplier copies existed in legacy sample fixtures
+      const uniqueArtSubs: Submission[] = []
+      const seenProjectItem = new Set<string>()
+      for (const sub of rawArtworks) {
+        const dedupKey = `${sub.p.id}:${sub.item}`
+        if (seenProjectItem.has(dedupKey)) continue
+        seenProjectItem.add(dedupKey)
+        uniqueArtSubs.push(sub)
+      }
+      for (const sub of uniqueArtSubs) {
+        const it = sub.p.items[sub.item]
+        const versions = it?.versions || []
+        if (!versions.length) {
+          const vk = `${sub.p.id}:${sub.item}:0`
+          if (!seenSubKey.has(vk)) {
+            seenSubKey.add(vk)
+            allVersions.push({
+              submission: sub,
+              versionNumber: displayVersion(sub.p, 1),
+              localIndex: 0,
+              at: sub.at,
+              status: sub.status,
+              fileId: sub.p.workflow?.attachmentId,
+              signed: sub.approved,
+              gates: [],
+            })
+          }
+          continue
+        }
+        versions.forEach((ver, localIndex) => {
+          const vk = `${sub.p.id}:${sub.item}:${localIndex}`
+          if (seenSubKey.has(vk)) return
+          seenSubKey.add(vk)
+          const verNum = displayVersion(sub.p, localIndex + 1)
+          const isLatest = localIndex === versions.length - 1
+          const verApproved =
+            ver.gates.length > 0 && ver.gates.every((g) => g.status === 'Approved')
+          const verDeclined = ver.gates.some((g) => g.status === 'Rejected')
+          const verStatus = isLatest
+            ? sub.status
+            : verDeclined
+              ? 'Declined'
+              : verApproved
+                ? 'Approved'
+                : 'Closed'
+          allVersions.push({
+            submission: sub,
+            versionNumber: verNum,
+            localIndex,
+            at: ver.at,
+            status: verStatus,
+            fileId: ver.file || sub.p.workflow?.attachmentId,
+            signed: isLatest ? sub.approved : verApproved ? Math.max(...ver.gates.map((g) => g.end || ver.at)) : undefined,
+            gates: ver.gates,
+          })
+        })
+      }
+      allVersions.sort((a, b) => b.at - a.at || b.versionNumber - a.versionNumber)
+      // Prefer centralized internal/primary artwork (no supplier or Modify/signed artwork)
+      const primary =
+        uniqueArtSubs.find((a) => !a.p.supplier.trim()) ||
+        uniqueArtSubs[0]
+      const intendedSupplier = uniqueArtSubs
+        .map((a) => a.p.workflow?.intendedSupplier)
+        .find(Boolean)
+      const latestVersion = Math.max(1, ...allVersions.map((v) => v.versionNumber))
+      const latestSignedVersion = Math.max(
+        0,
+        ...allVersions.filter((v) => !!v.signed).map((v) => v.versionNumber),
+      )
+      row.master = {
+        submissions: uniqueArtSubs,
+        primary,
+        versions: allVersions,
+        latestVersion,
+        latestSignedVersion,
+        intendedSupplier,
+        status: primary?.status || allVersions[0]?.status || 'Pending',
+      }
+    }
+
+    // Build independent printing-supplier branches connected under the Master Artwork node
+    const branches: SupplierBranch[] = []
+    for (const j of row.journeys) {
+      if (!j.supplier) continue
+      const proofSubs = j.history.filter((h) => h.stage > 0)
+      const s1 = proofSubs.find((h) => h.stage === 1)
+      const s2 = proofSubs.find((h) => h.stage === 2)
+      const s3 = proofSubs.find((h) => h.stage === 3)
+      // Resolve pinned Master Artwork share reference
+      const refSub = proofSubs.find((h) => h.p.workflow?.sharedFrom || h.p.workflow?.previousId)
+      const sf = refSub?.p.workflow?.sharedFrom
+      const prevId = sf?.artworkId || refSub?.p.workflow?.previousId
+      const artMatch =
+        (prevId
+          ? row.master?.submissions.find((a) => a.p.id === prevId)
+          : undefined) ||
+        j.history.find((h) => h.stage === 0) ||
+        row.master?.primary
+      const pinnedVer =
+        sf?.artworkVersion ??
+        artMatch?.p.workflow?.nextStages?.find((n) => key(n.supplier) === key(j.supplier))
+          ?.artworkVersion ??
+        artMatch?.number
+      const pinnedFileId =
+        sf?.artworkFileId ??
+        artMatch?.p.workflow?.nextStages?.find((n) => key(n.supplier) === key(j.supplier))
+          ?.artworkFileId ??
+        artMatch?.p.items[artMatch.item]?.versions.at(-1)?.file ??
+        artMatch?.p.workflow?.attachmentId
+      const sharedArtwork =
+        artMatch && pinnedVer
+          ? {
+              projectId: artMatch.p.id,
+              version: pinnedVer,
+              fileId: pinnedFileId,
+              sharedAt: sf?.sharedAt || refSub?.p.received || artMatch.approved,
+              submission: artMatch,
+            }
+          : undefined
+      const openSub = proofSubs.find((h) => !h.p.closed && !h.p.state)
+      const allProofsDone =
+        Boolean(s1?.approved) && Boolean(s2?.approved) && Boolean(s3?.approved)
+      const branchStatus =
+        openSub?.status ||
+        (allProofsDone
+          ? 'Production active'
+          : proofSubs[0]?.status || 'Allocated')
+      const outdated = Boolean(
+        sharedArtwork &&
+          row.master &&
+          row.master.latestSignedVersion > sharedArtwork.version,
+      )
+      branches.push({
+        supplier: j.supplier,
+        component: j.component,
+        stages: [s1, s2, s3],
+        history: proofSubs,
+        sharedArtwork,
+        outdated,
+        status: branchStatus,
+      })
+    }
+    row.branches = branches
   }
+
   return {
     products: [...products.values()],
     suppliers: [...suppliers.values()],
   }
 }
+
 export function validateRecord(
   input: Record<string, unknown>,
   directory: ReturnType<typeof catalog>,
@@ -222,6 +456,10 @@ export function validateRecord(
   if (input.kind === 'supplier') {
     const name = field('name'),
       email = field('email', false)
+    requireValid(
+      !isInternalDesignName(name),
+      'Design · Nazir Abbas is an internal stage owner and cannot be registered as an external supplier.',
+    )
     requireValid(
       !directory.suppliers.some((s) => s.id === key(name)),
       'This supplier already exists.',
@@ -248,7 +486,7 @@ export function validateRecord(
     'This Itemcode already exists in the Library.',
   )
   requireValid(
-    !supplier || directory.suppliers.some((s) => s.id === key(supplier)),
+    !supplier || (!isInternalDesignName(supplier) && directory.suppliers.some((s) => s.id === key(supplier))),
     'Choose a registered supplier.',
   )
   return {

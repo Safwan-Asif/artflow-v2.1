@@ -258,16 +258,41 @@ function Task({
   const checks: Gate[] = [...(v?.gates || [])]
   if (v?.correction) checks.push(v.correction)
   if (gate && !checks.includes(gate)) checks.push(gate)
+  const clickTimer = useRef<number>(undefined)
+  useEffect(() => () => window.clearTimeout(clickTimer.current), [])
+  const openDelayed = (
+    e: React.MouseEvent,
+    ver?: number,
+  ) => {
+    window.clearTimeout(clickTimer.current)
+    if (e.detail === 0 || matchMedia('(pointer: coarse)').matches) {
+      inspect(p, e.shiftKey, idx, ver)
+    } else if (e.detail === 1) {
+      clickTimer.current = window.setTimeout(
+        () => inspect(p, false, idx, ver),
+        210,
+      )
+    }
+  }
+  const openFullNow = (ver?: number) => {
+    window.clearTimeout(clickTimer.current)
+    inspect(p, true, idx, ver)
+  }
   return (
     <div
       className={'ac-task' + (flash ? ' ac-flash' : '')}
       style={tint(gate ? deptColors[gate.owner] : tones[4])}
+      onDoubleClick={(e) => {
+        if ((e.target as HTMLElement).closest('.ac-more')) return
+        openFullNow()
+      }}
     >
       <div className="ac-project">
         <Artwork project={p} proof={v} />
       <button
         type="button"
-        onClick={() => inspect(p, false, idx)}
+        onClick={(e) => openDelayed(e)}
+        onDoubleClick={() => openFullNow()}
         aria-label={'Inspect ' + p.title}
         title={p.title + ' · ' + item.name}
       >
@@ -285,7 +310,8 @@ function Task({
       <button
         type="button"
         className="ac-next"
-        onClick={() => inspect(p, false, idx)}
+        onClick={(e) => openDelayed(e)}
+        onDoubleClick={() => openFullNow()}
         title={hint}
       >
         <span>
@@ -307,6 +333,7 @@ function Task({
             g.status === 'Pending' && v?.correction === g
               ? 'Revision'
               : g.status
+          const ver = item.versions.length || undefined
           return (
             <button
               type="button"
@@ -314,9 +341,11 @@ function Task({
               data-status={state}
               data-tip={detail}
               aria-label={detail}
-              onClick={() =>
-                inspect(p, false, idx, item.versions.length || undefined)
-              }
+              onClick={(e) => openDelayed(e, ver)}
+              onDoubleClick={(e) => {
+                e.stopPropagation()
+                openFullNow(ver)
+              }}
             >
               <i>
                 {state === 'Approved' ? (
@@ -390,10 +419,12 @@ function Stream({
   now: number
   read: (e: ActivityEvent) => boolean
   mark: () => void
-  view: (e: ActivityEvent) => void
+  view: (e: ActivityEvent, openFull?: boolean) => void
   expand: () => void
 }) {
   const list = useRef<HTMLDivElement>(null)
+  const streamClickTimer = useRef<number>(undefined)
+  useEffect(() => () => window.clearTimeout(streamClickTimer.current), [])
   const [anchor, hold] = useState('')
   const cut = anchor
     ? Math.max(
@@ -438,7 +469,21 @@ function Stream({
             key={a.key}
             className="ac-event"
             data-read={read(a)}
-            onClick={() => view(a)}
+            onClick={(e) => {
+              window.clearTimeout(streamClickTimer.current)
+              if (e.detail === 0 || matchMedia('(pointer: coarse)').matches) {
+                view(a, e.shiftKey)
+              } else if (e.detail === 1) {
+                streamClickTimer.current = window.setTimeout(
+                  () => view(a, false),
+                  210,
+                )
+              }
+            }}
+            onDoubleClick={() => {
+              window.clearTimeout(streamClickTimer.current)
+              view(a, true)
+            }}
             style={tint(streamColor(a))}
             title={[
               streamLabel(a),
@@ -1034,7 +1079,7 @@ export default function ActivityPage({
             now={now}
             read={read}
             mark={markRead}
-            view={(a) => view(a, false)}
+            view={(a, openFull) => view(a, openFull)}
             expand={() => openHistory('')}
           />
         </div>

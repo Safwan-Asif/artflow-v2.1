@@ -237,8 +237,8 @@ const defaultApprovers: Record<Owner, ApproverInfo> = {
   },
   Quality: {
     userId: 'usr_qa_qfi',
-    userName: 'Hariharan Narayana',
-    email: 'hariharan@qfi.qa',
+    userName: 'Quality',
+    email: 'quality@qfi.qa',
   },
   Arabic: {
     userId: 'usr_ara',

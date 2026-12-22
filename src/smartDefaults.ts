@@ -1,10 +1,11 @@
-import type {
-  ApproverInfo,
-  Category,
-  Owner,
-  PriorityLevel,
-  Project,
-  WorkflowType,
+import {
+  isInternalDesignName,
+  type ApproverInfo,
+  type Category,
+  type Owner,
+  type PriorityLevel,
+  type Project,
+  type WorkflowType,
 } from './domain.ts'
 
 export const WORKFLOW_OPTIONS: {
@@ -130,8 +131,8 @@ export const DEFAULT_APPROVERS: Record<Owner, ApproverInfo> = {
   },
   Quality: {
     userId: 'usr_qa_qfi',
-    userName: 'Hariharan Narayana',
-    email: 'hariharan@qfi.qa',
+    userName: 'Quality',
+    email: 'quality@qfi.qa',
   },
   Arabic: {
     userId: 'usr_ara',
@@ -220,7 +221,9 @@ export function collectKnownCompanies(projects: Project[]): string[] {
 
 export function collectKnownSuppliers(projects: Project[]): string[] {
   return uniqueStrings([
-    ...projects.map((p) => p.supplier),
+    ...projects
+      .map((p) => p.supplier)
+      .filter((s) => !isInternalDesignName(s)),
     ...SUPPLIER_PRESETS,
   ])
 }
@@ -467,7 +470,8 @@ export function getHistoryDefaults(
     (normBrand && inferCompanyForBrand(brand, sorted)) ||
     ref?.company?.trim() ||
     ''
-  const supplier = ref?.supplier?.trim() || ''
+  const rawSupplier = ref?.supplier?.trim() || ''
+  const supplier = isInternalDesignName(rawSupplier) ? '' : rawSupplier
   const category = ref?.category || 'Labels'
   const artworkChannel =
     ref?.workflow?.artworkChannel || channelForCategory(category)

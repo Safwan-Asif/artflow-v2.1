@@ -317,13 +317,24 @@ const ListRow = memo(function ListRow({
     department,
     health,
   )
+  const timer = useRef<number>(undefined)
+  useEffect(() => () => window.clearTimeout(timer.current), [])
   const s = stage(p)
   const yourTurn = role === 'Marketing' && blocker?.gate.owner === 'Marketing'
   return (
     <div
       className={'card list-row ' + (isSelected ? 'selected' : '')}
-      onClick={(e) => open(p, e.shiftKey)}
-      onDoubleClick={() => open(p, true)}
+      onClick={(e) => {
+        window.clearTimeout(timer.current)
+        if (e.detail === 0 || matchMedia('(pointer: coarse)').matches)
+          open(p, e.shiftKey)
+        else if (e.detail === 1)
+          timer.current = window.setTimeout(() => open(p), 210)
+      }}
+      onDoubleClick={() => {
+        window.clearTimeout(timer.current)
+        open(p, true)
+      }}
     >
       <div className="row cell-project">
         <Artwork project={p} proof={v} zoomable={false} />

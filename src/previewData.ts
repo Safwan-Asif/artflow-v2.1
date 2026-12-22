@@ -91,14 +91,20 @@ export function previewSources(
       )
     }
     if (index > 0) originals(true)
-    if (w?.previousId || linked) {
-      const parent = w?.previousId
-        ? projects.get(w.previousId)
-        : earlierArtwork(p, item?.name)
+    if (w?.previousId || w?.sharedFrom?.artworkId || linked) {
+      const parent =
+        projects.get(w?.previousId || w?.sharedFrom?.artworkId || '') ||
+        (linked ? earlierArtwork(p, item?.name) : undefined)
       if (parent) {
         const source =
           parent.items.find((i) => i.name === item?.name) ?? parent.items[0]
-        collect(parent, source?.versions.at(-1), true)
+        const startVer = Number(parent.workflow?.stageVersion?.match(/\d+/)?.[0]) || 1
+        const pinned = w?.sharedFrom?.artworkVersion
+        const versionIdx =
+          pinned && source?.versions.length
+            ? Math.max(0, Math.min(source.versions.length - 1, pinned - startVer))
+            : Math.max(0, (source?.versions.length || 1) - 1)
+        collect(parent, source?.versions[versionIdx], true)
       }
     }
   }

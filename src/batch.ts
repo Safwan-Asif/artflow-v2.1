@@ -1,6 +1,6 @@
 import type { DraftState } from './NewWorkflowPage'
 import type { ExtractedWorkflow } from '../server/extractWorkflow'
-import type { Command, Project } from './domain.ts'
+import { isInternalDesignName, type Command, type Project } from './domain.ts'
 import {
   key,
   officialCode,
@@ -14,6 +14,7 @@ export type Settings = Pick<
   DraftState,
   | 'workflowType'
   | 'supplier'
+  | 'intendedSupplier'
   | 'priority'
   | 'historical'
   | 'receivedAt'
@@ -121,6 +122,7 @@ export function startBatch(
   const {
     workflowType,
     supplier,
+    intendedSupplier,
     priority,
     historical,
     receivedAt,
@@ -134,6 +136,7 @@ export function startBatch(
   const shared = {
     workflowType,
     supplier,
+    intendedSupplier,
     priority,
     historical,
     receivedAt,
@@ -227,10 +230,12 @@ export function inspectBatch(
         ? p.productId === r.productId
         : !!r.sku && key(p.sku) === key(r.sku),
     )
+    const isNewArt = s.workflowType === 'artwork' && s.artworkSubtype === 'New'
+    const effSupplier = isNewArt ? '' : s.supplier.trim()
     const history = (p?.journeys || [])
       .filter(
         (j) =>
-          s.workflowType === 'artwork' || key(s.supplier) === key(j.supplier),
+          s.workflowType === 'artwork' || key(effSupplier) === key(j.supplier),
       )
       .flatMap((j) => j.history)
     const stage = types.indexOf(s.workflowType)
@@ -241,13 +246,17 @@ export function inspectBatch(
           1,
           ...history.filter((h) => h.stage === stage).map((h) => h.number + 1),
           ...(p?.journeys || [])
-            .filter((j) => stage === 1 || key(s.supplier) === key(j.supplier))
+            .filter((j) => stage === 1 || key(effSupplier) === key(j.supplier))
             .flatMap((j) => j.history)
             .filter((h) => h.approved && h.stage === stage - 1)
             .map((h) => h.number),
         )
-    const conflict = p && activeMatch(projects, p, s.supplier, s.workflowType)
+    const conflict = p && activeMatch(projects, p, effSupplier, s.workflowType)
     const issue: string[] = []
+    if (s.workflowType !== 'artwork' && !effSupplier)
+      issue.push('Select supplier')
+    if (!isNewArt && isInternalDesignName(effSupplier))
+      issue.push('Choose printing supplier')
     if (r.mode === 'existing' && (!p || p.sku !== r.sku))
       issue.push('Select a Library product')
     if (r.mode === 'new' && (!officialCode(r.sku) || p))
@@ -332,6 +341,7 @@ export async function batchCommand(
         .slice(1)
         .map(async (f) => ({ name: f.name, data: (await encode(f)).file })),
     )
+    const isNewArt = s.workflowType === 'artwork' && s.artworkSubtype === 'New'
     rows.push({
       kind: 'create',
       productId: r.productId,
@@ -343,7 +353,7 @@ export async function batchCommand(
         productMode: r.mode,
         brand: r.brand,
         company: r.company,
-        supplier: s.supplier,
+        supplier: isNewArt ? '' : s.supplier,
         variant: r.variant,
         packSize: r.pack,
         packaging: r.packaging,
@@ -365,6 +375,10 @@ export async function batchCommand(
         artworkSubtype:
           s.workflowType === 'artwork' ? s.artworkSubtype : undefined,
         proofSubtype: s.workflowType !== 'artwork' ? s.proofSubtype : undefined,
+        intendedSupplier:
+          isNewArt && s.intendedSupplier?.trim()
+            ? s.intendedSupplier.trim()
+            : undefined,
         artworkChannel: 'Packaging & Labels',
         historical: s.historical,
         stageVersion: version,

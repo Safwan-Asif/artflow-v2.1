@@ -1,6 +1,7 @@
 import {
   apply,
   displayVersion,
+  isInternalDesignName,
   requireValid,
   type Command,
   type Project,
@@ -43,9 +44,37 @@ export function advance(
   )?.trim()
   requireValid(supplier && supplier.length <= 200, 'Enter a supplier.')
   requireValid(
-    !w.nextStages?.some((s) => key(s.supplier) === key(supplier)),
-    'This supplier already has a linked proof.',
+    !isInternalDesignName(supplier),
+    'Choose a printing supplier rather than internal Design.',
   )
+  const maxVersion = Math.max(
+    ...previous.items.map((i) => displayVersion(previous, i.versions.length)),
+  )
+  const requestedArtVer =
+    c.meta?.sharedFrom?.artworkVersion ??
+    (c.fields.artworkVersion ? Number(c.fields.artworkVersion) : undefined)
+  const artworkVersion =
+    requestedArtVer && Number.isFinite(requestedArtVer) && requestedArtVer >= 1 && requestedArtVer <= maxVersion
+      ? requestedArtVer
+      : maxVersion
+
+  const existingForSupplier = (w.nextStages || []).filter(
+    (s) => key(s.supplier) === key(supplier),
+  )
+  if (w.workflowType === 'artwork') {
+    const alreadySameOrNewer = existingForSupplier.some(
+      (s) => (s.artworkVersion ?? maxVersion) >= artworkVersion,
+    )
+    requireValid(
+      !alreadySameOrNewer,
+      'This supplier already has a linked proof for artwork v.' + artworkVersion + '.',
+    )
+  } else {
+    requireValid(
+      existingForSupplier.length === 0,
+      'This supplier already has a linked proof.',
+    )
+  }
   requireValid(
     c.file || c.meta?.attachmentLink,
     'Attach the new proof or provide an HTTPS link.',
@@ -62,9 +91,23 @@ export function advance(
         operator,
         now,
       )
-  const version = Math.max(
-    ...previous.items.map((i) => displayVersion(previous, i.versions.length)),
+  const primaryItem = previous.items[0]
+  const startVer = Number(w.stageVersion?.match(/\d+/)?.[0]) || 1
+  const localVerIdx = Math.max(
+    0,
+    Math.min((primaryItem?.versions.length || 1) - 1, artworkVersion - startVer),
   )
+  const artworkFileId =
+    primaryItem?.versions[localVerIdx]?.file || w.attachmentId
+  const sharedFrom =
+    w.workflowType === 'artwork'
+      ? {
+          artworkId: previous.id,
+          artworkVersion,
+          artworkFileId,
+          sharedAt: 0,
+        }
+      : w.sharedFrom
   const child = apply(
     undefined,
     {
@@ -89,12 +132,18 @@ export function advance(
       meta: {
         workflowType: next.type,
         historical: c.meta?.historical === true,
-        stageVersion: 'v.' + version,
+        stageVersion:
+          c.meta?.stageVersion ||
+          (w.workflowType === 'artwork' ? 'v.' + artworkVersion : 'v.' + maxVersion),
+        sharedFrom,
         productCategory: w.productCategory,
         packSize: w.packSize,
         artworkChannel: w.artworkChannel,
         priority: w.priority,
-        proofSubtype: 'New',
+        proofSubtype:
+          w.workflowType === 'artwork' && existingForSupplier.length > 0
+            ? 'Revision'
+            : 'New',
         attachmentFileName: c.meta?.attachmentFileName,
         attachmentLink: c.meta?.attachmentLink,
       },
@@ -107,23 +156,40 @@ export function advance(
       child.received >= (parent.communicated ?? previous.signed),
     'Proof receipt must follow sign-off and communication to Procurement.',
   )
-  child.productId=previous.productId
+  child.productId = previous.productId
   child.workflow!.previousId = previous.id
+  if (child.workflow?.sharedFrom && !child.workflow.sharedFrom.sharedAt) {
+    child.workflow.sharedFrom.sharedAt = child.received
+  }
   parent.workflow!.nextStages = [
     ...(w.nextStages || []),
-    { id: child.id, supplier, type: next.type },
+    {
+      id: child.id,
+      supplier,
+      type: next.type,
+      ...(w.workflowType === 'artwork'
+        ? { artworkVersion, artworkFileId, sharedAt: child.received }
+        : {}),
+    },
   ]
   parent.log.push({
     at: child.received,
     recorded: now,
     operator,
-    label: next.label + ' started · ' + supplier,
+    label:
+      next.label +
+      ' started · ' +
+      supplier +
+      (w.workflowType === 'artwork' ? ` (Artwork v.${artworkVersion})` : ''),
   })
   child.log.push({
     at: child.received,
     recorded: now,
     operator,
-    label: 'Continued from ' + w.referenceCode,
+    label:
+      'Continued from ' +
+      w.referenceCode +
+      (w.workflowType === 'artwork' ? ` · Artwork v.${artworkVersion}` : ''),
   })
   return { parent, child }
 }
