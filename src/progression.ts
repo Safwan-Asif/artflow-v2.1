@@ -76,7 +76,7 @@ export function advance(
     )
   }
   requireValid(
-    c.file || c.meta?.attachmentLink,
+    c.file || c.meta?.attachmentLink || c.meta?.subStatus === 'awaiting_supplier_upload',
     'Attach the new proof or provide an HTTPS link.',
   )
   const parent = previous.closed
@@ -131,6 +131,7 @@ export function advance(
       },
       meta: {
         workflowType: next.type,
+        subStatus: c.meta?.subStatus,
         historical: c.meta?.historical === true,
         stageVersion:
           c.meta?.stageVersion ||

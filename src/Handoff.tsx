@@ -102,6 +102,7 @@ export function Handoff({
 
   const [open, setOpen] = useState(initialOpen)
   const [supplierInput, setSupplierInput] = useState(defaultSupplier)
+  const [waiting, setWaiting] = useState(false)
   const [historical, setHistorical] = useState(!!p.workflow?.historical)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -139,7 +140,7 @@ export function Handoff({
       }
       const file = data.get('file')
       const proof = file instanceof File && file.size ? file : null
-      if (!proof && !fields.link.trim())
+      if (!waiting && !proof && !fields.link?.trim())
         throw Error('Choose a proof file or paste an HTTPS link.')
       const owners = data.getAll('owners') as Owner[]
       if (!owners.length) throw Error('Choose review departments.')
@@ -152,8 +153,9 @@ export function Handoff({
         ...(proof ? await attachment(proof) : {}),
         meta: {
           historical,
+          subStatus: waiting ? 'awaiting_supplier_upload' : undefined,
           attachmentFileName: proof?.name,
-          attachmentLink: fields.link.trim() || undefined,
+          attachmentLink: fields.link?.trim() || undefined,
           ...(isArtwork
             ? {
                 sharedFrom: {
@@ -246,6 +248,10 @@ export function Handoff({
         ))}
       </datalist>
       <label>
+        <input type="checkbox" checked={waiting} onChange={e=>setWaiting(e.target.checked)}/>
+        Await supplier proof · upload later
+      </label>
+      {!waiting && <><label>
         Proof · up to 5 MB
         <input
           name="file"
@@ -256,7 +262,7 @@ export function Handoff({
       <label>
         Or proof link
         <input name="link" type="url" placeholder="https://" />
-      </label>
+      </label></>}
       <label>
         <input
           type="checkbox"
@@ -271,9 +277,9 @@ export function Handoff({
           label="Previous approval sent to Procurement"
         />
       )}
-      <DateField name="received" label="Proof received" />
-      {historical && <DateField name="review" label="Review requested" />}
-      <DateField name="deadline" label="Review deadline" offset={2 * day} />
+      <DateField name="received" label={waiting ? "Proof requested" : "Proof received"} />
+      {historical && !waiting && <DateField name="review" label="Review requested" />}
+      <DateField name="deadline" label={waiting ? "Supplier deadline" : "Review deadline"} offset={2 * day} />
       <fieldset>
         <legend>Review departments</legend>
         {departments.map((owner) => (
@@ -302,7 +308,7 @@ export function Handoff({
         </p>
       )}
       <button type="submit" className="primary" disabled={busy}>
-        {busy ? 'Saving…' : 'Start ' + next.label}
+        {busy ? 'Saving…' : (waiting ? 'Request ' : 'Start ') + next.label}
       </button>
       <button
         type="button"

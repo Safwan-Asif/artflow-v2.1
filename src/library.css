@@ -1950,3 +1950,175 @@ button.lib-kpi[aria-pressed='true'] {
     height: 36px;
   }
 }
+
+/* Compact supplier directory */
+.lib[data-directory="suppliers"] {
+  --path: var(--lib-approved);
+  gap: 12px;
+}
+.lib[data-directory="suppliers"] .lib-kpi {
+  padding: 10px 15px;
+  gap: 4px;
+  min-height: 0;
+}
+.lib[data-directory="suppliers"] .lib-kpi-val {
+  font-size: 23px;
+}
+.supply-tabs {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.supply-tabs button,
+.flow-pill {
+  padding: 5px 13px;
+  border: 1px solid var(--lib-edge);
+  border-radius: 22px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--panel);
+}
+.supply-tabs button[aria-pressed='true'] {
+  background: var(--path);
+  color: var(--on);
+}
+.lib[data-directory="suppliers"] .supplier-metrics {
+  display: block;
+  margin-top: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.lib[data-directory="suppliers"] .lib-supplier-title .lib-subject {
+  font-size: 16px;
+  font-weight: 750;
+}
+.lib[data-directory="suppliers"] .lib-supplier-title > svg {
+  width: 24px;
+  height: 24px;
+  color: var(--path);
+}
+.lib[data-directory="suppliers"] .lib-supplier {
+  display: grid;
+  gap: 10px;
+  padding: 0 0 0 22px;
+}
+.lib[data-directory="suppliers"] .lib-linked {
+  display: grid;
+  align-items: center;
+  position: relative;
+  border: 1px solid var(--lib-edge);
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 10px 14px;
+  gap: 12px;
+  margin: 0;
+}
+.lib[data-directory="suppliers"] .lib-linked {
+  grid-template-columns: minmax(0, 1fr);
+}
+.lib[data-directory="suppliers"] .lib-linked-links {
+  grid-column: 1/-1;
+  margin: 0;
+}
+.lib[data-directory="suppliers"] .lib-linked:before {
+  content: '';
+  position: absolute;
+  left: -16px;
+  top: -13px;
+  height: calc(50% + 13px);
+  width: 15px;
+  border: solid var(--path);
+  border-width: 0 0 1px 1px;
+  border-bottom-left-radius: 8px;
+  background: none;
+  opacity: 0.75;
+}
+.lib[data-directory="suppliers"] .lib-linked:not(:last-child):after {
+  content: '';
+  position: absolute;
+  left: -16px;
+  top: calc(50% - 8px);
+  bottom: -1px;
+  border-left: 1px solid var(--path);
+  opacity: 0.75;
+}
+.lib[data-directory="suppliers"] .lib-linked[data-flow='In review'] {
+  border-color: var(--path);
+  box-shadow:
+    0 0 12px color-mix(in srgb, var(--path) 20%, transparent),
+    inset 0 0 14px color-mix(in srgb, var(--path) 7%, transparent);
+}
+.supply-name,
+.supply-more {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.supply-name .art:not(.hero) {
+  width: 45px;
+  height: 42px;
+  flex: none;
+  border-radius: 7px;
+}
+.supply-name .sku-toggle {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding: 4px 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.sku-toggle small {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+.sku-toggle:hover strong {color: var(--path)}
+.sku-toggle[aria-expanded=true] svg {transform:rotate(180deg)}
+.flow-pill {
+  display: inline-block;
+  padding: 4px 9px;
+  font-size: 11px;
+}
+.flow-pill:is([data-flow='In review'], [data-flow='Print ready']) {
+  color: var(--path);
+  border-color: currentColor;
+}
+.flow-pill[data-flow='Revisions'] {
+  color: var(--lib-declined);
+}
+
+.lib .supplier-stages {margin: 0}
+.lib .supplier-stages .lib-stage-card {background:var(--lib-recessed)}
+.lib .supplier-stages button[data-state="In review"] {border-color:var(--lib-pending)}
+@container library (max-width: 650px) {
+  .lib[data-directory="suppliers"] .lib-linked {padding:9px}
+  .supply-name .sku-toggle {grid-template-columns: minmax(0,1fr) auto;gap:6px}
+  .sku-toggle .flow-pill {grid-column:1;justify-self:start}
+  .sku-toggle svg {grid-column:2;grid-row:1}
+  .lib .supplier-stages {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .lib .supplier-stages .lib-stage-card {padding:9px;overflow-wrap:anywhere}
+  .lib .supplier-stages .lib-stage-card > svg {display:none}
+  .lib[data-directory="suppliers"] .lib-supplier {
+    padding-left: 16px;
+  }
+  .lib[data-directory="suppliers"] .lib-kpi {
+    padding: 8px;
+  }
+  .lib[data-directory="suppliers"] .lib-supplier-title .lib-subject {
+    font-size: 14px;
+  }
+  .supply-tabs button {
+    padding: 5px 9px;
+  }
+}

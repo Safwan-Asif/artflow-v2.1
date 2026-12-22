@@ -2469,3 +2469,31 @@ dialog.pd-dialog.is-drawer .pd-action-box {
     transition: none !important;
   }
 }
+
+.pd-wf-form .pd-upload-drop {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  padding: 22px 12px;
+  text-align: center;
+  color: var(--accent-primary);
+  background: color-mix(in srgb, var(--accent-primary) 5%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--accent-primary) 60%, var(--border));
+  border-radius: 15px;
+  cursor: pointer;
+  position: relative;
+  overflow-wrap: anywhere;
+}
+.pd-upload-drop:focus-within, .pd-upload-drop:hover {
+  outline: 2px solid var(--accent-primary);
+}
+.pd-upload-drop input[type=file] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.pd-wf-form small { color: var(--text-secondary); font-size: 12px; }
+.pd-wf-form input[type=datetime-local] { min-width: 0; width: 100%; box-sizing: border-box; }
+.pd-upload-drop[data-ready='true'] {padding: 10px 12px;}
+.pd-upload-drop[data-ready='true'] svg {display:none;}

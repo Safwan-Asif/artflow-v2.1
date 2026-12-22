@@ -203,3 +203,45 @@ test('a design-first project can reuse its original proof without a second uploa
   assert.ok(reviewed.items[0].versions[0].file)
   assert.equal(reviewed.items[0].versions[0].file, p.workflow?.attachmentId)
 })
+
+test('pending-code design upload, historical review, revision and supplier wait', () => {
+  const draft = apply(undefined, {
+    ...artwork, file: undefined, fields: {...artwork.fields, sku: ''},
+    meta: {...artwork.meta, stageVersion:'v.1', designFirst:true, artworkSubtype:'New'},
+  }, 'Marketing', now)
+  draft.productId = 'pending-id'
+  assert.equal(actions(draft)[0].gate.owner,'Design')
+  assert.equal(draft.items[0].versions.length,0)
+  function upload(p:Project, received:number, review:number, due:number) {
+    return apply(p, {
+      kind:'upload', file, revision:p.log.length, owners:['Quality','Marketing'],
+      fields:{artwork:date(received),review:date(review),due:date(due)},
+    }, 'Marketing', now)
+  }
+  assert.throws(()=>upload(draft,10,11,8), /before artwork/)
+  assert.throws(()=>upload(draft,10,9,10), /deadline/)
+  const v1 = upload(draft,11,10,8)
+  assert.equal(v1.sku,'')
+  assert.equal(v1.productId,draft.productId)
+  assert.equal(v1.items[0].versions[0].at, now-11*day)
+  assert.equal(actions(v1)[0].gate.due,now-8*day)
+  assert.deepEqual(v1.workflow?.selectedReviewDepts,['Quality','Marketing'])
+  const rejected=record(v1,'decision',{owner:'Quality',status:'Rejected',correction:'Design',response:date(9),sent:date(9),due:date(7)})
+  const v2=upload(rejected,8,7,6)
+  assert.equal(v2.items[0].versions.length,2)
+  assert.equal(v2.items[0].versions[0].file,v1.items[0].versions[0].file)
+  assert.notEqual(v2.items[0].versions[1].file,v1.items[0].versions[0].file)
+  const signed=approve(record(v2,'decision',{owner:'Quality',status:'Approved',response:date(6)}),6)
+  const {child}=advance(signed,{
+    kind:'create',id:signed.id,revision:signed.log.length,owners:['Quality'],
+    fields:{supplier:'Panda Printing',communicated:date(5),received:date(5),deadline:date(3)},
+    meta:{historical:true,subStatus:'awaiting_supplier_upload'},
+  },'Marketing',now)
+  assert.equal(child.productId,draft.productId)
+  assert.equal(actions(child)[0].gate.owner,'Supplier')
+  assert.equal(child.items[0].versions.length,0)
+  const proof=upload(child,4,3,1)
+  assert.equal(proof.workflow?.subStatus,'in_parallel_review')
+  assert.equal(proof.items[0].versions[0].artworkVersion,2)
+  assert.equal(stage(proof),'In review')
+})

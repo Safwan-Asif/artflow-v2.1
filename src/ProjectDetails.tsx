@@ -715,6 +715,7 @@ function ProofStageViewer({
   page,
   onPage,
   allowDownload,
+  draft,
   isDrawer = false,
 }: {
   project: Project
@@ -728,6 +729,7 @@ function ProofStageViewer({
   onZoom: (z: number) => void
   page: number
   onPage: (p: number) => void
+  draft?: File
   allowDownload: boolean
   isDrawer?: boolean
 }) {
@@ -742,10 +744,10 @@ function ProofStageViewer({
   const loadedFileIdRef = useRef<string | undefined>(undefined)
 
   const fileId = proof?.file || project.workflow?.attachmentId
-  const useSample = !fileId && samplePack(project, proof)
+  const useSample = !draft && !fileId && samplePack(project, proof)
 
   useEffect(() => {
-    if (!fileId) {
+    if (!fileId && !draft) {
       setImgUrl('')
       setIsPdf(false)
       setPageCount(1)
@@ -763,7 +765,9 @@ function ProofStageViewer({
       setFailed(false)
       try {
         let blob: Blob
-        if (loadedFileIdRef.current === fileId && pdfBlobRef.current) {
+        if (draft) {
+          blob = draft
+        } else if (loadedFileIdRef.current === fileId && pdfBlobRef.current) {
           blob = pdfBlobRef.current
         } else {
           const res = await fetch('/api/files/' + encodeURIComponent(fileId!), {
@@ -806,7 +810,7 @@ function ProofStageViewer({
       cancelled = true
       if (objectUrl) URL.revokeObjectURL(objectUrl)
     }
-  }, [fileId, headers, page])
+  }, [draft, fileId, headers, page])
 
   const clampZoom = (n: number) => onZoom(Math.min(300, Math.max(50, n)))
 
@@ -816,7 +820,8 @@ function ProofStageViewer({
       <div className="pd-viewer-bar">
         <div className="pd-viewer-meta">
           <span className="pd-viewer-stage">{stageLabel}</span>
-          {versionOptions.length > 0 && (
+          {draft && <small>Preview · Unsaved</small>}
+          {!draft && versionOptions.length > 0 && (
             <select
               className="pd-ver-select pd-tabular"
               aria-label="Proof version"
@@ -836,7 +841,7 @@ function ProofStageViewer({
         </div>
 
         <div className="pd-viewer-actions">
-          {allowDownload && fileId && (
+          {!draft && allowDownload && fileId && (
             <a
               className="pd-icon-btn"
               href={'/api/files/' + encodeURIComponent(fileId)}
@@ -851,7 +856,7 @@ function ProofStageViewer({
               <Download size={16} />
             </a>
           )}
-          {allowDownload &&
+          {!draft && allowDownload &&
             project.workflow?.attachmentLink?.startsWith('https://') && (
               <a
                 className="pd-icon-btn"
@@ -895,7 +900,7 @@ function ProofStageViewer({
           >
             <SamplePack project={project} />
           </div>
-        ) : !fileId ? (
+        ) : !fileId && !draft ? (
           <div className="pd-viewer-empty">
             <FileText size={28} strokeWidth={1.5} />
             <strong>Awaiting artwork</strong>
@@ -906,7 +911,7 @@ function ProofStageViewer({
             <ImageOff size={28} strokeWidth={1.5} />
             <strong>Preview unavailable</strong>
             <small>This file could not be rendered inline.</small>
-            {allowDownload && (
+            {!draft && fileId && allowDownload && (
               <a
                 className="pd-btn-ghost"
                 href={'/api/files/' + encodeURIComponent(fileId)}
@@ -1030,19 +1035,6 @@ export function ProjectDetails({
   const isGuest = user.role === 'Guest'
   const dialogRef = useRef<HTMLDialogElement>(null)
 
-  // Tabs strictly by role
-  const tabs: { id: TabId; label: string }[] = isMarketing
-    ? [
-        { id: 'approvals', label: 'Approvals' },
-        { id: 'timeline', label: 'Timeline' },
-        { id: 'activity', label: 'Activity' },
-      ]
-    : [
-        { id: 'overview', label: 'Overview' },
-        { id: 'timeline', label: 'Timeline' },
-        { id: 'activity', label: 'Activity' },
-      ]
-
   const [tab, setTab] = useState<TabId>(isMarketing ? 'approvals' : 'overview')
   const pendingActions = actions(p)
 
@@ -1061,6 +1053,7 @@ export function ProjectDetails({
   })
 
   // Preserved across tab switches!
+  const [draft, setDraft] = useState<File>()
   const [zoom, setZoom] = useState(100)
   const [pdfPageNum, setPdfPageNum] = useState(1)
 
@@ -1083,7 +1076,7 @@ export function ProjectDetails({
     Math.max(0, item.versions.length - 1),
   )
   const proof: Proof | undefined = item.versions[safeVersionIdx]
-  const isLatestVersion = safeVersionIdx === item.versions.length - 1
+  const isLatestVersion = !item.versions.length || safeVersionIdx === item.versions.length - 1
   const versionNumber = item.versions.length ? safeVersionIdx + 1 : 1
   const versionLabel = padVersion(displayVersion(p, versionNumber))
 
@@ -1099,6 +1092,17 @@ export function ProjectDetails({
   const projectAge = duration(Math.max(0, (p.closed ?? now) - workflowStart(p)))
   const revisionCount = Math.max(0, item.versions.length - 1)
   const canEdit = isMarketing && !p.closed && !p.state && isLatestVersion
+
+  const needsUpload = canEdit && (!proof || proof.correction?.status === 'Pending')
+  const completed = Boolean(p.closed)
+  const tabs: { id: TabId; label: string }[] = [
+    {
+      id: isMarketing ? 'approvals' : 'overview',
+      label: completed ? 'Summary' : !isMarketing ? 'Overview' : needsUpload ? 'Upload' : 'Approvals',
+    },
+    { id: 'timeline', label: 'Timeline' },
+    { id: 'activity', label: 'Activity' },
+  ]
 
   const stageName =
     PACKAGING_STAGES.find((s) => s.id === p.workflow?.workflowType)?.label ||
@@ -1508,6 +1512,7 @@ export function ProjectDetails({
                   aria-pressed={idx === itemIdx}
                   onClick={() => {
                     setItemIdx(idx)
+                    setDraft(undefined)
                     setVersionIdx(Math.max(0, it.versions.length - 1))
                     setPdfPageNum(1)
                     setActiveDecision(null)
@@ -1609,6 +1614,7 @@ export function ProjectDetails({
             <ProofStageViewer
               project={p}
               proof={proof}
+              draft={needsUpload ? draft : undefined}
               stageLabel={stageName}
               versionOptions={versionOptions}
               selectedVersion={safeVersionIdx}
@@ -1669,9 +1675,29 @@ export function ProjectDetails({
               )}
 
               {/* MARKETING · APPROVALS */}
-              {tab === 'approvals' && isMarketing && (
-                <div className="pd-section">
-                  {totalGates > 0 ? (
+              {isMarketing && (tab === 'approvals' || needsUpload) && (
+                <div className="pd-section" style={tab !== 'approvals' ? {display:'none'} : undefined}>
+                  {needsUpload ? (
+                    <Workflow
+                      key={p.id + '-' + itemIdx + '-' + p.log.length}
+                      onPreview={file => { setDraft(file); setPdfPageNum(1) }}
+                      p={p}
+                      item={itemIdx}
+                      save={async (command) => {
+                        await save(command)
+                        setDraft(undefined)
+                        setVersionIdx(item.versions.length)
+                        setActiveDecision(null)
+                        setNotice('Review started · ' + command.owners?.join(', '))
+                      }}
+                    />
+                  ) : completed ? (
+                    <div className="pd-focus-card">
+                      <strong>{stageName} · {versionLabel} · Completed</strong>
+                      <p>{approvedCount} of {totalGates} departments approved</p>
+                      <small>Closed {date(p.closed!, true)} · {revisionCount} revisions</small>
+                    </div>
+                  ) : totalGates > 0 ? (
                     <div className="pd-progress-block">
                       <div className="pd-progress-head">
                         <span>
@@ -1696,6 +1722,7 @@ export function ProjectDetails({
                     </div>
                   )}
 
+                  {!needsUpload && <>
                   {!isLatestVersion && (
                     <div className="pd-history-banner">
                       Viewing historical {versionLabel} · Read-only record
@@ -1872,6 +1899,8 @@ export function ProjectDetails({
                     </ul>
                   )}
 
+                  </>}
+
                   {/* Contextual workflow actions (only when permitted, separate from dept approval) */}
                   {isLatestVersion && (
                     <div className="pd-inline-workflows">
@@ -1900,9 +1929,7 @@ export function ProjectDetails({
                             onDone={(msg) => setNotice(msg)}
                           />
                         )}
-                      {(!proof ||
-                        proof.correction?.status === 'Pending' ||
-                        stage(p) === 'Sign-off') && (
+                      {stage(p) === 'Sign-off' && (
                         <div className="pd-action-box">
                           <Workflow
                             key={itemIdx + '-' + p.log.length}
@@ -1910,9 +1937,6 @@ export function ProjectDetails({
                             item={itemIdx}
                             save={async (command) => {
                               const saved = await save(command)
-                              if (command.kind === 'upload') {
-                                setVersionIdx(item.versions.length)
-                              }
                               setNotice(
                                 command.kind === 'close'
                                   ? 'Project closed'
