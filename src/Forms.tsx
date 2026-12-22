@@ -5,6 +5,7 @@ import {
   current,
   day,
   defaultReviewerName,
+  displayVersion,
   departments,
   hour,
   stage,
@@ -60,13 +61,42 @@ export function Workflow({
   item = 0,
   save,
   decision,
+  onPreview,
 }: {
+  onPreview?: (file?: File) => void
   decision?: { owner: Owner; declined: boolean; cancel: () => void }
   p?: Project
   item?: number
   save: Save
 }) {
   const rejected = !!decision?.declined
+  const [file, setFile] = useState<File>()
+  const [reuse, setReuse] = useState(false)
+  const [received, setReceived] = useState('')
+  const [review, setReview] = useState('')
+  const [deadline, setDeadline] = useState('')
+  const ready = !!file || reuse
+  const sla = p?.workflow?.priority === 'Urgent' ? 12 : p?.workflow?.priority === 'High' ? 24 : 48
+  const reviewStart = review || received
+  const startMs = Date.parse(reviewStart + '+03:00')
+  const due = deadline || (Number.isFinite(startMs) ? dateInput(startMs + sla * hour) : '')
+  function selectFile(next?: File) {
+    setError('')
+    setReuse(false)
+    setFile(undefined)
+    onPreview?.()
+    if (!next) return
+    if (!next.size || next.size > 5 * 1024 * 1024 ||
+        !['application/pdf','image/png','image/jpeg','image/webp'].includes(next.type)) {
+      setError('Choose a PDF, PNG, JPEG or WebP up to 5 MB.')
+      return
+    }
+    setFile(next)
+    onPreview?.(next)
+    setReceived(dateInput(Date.now()))
+    setReview('')
+    setDeadline('')
+  }
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
     [selectedFileName, setSelectedFileName] = useState(''),
@@ -88,9 +118,12 @@ export function Workflow({
       : !proof || proof.correction?.status === 'Pending'
         ? 'upload'
         : 'decision'
+  const stageType = p?.workflow?.workflowType
+  const proofName = proof?.type || (stageType === 'digital_proof' ? 'Digital Proof' :
+    stageType === 'cromalin' ? 'Cromalin' : stageType === 'cylinder_proof' ? 'Cylinder Proof' : 'Artwork')
   const initialOwners = (() => {
     if (proof?.gates.length) return proof.gates.map((g) => g.owner)
-    if (p?.workflow?.selectedReviewDepts?.length)
+    if (p?.workflow?.selectedReviewDepts)
       return p.workflow.selectedReviewDepts
     return ['Quality', 'Arabic'] as Owner[]
   })()
@@ -100,7 +133,7 @@ export function Workflow({
     sign: 'Record final sign-off',
     close: 'Close ticket',
     decision: rejected ? 'Confirm decline' : 'Confirm approval',
-    upload: proof ? 'Submit revision' : 'Start review',
+    upload: 'Start Review · ' + selectedOwners.length + (selectedOwners.length === 1 ? ' Department' : ' Departments'),
   }[kind]
   if (p && (p.closed || p.state || (kind === 'decision' && !pending?.length)))
     return null
@@ -115,13 +148,17 @@ export function Workflow({
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (busy) return
+    if (kind === 'upload' && !ready) {
+      setError('Attach a proof before requesting review.')
+      return
+    }
     if (kind === 'upload' && !selectedOwners.length) {
       setError('Select at least one review department.')
       return
     }
     let customCombined = ''
     let customMs = NaN
-    if (customTime && kind !== 'create') {
+    if (customTime && kind !== 'create' && kind !== 'upload') {
       if (!pickedDate) {
         setError('Choose a date.')
         return
@@ -146,17 +183,7 @@ export function Workflow({
         [...form].filter(([, v]) => typeof v === 'string'),
       ) as Record<string, string>
       if (customTime && customCombined) {
-        if (kind === 'upload') {
-          const slaHours =
-            p?.workflow?.priority === 'Urgent'
-              ? 12
-              : p?.workflow?.priority === 'High'
-                ? 24
-                : 48
-          fields.artwork = customCombined
-          fields.review = customCombined
-          fields.due = dateInput(customMs + slaHours * hour)
-        } else if (kind === 'sign') {
+        if (kind === 'sign') {
           fields.signed = customCombined
         } else if (kind === 'close') {
           fields.communicated = customCombined
@@ -166,11 +193,11 @@ export function Workflow({
           fields.due = dateInput(customMs + 2 * day)
         }
       }
-      const file = form.get('file')
-      if (kind === 'decision' && file instanceof File && file.size)
-        fields.evidenceName = file.name
+      const chosen = kind === 'upload' ? file : form.get('file')
+      if (kind === 'decision' && chosen instanceof File && chosen.size)
+        fields.evidenceName = chosen.name
       const files =
-        file instanceof File && file.size ? await attachment(file) : {}
+        chosen instanceof File && chosen.size ? await attachment(chosen) : {}
       await save({
         kind,
         fields,
@@ -193,9 +220,12 @@ export function Workflow({
   return (
     <form className="pd-wf-form" onSubmit={submit}>
       <div className="pd-wf-head">
-        <h3>{title}</h3>
+        <h3>{kind === 'upload' && p
+          ? (proof ? 'Revised ' : '') + proofName + ' · V' + displayVersion(p, p.items[item].versions.length + 1)
+          : title}</h3>
+        {kind === 'upload' && <small>Awaiting {proof?.correction?.owner || (stageType && stageType !== 'artwork' ? p?.supplier || 'Supplier' : p?.workflow?.assignedApprovers?.Design?.userName || 'Design')}</small>}
       </div>
-      {kind !== 'create' && (
+      {kind !== 'create' && kind !== 'upload' && (
         <>
           <div className="pd-time-toggle" role="group" aria-label="Timestamp mode">
             <button
@@ -291,49 +321,35 @@ export function Workflow({
       )}
       {kind === 'upload' && (
         <>
-          <input type="hidden" name="artwork" value="auto" />
-          <input type="hidden" name="review" value="auto" />
-          <input type="hidden" name="due" value="auto" />
-          {proof ? (
-            <input type="hidden" name="proof" value={proof.type} />
-          ) : (
-            <label className="pd-df-field">
-              <span>Proof type</span>
-              <input
-                required
-                name="proof"
-                placeholder="Digital proof"
-                defaultValue={
-                  p?.workflow?.workflowType === 'artwork' ? 'Artwork' : 'Digital proof'
-                }
-              />
-            </label>
-          )}
-          {!proof && p?.workflow?.attachmentId && (
-            <label className="pd-wf-reuse">
-              <input type="checkbox" name="reuse" defaultChecked />
-              <span>
-                Reuse original file ({p.workflow.attachmentFileName || 'Captured file'}) if no replacement selected
-              </span>
-            </label>
-          )}
-          <label className="pd-df-attach">
-            <Paperclip size={14} />
-            <span>
-              {selectedFileName
-                ? selectedFileName
-                : proof
-                  ? 'Upload revised file (PDF or image · max 5 MB)'
-                  : 'Upload proof file (PDF or image · max 5 MB)'}
-            </span>
-            <input
-              type="file"
+          <input type="hidden" name="proof" value={proofName} />
+          <label className="pd-upload-drop" data-ready={ready}
+            onDragOver={e => e.preventDefault()}
+            onDrop={e => {e.preventDefault(); selectFile(e.dataTransfer.files[0])}}>
+            <Paperclip size={20}/>
+            <strong>{file?.name || (reuse ? p?.workflow?.attachmentFileName || 'Captured file' : 'Drop a file or browse')}</strong>
+            <small>{file ? (file.size / 1048576).toFixed(2) + ' MB · Choose another file' : 'PDF, JPG, PNG or WebP · Up to 5 MB'}</small>
+            <input type="file" name="file" aria-label="Upload proof file"
               accept="image/png,image/jpeg,image/webp,application/pdf"
-              name="file"
-              onChange={(e) =>
-                setSelectedFileName(e.target.files?.[0]?.name || '')
-              }
-            />
+              onChange={e=>{selectFile(e.target.files?.[0]);e.target.value=''}}/>
+          </label>
+          {file && <button className="pd-btn-ghost" type="button" onClick={()=>selectFile()}>Remove file</button>}
+          {!proof && !file && p?.workflow?.attachmentId && (
+            <label className="pd-wf-reuse">
+              <input type="checkbox" name="reuse" checked={reuse}
+                onChange={e=>{selectFile();setReuse(e.target.checked);setReceived(dateInput(Date.now()));setReview('');setDeadline('')}}/>
+              Use captured file · {p.workflow.attachmentFileName || 'Original attachment'}
+            </label>
+          )}
+          {ready && <>
+          <small>Qatar time · Review dates can be historical</small>
+          <label className="pd-df-field"><span>{stageType === 'artwork' ? 'Artwork received' : 'Proof received'}</span>
+            <input type="datetime-local" step="1" required name="artwork" value={received} onChange={e=>setReceived(e.target.value)}/>
+          </label>
+          <label className="pd-df-field"><span>Review requested</span>
+            <input type="datetime-local" step="1" required name="review" value={reviewStart} onChange={e=>setReview(e.target.value)}/>
+          </label>
+          <label className="pd-df-field"><span>Review deadline</span>
+            <input type="datetime-local" step="1" required name="due" value={due} onChange={e=>setDeadline(e.target.value)}/>
           </label>
           <div className="pd-wf-depts">
             <span>Review departments</span>
@@ -355,6 +371,7 @@ export function Workflow({
               })}
             </div>
           </div>
+          </>}
         </>
       )}
       {kind === 'decision' && decision && (
@@ -428,7 +445,7 @@ export function Workflow({
           {error}
         </p>
       )}
-      <div className="pd-df-actions">
+      {(kind !== 'upload' || ready) && <div className="pd-df-actions">
         {decision && (
           <button
             type="button"
@@ -442,7 +459,7 @@ export function Workflow({
         <button className="pd-btn-confirm is-approve" disabled={busy}>
           {busy ? 'Saving…' : title}
         </button>
-      </div>
+      </div>}
     </form>
   )
 }

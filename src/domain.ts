@@ -122,7 +122,7 @@ export type WorkflowMeta = {
   packaging?: string
   productCategory?: string
   artworkChannel: string
-  subStatus: 'awaiting_design_upload' | 'in_parallel_review'
+  subStatus: 'awaiting_design_upload' | 'awaiting_supplier_upload' | 'in_parallel_review'
   referenceCode: string
   selectedReviewDepts: Owner[]
   assignedApprovers?: Partial<Record<Owner, ApproverInfo>>
@@ -220,6 +220,8 @@ export function actions(p: Project): Action[] {
               p.workflow.assignedApprovers?.Design?.userName || 'Nazir Abbas',
           },
         })
+      } else if (p.workflow?.subStatus === 'awaiting_supplier_upload') {
+        pending.push({project:p, item, gate:{owner:'Supplier', reviewer:p.supplier, status:'Pending', start:workflowStart(p), due:p.deadline}})
       } else {
         marketing(workflowStart(p), item)
       }
@@ -326,8 +328,13 @@ export function apply(
         ? meta.selectedReviewDepts
         : (c.owners ?? [])
     ).filter((o) => departments.includes(o))
+    const waitingForSupplier = !!wfType && wfType !== 'artwork' &&
+      meta?.subStatus === 'awaiting_supplier_upload'
+    if (waitingForSupplier) {
+      requireValid(!c.file && !meta?.attachmentLink && !!value('supplier'), 'Choose a supplier and leave the proof empty to wait for upload.')
+    }
     const isParallelProof =
-      !!wfType &&
+      !!wfType && !waitingForSupplier &&
       (wfType !== 'artwork' ||
         (meta?.designFirst !== true && (!!c.file || !!meta?.attachmentLink)))
     const reviewAt =
@@ -455,7 +462,7 @@ export function apply(
               artworkChannel: meta?.artworkChannel || category,
               subStatus: isParallelProof
                 ? 'in_parallel_review'
-                : 'awaiting_design_upload',
+                : waitingForSupplier ? 'awaiting_supplier_upload' : 'awaiting_design_upload',
               referenceCode,
               selectedReviewDepts: depts,
               assignedApprovers: mergedApprovers,
@@ -482,6 +489,8 @@ export function apply(
       const designer =
         meta?.assignedApprovers?.Design?.userName || 'Nazir Abbas'
       log(p, `Routed to Design Studio · ${designer}`)
+    } else if (waitingForSupplier) {
+      log(p, 'Proof requested · ' + p.supplier, received)
     } else if (isParallelProof) {
       log(p, `Review requested · ${depts.join(', ')}`, reviewAt, 0, 1)
     }
@@ -643,7 +652,9 @@ export function apply(
     const proof: Proof = {
       at,
       type: proofType,
-      gates: owners.map((owner) => ({ owner, start, due, status: 'Pending' })),
+      gates: owners.map((owner) => ({ owner, start, due, status: 'Pending',
+        reviewer: p.workflow?.assignedApprovers?.[owner]?.userName })),
+      ...(p.workflow?.sharedFrom ? {artworkVersion:p.workflow.sharedFrom.artworkVersion} : {}),
     }
     if (c.file) {
       proof.file = crypto.randomUUID()
@@ -658,11 +669,14 @@ export function apply(
       )
     }
     item.versions.push(proof)
-    if (p.workflow) p.workflow.subStatus = 'in_parallel_review'
+    if (p.workflow) {
+      p.workflow.subStatus = 'in_parallel_review'
+      p.workflow.selectedReviewDepts = [...owners]
+    }
     log(
       p,
       (v ? 'Revision' : 'Proof') + (c.file ? ' uploaded' : ' registered'),
-      now,
+      at,
       idx,
       item.versions.length,
     )

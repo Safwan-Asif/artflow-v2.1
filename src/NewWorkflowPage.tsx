@@ -705,6 +705,8 @@ export function NewWorkflowPage({
   const hasArtwork =
     form.workflowType === 'artwork' &&
     !!(media.length || form.attachmentLink.trim())
+  const awaitingSupplier = isLabels && form.workflowType !== 'artwork' &&
+    !media.length && !form.attachmentLink.trim()
   const awaitingDesign =
     form.workflowType === 'artwork' && (!hasArtwork || !!form.designFirst)
 
@@ -1316,7 +1318,7 @@ export function NewWorkflowPage({
       }
       const received = Date.parse(form.receivedAt + '+03:00')
       const review =
-        form.historical && !awaitingDesign && form.reviewAt
+        form.historical && !awaitingDesign && !awaitingSupplier && form.reviewAt
           ? Date.parse(form.reviewAt + '+03:00')
           : received
       if (!Number.isFinite(received) || received > Date.now()) {
@@ -1485,6 +1487,7 @@ export function NewWorkflowPage({
         meta: {
           historical: !!form.historical,
           designFirst: !!form.designFirst,
+          subStatus: awaitingSupplier ? 'awaiting_supplier_upload' : undefined,
           workflowType: form.workflowType,
           artworkSubtype:
             form.workflowType === 'artwork' ? form.artworkSubtype : undefined,
@@ -2671,7 +2674,7 @@ export function NewWorkflowPage({
               </summary>
               <div className="nw-disclosure-body">
                 <div className="nw-grid-2">
-                  {form.historical && !awaitingDesign && (
+                  {form.historical && !awaitingDesign && !awaitingSupplier && (
                     <>
                       <div className="nw-field">
                         <label htmlFor="nw-review-date">
@@ -3055,6 +3058,7 @@ export function NewWorkflowPage({
               <p>
                 {awaitingDesign
                   ? `Routes to Design Studio (${form.approvers.Design?.userName || 'Nazir Abbas'}) first, then fans out to selected departments.`
+                  : awaitingSupplier ? 'Awaiting supplier proof. Upload it in Project Details to begin review.'
                   : `Starts parallel review immediately across ${form.selectedDepts.length} selected department${form.selectedDepts.length === 1 ? '' : 's'}.`}
               </p>
             </div>
@@ -3063,7 +3067,7 @@ export function NewWorkflowPage({
               <span className="nw-label">
                 {awaitingDesign
                   ? 'Review departments (after Design upload)'
-                  : 'Parallel review departments'}
+                  : awaitingSupplier ? 'Review departments (after proof upload)' : 'Parallel review departments'}
               </span>
               <div className="nw-dept-grid">
                 {REVIEWABLE_DEPTS.map((dept) => {
