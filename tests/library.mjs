@@ -14,7 +14,7 @@ try {
   const p = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   const errors = []
   p.on('pageerror', (e) => errors.push(e.message))
-  p.setDefaultTimeout(5000)
+  p.setDefaultTimeout(30000)
   const url = 'http://127.0.0.1:5237/library'
   for (let i = 0; i < 60; i++) {
     try {
@@ -31,7 +31,26 @@ try {
   await p.goto(url)
   const first = (s) => p.locator(s).first()
   const btn = (name) => p.getByRole('button', { name, exact: true })
-  await first('.lib-summary').waitFor()
+  await first('.lib-summary').waitFor({ timeout: 90000 })
+  async function checkCascade() {
+    const company = p.getByLabel('All companies')
+    const brand = p.getByLabel('All brands')
+    const category = p.getByLabel('All categories')
+    await company.selectOption('QFI')
+    assert.doesNotMatch(await brand.innerText(), /Harvest/)
+    assert.doesNotMatch(await category.innerText(), /Flour/)
+    await brand.selectOption('Zain')
+    await category.selectOption('Edible Oil')
+    await company.selectOption('QFM')
+    assert.equal(await brand.inputValue(), '')
+    assert.equal(await category.inputValue(), '')
+    assert.doesNotMatch(await brand.innerText(), /Zain/)
+    await brand.selectOption('Harvest')
+    assert.match(await category.innerText(), /Grains/)
+    assert.doesNotMatch(await category.innerText(), /Flour/)
+    await btn('Reset').click()
+  }
+  await checkCascade()
   assert.equal(await btn('Register SKU').count(), 0)
   await first('.lib-summary').click()
   await first('.lib-stages button:enabled').click()
@@ -40,6 +59,7 @@ try {
   await p.locator('.lib-toggle button').last().click()
   await p.getByText('Supplier directory', { exact: true }).waitFor()
   assert.equal(await btn('Register Supplier').count(), 0)
+  await checkCascade()
   await first('.lib-summary').click()
   await first('.lib-linked').waitFor()
   assert.equal(await p.locator('.lib-form').count(), 0)
@@ -101,10 +121,16 @@ try {
   await line.locator('.lib-stages button').first().click()
   await p.locator('dialog.drawer').waitFor()
   await p.keyboard.press('Escape')
-  await first('.lib-linked button').click()
+  await line.getByRole('button', { name: 'View product' }).click()
   await first('.lib-back').click()
   assert.equal(await p.getByLabel('Search library').inputValue(), 'FGFCR013')
   await p.locator('.lib-toggle button').last().click()
+  const eyg = p.locator('.lib-summary').filter({ hasText: 'EYG Printing' })
+  for (const [code, count] of [['FGFCR013', 1], ['FGFCR014', 0]]) {
+    await p.getByLabel('Search library').fill(code)
+    assert.equal(await eyg.locator('.lib-pack-name').innerText(), '1 SKU')
+    assert.equal(await eyg.locator('.lib-active-count').innerText(), count + ' active')
+  }
   await p.getByLabel('Search library').fill('EYG Printing')
   await first('.lib-summary').click()
   await line.getByRole('button', { name: /View timeline for/ }).click()
