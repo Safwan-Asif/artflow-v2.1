@@ -1,7 +1,7 @@
 import {productLabel} from './productMatch.ts'
 import { workflowStart } from './domain.ts'
 import { actions, day, hour, stage, type Project, type Gate } from './domain.ts'
-import { turnaround } from './metrics.ts'
+import { formatHours, turnaround } from './metrics.ts'
 
 export const unknown = 'Unrecorded'
 export const types = {
@@ -119,7 +119,7 @@ export const hours = (g: Gate) =>
 export const pct = (a: number, b: number) =>
   b ? Math.round((a * 100) / b) + '%' : '—'
 export const duration = (v: number | undefined, unit = 'd') =>
-  v === undefined ? '—' : +v.toFixed(1) + unit
+  v === undefined ? '—' : unit === 'h' ? formatHours(v) : +v.toFixed(1) + unit
 export const firstPass = (rows: Row[]) => {
   const signed = rows.filter((r) => r.p.signed && r.reviews.length)
   return pct(

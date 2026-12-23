@@ -19,7 +19,7 @@ import {
   type Row,
   type Field,
 } from './analytics.ts'
-import { date } from './metrics'
+import { date, formatHours } from './metrics'
 
 export const colors = [
   '#39dfc6',
@@ -80,7 +80,7 @@ type ChartProps = {
   chosen?: string
   span?: number
 }
-export function Bars({ title, data, pick, chosen, span }: ChartProps) {
+export function Bars({ title, data, pick, chosen, span, format = String }: ChartProps & { format?: (value: number) => string }) {
   const max = Math.max(1, ...data.map((d) => d.n))
   return (
     <Panel title={title} span={span}>
@@ -90,7 +90,7 @@ export function Bars({ title, data, pick, chosen, span }: ChartProps) {
             <button
               key={name}
               aria-pressed={name === chosen}
-              title={name + ' · ' + n}
+              title={name + ' · ' + format(n)}
               onClick={() => pick(name, rows)}
             >
               <span>{name}</span>
@@ -103,7 +103,7 @@ export function Bars({ title, data, pick, chosen, span }: ChartProps) {
                   }}
                 />
               </i>
-              <strong>{n}</strong>
+              <strong>{format(n)}</strong>
             </button>
           ))
         ) : (
@@ -587,7 +587,7 @@ export function Pipeline({
                   : 'Overdue'}
             <strong>
               {mode === 'Turnaround'
-                ? 'Hours'
+                ? 'Time'
                 : nodes.reduce((n, d) => n + d.n!, 0)}
             </strong>
           </b>
@@ -639,7 +639,7 @@ export function Pipeline({
                 >
                   <Icon size={14} color={tint} />
                   {d.name}
-                  <b>{mode === 'Turnaround' ? d.n!.toFixed(1) + 'h' : d.n}</b>
+                  <b>{mode === 'Turnaround' ? formatHours(d.n!) : d.n}</b>
                 </button>
               )
             })}

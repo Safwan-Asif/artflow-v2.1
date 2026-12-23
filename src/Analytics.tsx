@@ -1,3 +1,4 @@
+import { formatHours } from './metrics'
 import { GlassPipeline } from './GlassPipeline'
 import { workflowStart } from './domain.ts'
 import { useId, useMemo, useState } from 'react'
@@ -115,6 +116,13 @@ const exportTable = (
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 type TableRow = { cells: (number | string)[]; select: () => void }
+function sortableCell(cell: number | string) {
+  const text = String(cell)
+  const days = /^(\d+)(\+?) Days$/.exec(text)
+  if (days) return String(Number(days[1]) * 240 + (days[2] ? 1 : 0))
+  return /^\d+(\.\d+)?h$/.test(text) ? String(Math.round(parseFloat(text) * 10)) : text
+}
+
 function Table({
   header,
   body,
@@ -138,8 +146,8 @@ function Table({
     visible.sort(
       (a, b) =>
         sort.dir *
-        String(a.cells[sort.col]).localeCompare(
-          String(b.cells[sort.col]),
+        sortableCell(a.cells[sort.col]).localeCompare(
+          sortableCell(b.cells[sort.col]),
           'en',
           { numeric: true },
         ),
@@ -487,6 +495,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
     span = 3,
     list = rows,
     m: Measure = size,
+    format?: (value: number) => string,
   ) => {
     const attrs = {
       title,
@@ -496,7 +505,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
       pick: pick(key),
     }
     return kind === 'bars' ? (
-      <Bars {...attrs} />
+      <Bars {...attrs} format={format} />
     ) : (
       <Wheel {...attrs} solid={kind === 'pie'} />
     )
@@ -565,7 +574,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
               </span>
               <b>
                 {isLate(r)
-                  ? Math.ceil((now - r.due) / hour) + 'h late'
+                  ? formatHours(now - r.due > 48 * hour ? (now - r.due) / hour : Math.ceil((now - r.due) / hour)) + ' late'
                   : 'Due soon'}
               </b>
             </button></div>
@@ -578,8 +587,10 @@ export default function Analytics({ projects, now, open, display }: Props) {
     title: string,
     metric: (d: (typeof depts)[number]) => number,
     span = 4,
+    format?: (value: number) => string,
   ) => (
     <Bars
+      format={format}
       title={title}
       data={depts
         .map((d) => ({ name: d.name, n: metric(d), rows: d.list }))
@@ -1063,7 +1074,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
             {tab === 'Workflows' && (
               <>
                 <Pipeline {...deptProps} />
-                {trend('Registrations')}
+                {trend('Projects')}
                 {chart('type', 'Artwork type', 'pie')}
                 {chart('category', 'Channels')}
                 {chart('priority', 'Priority', 'donut')}
@@ -1084,8 +1095,10 @@ export default function Analytics({ projects, now, open, display }: Props) {
                   ),
                 )}
                 {deptChart(
-                  'Avg. review hours',
-                  (d) => +(d.time || 0).toFixed(1),
+                  'Avg. review time',
+                  (d) => d.time || 0,
+                  4,
+                  formatHours,
                 )}
                 {deptChart(
                   'Overdue actions',
@@ -1102,11 +1115,12 @@ export default function Analytics({ projects, now, open, display }: Props) {
                 )}
                 {chart(
                   'supplier',
-                  'Avg. correction hours',
+                  'Avg. correction time',
                   'bars',
                   4,
                   rows,
-                  (rs) => +(mean(rs.flatMap(fixes).map(hours)) || 0).toFixed(1),
+                  (rs) => mean(rs.flatMap(fixes).map(hours)) || 0,
+                  formatHours,
                 )}
                 {chart(
                   'supplier',
