@@ -1,7 +1,7 @@
 import {productLabel} from './productMatch.ts'
 import { workflowStart } from './domain.ts'
 import { actions, day, hour, stage, type Project, type Gate } from './domain.ts'
-import { turnaround } from './metrics.ts'
+import { formatHours, turnaround } from './metrics.ts'
 
 export const unknown = 'Unrecorded'
 export const types = {
@@ -119,7 +119,7 @@ export const hours = (g: Gate) =>
 export const pct = (a: number, b: number) =>
   b ? Math.round((a * 100) / b) + '%' : '—'
 export const duration = (v: number | undefined, unit = 'd') =>
-  v === undefined ? '—' : +v.toFixed(1) + unit
+  v === undefined ? '—' : unit === 'h' ? formatHours(v) : +v.toFixed(1) + unit
 export const firstPass = (rows: Row[]) => {
   const signed = rows.filter((r) => r.p.signed && r.reviews.length)
   return pct(
@@ -165,4 +165,49 @@ export function csv(data: (string | number)[][]) {
         .join(','),
     )
     .join('\r\n')
+}
+
+export const pipelineModes = ['Workload', 'Overdue', 'Avg. Time', 'Rework'] as const
+export type PipelineMode = typeof pipelineModes[number]
+
+// The bookends measure workflows. In between, a workflow may have multiple
+// review actions, but the drill-down always lists that workflow just once.
+export function pipelineMetric(rows: Row[], name: string, mode: PipelineMode, now: number) {
+  const signed = name === 'Final Sign-off'
+  const endpoint = signed || name === 'Initiated'
+  const list: Row[] = []
+  const samples: number[] = []
+  let overdue = 0
+  for (const row of rows) {
+    const { p } = row
+    if (signed && !p.signed) continue
+    const before = samples.length
+    if (endpoint) {
+      const late = signed ? p.signed! > p.deadline : row.health === 'Overdue'
+      if (late) overdue++
+      if (mode === 'Workload' || (mode === 'Overdue' && late)) samples.push(1)
+      if (mode === 'Rework' && row.rejects.length) samples.push(1)
+      if (mode === 'Avg. Time' && (signed || row.active)) {
+        const elapsed = ((signed ? p.signed! : now) - workflowStart(p)) / hour
+        if (elapsed >= 0) samples.push(elapsed)
+      }
+    } else {
+      for (const gate of row.pending) {
+        if (gate.owner !== name) continue
+        if (gate.due < now) overdue++
+        if (mode === 'Workload' || (mode === 'Overdue' && gate.due < now)) samples.push(1)
+      }
+      if (mode === 'Rework') {
+        for (const gate of row.rejects) if (gate.owner === name) samples.push(1)
+      }
+      if (mode === 'Avg. Time') {
+        for (const gate of row.reviews) {
+          const time = hours(gate)
+          if (gate.owner === name && time !== undefined && time >= 0) samples.push(time)
+        }
+      }
+    }
+    if (samples.length > before) list.push(row)
+  }
+  return { list, overdue, value: mode === 'Avg. Time' ? duration(mean(samples), 'h') : String(samples.length) }
 }

@@ -1,3 +1,5 @@
+import { duration as elapsed, formatHours } from '../src/metrics.ts'
+import { duration as analyticsDuration } from '../src/analytics.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -7,6 +9,7 @@ import {
   firstPass,
   groups,
   matches,
+  pipelineMetric,
   record,
   unknown,
 } from '../src/analytics.ts'
@@ -111,4 +114,31 @@ test('first pass includes signed reviewed workflows and examines historical reje
 })
 test('CSV quotes cells and protects spreadsheet formulas', () => {
   assert.equal(csv([['=1+2', 'A"B', 1]]), '"\'=1+2","A""B","1"')
+})
+
+test('pipeline counts parallel gates and drills into distinct workflows', () => {
+  const row = record(p, now)
+  row.pending.push({ ...row.pending[0] })
+  const metric = (name: string, mode: Parameters<typeof pipelineMetric>[2]) =>
+    pipelineMetric([row], name, mode, now)
+  assert.equal(metric('Initiated', 'Workload').value, '1')
+  assert.equal(metric('Quality', 'Workload').value, '2')
+  assert.equal(metric('Quality', 'Overdue').list.length, 1)
+  assert.equal(metric('Arabic', 'Overdue').value, '0')
+  assert.equal(metric('Quality', 'Avg. Time').value, '—')
+  assert.equal(metric('Final Sign-off', 'Workload').value, '0')
+  const rejected = { ...row.pending[0], status: 'Rejected' as const, end: now }
+  row.reviews.push(rejected)
+  row.rejects.push(rejected)
+  assert.equal(metric('Quality', 'Rework').value, '1')
+  assert.equal(metric('Quality', 'Avg. Time').value, '24h')
+})
+
+test('hour metrics use days above 48 hours without rounding up to another day', () => {
+  for (const [value, label] of [[48, '48h'], [49, '2+ Days'], [64, '2+ Days'], [72, '3 Days'], [72.5, '3+ Days']] as const) {
+    assert.equal(formatHours(value), label)
+    assert.equal(elapsed(value * hour), label)
+    assert.equal(analyticsDuration(value, 'h'), label)
+  }
+  assert.equal(formatHours(12.5), '12.5h')
 })

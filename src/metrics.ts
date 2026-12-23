@@ -65,15 +65,20 @@ export function date(ms?: number, short = false) {
   }
   return (short ? shortDate : fullDate).format(ms)
 }
+// Keep numeric inputs for chart scaling, thresholds and calculations.
+export function formatHours(hours: number) {
+  if (!Number.isFinite(hours) || hours < 0) return 'Unknown'
+  if (hours <= 48) return +hours.toFixed(1) + 'h'
+  return Math.floor(hours / 24) + (hours % 24 ? '+ Days' : ' Days')
+}
+
 export function duration(ms: number) {
   if (!Number.isFinite(ms) || ms < 0) return 'Unknown'
   return ms < 60000
     ? '<1m'
     : ms < hour
       ? Math.floor(ms / 60000) + 'm'
-      : (ms >= day ? Math.floor(ms / day) + 'd ' : '') +
-        Math.floor((ms % day) / hour) +
-        'h'
+      : ms > 48 * hour ? formatHours(ms / hour) : Math.floor(ms / hour) + 'h'
 }
 export const modes = ['Workload', 'Overdue', 'Waiting Time', 'Rework'] as const
 export type Mode = (typeof modes)[number]

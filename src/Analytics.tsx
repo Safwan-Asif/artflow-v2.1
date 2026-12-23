@@ -1,3 +1,5 @@
+import { formatHours } from './metrics'
+import { GlassPipeline } from './GlassPipeline'
 import { workflowStart } from './domain.ts'
 import { useId, useMemo, useState } from 'react'
 import {
@@ -49,7 +51,7 @@ import {
   Brands,
   Wheel,
   Lines,
-  Pipeline,
+  DepartmentMatrix,
   Trend,
   Workload,
   Blank,
@@ -114,6 +116,13 @@ const exportTable = (
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 type TableRow = { cells: (number | string)[]; select: () => void }
+function sortableCell(cell: number | string) {
+  const text = String(cell)
+  const days = /^(\d+)(\+?) Days$/.exec(text)
+  if (days) return String(Number(days[1]) * 240 + (days[2] ? 1 : 0))
+  return /^\d+(\.\d+)?h$/.test(text) ? String(Math.round(parseFloat(text) * 10)) : text
+}
+
 function Table({
   header,
   body,
@@ -137,8 +146,8 @@ function Table({
     visible.sort(
       (a, b) =>
         sort.dir *
-        String(a.cells[sort.col]).localeCompare(
-          String(b.cells[sort.col]),
+        sortableCell(a.cells[sort.col]).localeCompare(
+          sortableCell(b.cells[sort.col]),
           'en',
           { numeric: true },
         ),
@@ -486,6 +495,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
     span = 3,
     list = rows,
     m: Measure = size,
+    format?: (value: number) => string,
   ) => {
     const attrs = {
       title,
@@ -495,7 +505,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
       pick: pick(key),
     }
     return kind === 'bars' ? (
-      <Bars {...attrs} />
+      <Bars {...attrs} format={format} />
     ) : (
       <Wheel {...attrs} solid={kind === 'pie'} />
     )
@@ -564,7 +574,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
               </span>
               <b>
                 {isLate(r)
-                  ? Math.ceil((now - r.due) / hour) + 'h late'
+                  ? formatHours(now - r.due > 48 * hour ? (now - r.due) / hour : Math.ceil((now - r.due) / hour)) + ' late'
                   : 'Due soon'}
               </b>
             </button></div>
@@ -577,8 +587,10 @@ export default function Analytics({ projects, now, open, display }: Props) {
     title: string,
     metric: (d: (typeof depts)[number]) => number,
     span = 4,
+    format?: (value: number) => string,
   ) => (
     <Bars
+      format={format}
       title={title}
       data={depts
         .map((d) => ({ name: d.name, n: metric(d), rows: d.list }))
@@ -895,7 +907,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
       </div>
       <div className="an-filters">
         <select
-          aria-label="Registration period"
+          aria-label="Project start period"
           value={period}
           onChange={(e) => range(e.target.value)}
         >
@@ -961,7 +973,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
         <div className="an-panel an-blank">
           {valid
             ? 'No matching workflows. Change or reset your filters.'
-            : 'Check the registration dates.'}
+            : 'Check the project start dates.'}
         </div>
       ) : (
         <>
@@ -991,7 +1003,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
                   style={{ '--tint': tint } as React.CSSProperties}
                   disabled={!list.length}
                   title={
-                    name + ' · View contributing workflows by registration date'
+                    name + ' · View contributing workflows by project start date'
                   }
                   onClick={() => show(name, list)}
                 >
@@ -1015,7 +1027,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
           <div className="an-grid" key={tab}>
             {tab === 'Overview' && (
               <>
-                <Pipeline {...deptProps} />
+                <GlassPipeline rows={rows} now={now} chosen={filters.department} show={show} />
                 {sla}
                 {risk}
                 {brands}
@@ -1029,7 +1041,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
             {tab === 'Portfolio' && (
               <>
                 {brands}
-                {trend('Distinct SKUs by registration', distinct('sku'))}
+                {trend('Distinct SKUs by project start', distinct('sku'))}
                 {chart(
                   'company',
                   'Company share',
@@ -1061,8 +1073,8 @@ export default function Analytics({ projects, now, open, display }: Props) {
             )}
             {tab === 'Workflows' && (
               <>
-                <Pipeline {...deptProps} />
-                {trend('Registrations')}
+                <DepartmentMatrix depts={depts} now={now} show={show} />
+                {trend('Projects')}
                 {chart('type', 'Artwork type', 'pie')}
                 {chart('category', 'Channels')}
                 {chart('priority', 'Priority', 'donut')}
@@ -1083,8 +1095,10 @@ export default function Analytics({ projects, now, open, display }: Props) {
                   ),
                 )}
                 {deptChart(
-                  'Avg. review hours',
-                  (d) => +(d.time || 0).toFixed(1),
+                  'Avg. review time',
+                  (d) => d.time || 0,
+                  4,
+                  formatHours,
                 )}
                 {deptChart(
                   'Overdue actions',
@@ -1101,11 +1115,12 @@ export default function Analytics({ projects, now, open, display }: Props) {
                 )}
                 {chart(
                   'supplier',
-                  'Avg. correction hours',
+                  'Avg. correction time',
                   'bars',
                   4,
                   rows,
-                  (rs) => +(mean(rs.flatMap(fixes).map(hours)) || 0).toFixed(1),
+                  (rs) => mean(rs.flatMap(fixes).map(hours)) || 0,
+                  formatHours,
                 )}
                 {chart(
                   'supplier',
@@ -1160,7 +1175,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
                   6,
                 )}
                 {trend(
-                  'Currently overdue by registration',
+                  'Currently overdue by project start',
                   (rs) => rs.filter(isLate).length,
                 )}
               </>
@@ -1206,11 +1221,11 @@ export default function Analytics({ projects, now, open, display }: Props) {
       )}
       <details className="an-notes">
         <summary>
-          {rows.length} workflows by registration date · Metric definitions
+          {rows.length} workflows by project start date · Metric definitions
         </summary>
         <p>
           Dates use Qatar time. All charts and sparklines group workflows by
-          registration date and show their current outcomes. Growth compares the
+          project start date and show their current outcomes. Growth compares the
           previous equal period. A dash indicates insufficient data. SKU totals
           use distinct recorded codes. New and modified refer to artwork
           requests.
@@ -1219,7 +1234,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
           SLA shows active workflows without a missed project or pending action
           deadline. Due soon means within 24 hours. Department filters select
           workflows involving that team. Department charts count individual
-          actions and completed reviews. The pipeline shows parallel actions
+          actions and completed reviews. Matrix SLA measures the percentage of pending tasks within deadline. The pipeline shows parallel actions
           across teams.
         </p>
         <p>
