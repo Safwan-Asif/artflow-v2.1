@@ -14,7 +14,8 @@ if (dev) {
   const server = await vite.createServer({
     server: {
       middlewareMode: true,
-      hmr: { server: httpServer },
+      hmr: false,
+      watch: null,
       fs: {
         deny: [
           '.env',

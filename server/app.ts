@@ -33,6 +33,7 @@ import {
   type User,
   type Command,
   type Project,
+  type Proof,
   type Gate,
 } from '../src/domain.ts'
 import { examples } from './examples.ts'
@@ -791,6 +792,86 @@ export async function createApp(options: AppOptions = {}) {
     res.json(await dailyBrief(projects, Date.now()))
   })
 
+  function isHttpsUrl(url?: string): boolean {
+    if (!url) return false
+    try {
+      return new URL(url.trim()).protocol === 'https:'
+    } catch {
+      return false
+    }
+  }
+
+  function isMasterArtworkStage(p: Project, v?: Proof): boolean {
+    const type = v?.type?.toLowerCase() || ''
+    if (
+      type.includes('cylinder') ||
+      type.includes('cromalin') ||
+      type.includes('digital')
+    ) {
+      return false
+    }
+    if (type.includes('artwork')) return true
+    return !p.workflow || p.workflow.workflowType === 'artwork'
+  }
+
+  function isApprovedMasterVersion(
+    p: Project,
+    versions: Proof[],
+    verIndex: number,
+  ): boolean {
+    if (!versions.length) {
+      return (
+        isMasterArtworkStage(p, undefined) &&
+        !p.state &&
+        Boolean(p.signed || p.closed)
+      )
+    }
+    const v = versions[verIndex]
+    if (!v || !isMasterArtworkStage(p, v)) return false
+    const isLatest = verIndex === versions.length - 1
+    if (isLatest) {
+      return !p.state && Boolean(p.signed || p.closed)
+    }
+    const rejected = v.gates.some((g) => g.status === 'Rejected')
+    const gatesApproved =
+      v.gates.length > 0 && v.gates.every((g) => g.status === 'Approved')
+    return !rejected && gatesApproved
+  }
+
+  function isApprovedMasterFileForGuest(
+    projects: Project[],
+    fileId: string,
+  ): boolean {
+    if (!fileId) return false
+    for (const p of projects) {
+      const hasApprovedRoot = p.items.length
+        ? p.items.some((item) => isApprovedMasterVersion(p, item.versions, 0))
+        : isApprovedMasterVersion(p, [], 0)
+      if (hasApprovedRoot && p.workflow?.attachmentId) {
+        if (fileId === p.workflow.attachmentId) return true
+        if (
+          fileId === p.workflow.attachmentId + '-thumb' &&
+          (!p.items.length || p.items.some((it) => Boolean(it.versions[0]?.thumbnail)))
+        ) {
+          return true
+        }
+      }
+      for (const item of p.items) {
+        for (let i = 0; i < item.versions.length; i++) {
+          const v = item.versions[i]
+          if (!v || !isApprovedMasterVersion(p, item.versions, i)) continue
+          if (
+            v.file &&
+            (fileId === v.file || (Boolean(v.thumbnail) && fileId === v.file + '-thumb'))
+          ) {
+            return true
+          }
+        }
+      }
+    }
+    return false
+  }
+
   function sanitizeProjectForGuest(p: Project): Project {
     const cleanGate = (g: Gate): Gate => ({
       owner: g.owner,
@@ -799,17 +880,28 @@ export async function createApp(options: AppOptions = {}) {
       status: g.status,
       end: g.end,
     })
+    const hasApprovedMasterRoot = p.items.length
+      ? p.items.some((item) => isApprovedMasterVersion(p, item.versions, 0))
+      : isApprovedMasterVersion(p, [], 0)
     return {
       ...p,
       items: p.items.map((item) => ({
         name: item.name,
-        versions: item.versions.map((v) => ({
-          sample: v.sample,
-          type: v.type,
-          at: v.at,
-          gates: v.gates.map(cleanGate),
-          correction: v.correction ? cleanGate(v.correction) : undefined,
-        })),
+        versions: item.versions.map((v, verIndex) => {
+          const allowMasterMedia = isApprovedMasterVersion(p, item.versions, verIndex)
+          return {
+            sample: v.sample,
+            type: v.type,
+            at: v.at,
+            ...(allowMasterMedia && v.file ? { file: v.file } : {}),
+            ...(allowMasterMedia && v.image !== undefined ? { image: v.image } : {}),
+            ...(allowMasterMedia && v.thumbnail !== undefined
+              ? { thumbnail: v.thumbnail }
+              : {}),
+            gates: v.gates.map(cleanGate),
+            correction: v.correction ? cleanGate(v.correction) : undefined,
+          }
+        }),
       })),
       log: p.log.map((entry) => ({
         label: entry.label.split(' · ')[0] || entry.label,
@@ -837,6 +929,12 @@ export async function createApp(options: AppOptions = {}) {
             historical: p.workflow.historical,
             designFirst: p.workflow.designFirst,
             previousId: p.workflow.previousId,
+            ...(hasApprovedMasterRoot && p.workflow.attachmentId
+              ? { attachmentId: p.workflow.attachmentId }
+              : {}),
+            ...(hasApprovedMasterRoot && isHttpsUrl(p.workflow.attachmentLink)
+              ? { attachmentLink: p.workflow.attachmentLink }
+              : {}),
           }
         : undefined,
     }
@@ -869,7 +967,12 @@ export async function createApp(options: AppOptions = {}) {
   })
 
   app.get('/api/files/:id', async (req, res) => {
-    if (res.locals.user.role === 'Guest') return res.sendStatus(403)
+    if (res.locals.user.role === 'Guest') {
+      const projects = await store.listProjects()
+      if (!isApprovedMasterFileForGuest(projects, req.params.id)) {
+        return res.sendStatus(403)
+      }
+    }
     const file = await store.getFile(req.params.id)
     if (!file) return res.sendStatus(404)
     res

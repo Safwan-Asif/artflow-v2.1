@@ -209,6 +209,15 @@ function Palette({
     </Modal>
   )
 }
+const VALID_ROUTES = new Set([
+  '/',
+  '/activity',
+  '/analytics',
+  '/library',
+  '/suppliers',
+  '/master',
+  '/new',
+])
 function Dashboard({
   data,
   account,
@@ -234,7 +243,9 @@ function Dashboard({
 }) {
   const { projects, user, now, logo } = data
   const identity: AccountIdentity = account.identity
-  const [route, setRoute] = useState(location.pathname)
+  const [route, setRoute] = useState(() =>
+    VALID_ROUTES.has(location.pathname) ? location.pathname : '/',
+  )
   const directory = useMemo(
     () =>
       ['/new', '/master', '/library', '/suppliers'].includes(route)
@@ -266,22 +277,13 @@ function Dashboard({
     setPrefs(account.preferences)
     setIntegrations(account.integrations)
   }, [account.identity.id])
-  // Respect personal landing page ONLY on initial fresh load of "/" with no query params
-  const appliedLandingRef = useRef(false)
+  // Always keep Homepage ('/') as default for unknown or unauthorized routes
   useEffect(() => {
-    if (appliedLandingRef.current) return
-    appliedLandingRef.current = true
-    const landing = account.preferences.workspace.landingPage
-    if (
-      landing &&
-      landing !== '/' &&
-      location.pathname === '/' &&
-      !location.search
-    ) {
-      history.replaceState({}, '', landing)
-      setRoute(landing)
+    if (!VALID_ROUTES.has(route) || (user.role !== 'Marketing' && route === '/new')) {
+      history.replaceState({}, '', '/')
+      setRoute('/')
     }
-  }, [account.preferences.workspace.landingPage])
+  }, [route, user.role])
   const [modal, show] = useState('')
   const [selection, select] = useState('')
   const [initialProof, setInitialProof] = useState<{
@@ -1317,10 +1319,6 @@ function App() {
     if (!authMode || signedOut) return
     if ((authMode.demo || authMode.pinEnabled) && !authenticated) return
     void refresh()
-    const t = setInterval(() => {
-      void refresh()
-    }, 60000)
-    return () => clearInterval(t)
   }, [authMode, signedOut, authenticated, refresh])
 
   async function save(c: Command) {
@@ -1398,6 +1396,10 @@ function App() {
       throw Error(body.error || 'Incorrect PIN. Check your department code.')
     }
     inMemoryAuthToken = body.token
+    if (location.pathname !== '/' || location.search) {
+      history.replaceState({}, '', '/')
+    }
+    window.scrollTo(0, 0)
     pendingThemeSyncRef.current = loginTheme === 'light' ? 'Light' : 'Dark'
     setSplashMinElapsed(false)
     setSplashPhase('loading')
@@ -1415,6 +1417,9 @@ function App() {
       // proceed with client sign-out cleanly
     }
     inMemoryAuthToken = null
+    if (location.pathname !== '/' || location.search) {
+      history.replaceState({}, '', '/')
+    }
     setAuthenticated(false)
     set(undefined)
     setAccount(undefined)
@@ -1436,6 +1441,10 @@ function App() {
           }}
           onPinLogin={handlePinLogin}
           onReconnectBasic={() => {
+            if (location.pathname !== '/' || location.search) {
+              history.replaceState({}, '', '/')
+            }
+            window.scrollTo(0, 0)
             setSplashMinElapsed(false)
             setSplashPhase('loading')
             setSignedOut(false)

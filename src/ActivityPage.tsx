@@ -102,13 +102,9 @@ const priority = (p: Project) =>
   p.workflow?.priority || (p.urgent ? 'Urgent' : 'Normal')
 const versionName = (n: number) => 'V' + String(n).padStart(2, '0')
 
-function useClock(snapshot: number, refresh: () => void) {
-  const latest = useRef(refresh)
+function useClock(snapshot: number) {
   const [online, setOnline] = useState(navigator.onLine)
   const [now, tick] = useState(snapshot)
-  useLayoutEffect(() => {
-    latest.current = refresh
-  })
   useEffect(() => {
     const start = Date.now()
     tick(snapshot)
@@ -116,33 +112,12 @@ function useClock(snapshot: number, refresh: () => void) {
     return () => clearInterval(t)
   }, [snapshot])
   useEffect(() => {
-    let done = false,
-      busy = false
-    let timer: number
-    async function poll() {
-      if (done || busy) return
-      clearTimeout(timer)
-      setOnline(navigator.onLine)
-      if (!document.hidden && navigator.onLine) {
-        busy = true
-        try {
-          await latest.current()
-        } finally {
-          busy = false
-        }
-      }
-      if (!done) timer = window.setTimeout(poll, 5000)
-    }
-    poll()
-    window.addEventListener('online', poll)
-    window.addEventListener('offline', poll)
-    document.addEventListener('visibilitychange', poll)
+    const syncOnline = () => setOnline(navigator.onLine)
+    window.addEventListener('online', syncOnline)
+    window.addEventListener('offline', syncOnline)
     return () => {
-      done = true
-      clearTimeout(timer)
-      window.removeEventListener('online', poll)
-      window.removeEventListener('offline', poll)
-      document.removeEventListener('visibilitychange', poll)
+      window.removeEventListener('online', syncOnline)
+      window.removeEventListener('offline', syncOnline)
     }
   }, [])
   return { now, online }
@@ -525,8 +500,8 @@ export default function ActivityPage({
   change,
   create,
 }: Props) {
-  const { now, online } = useClock(snapshot, refresh)
-  const synced = online && !warning && now - snapshot < 16000
+  const { now, online } = useClock(snapshot)
+  const synced = online && !warning
   const rows = useMemo(() => projects.map(activityRow), [projects])
   const events = useMemo(() => streamEvents(projects), [projects])
   const [more, toggle] = useState(false)
@@ -809,7 +784,7 @@ export default function ActivityPage({
         </div>
         <button
           type="button"
-          title={'Last successful sync · ' + date(snapshot) + ' · Polls every 5s'}
+          title={'Last successful sync · ' + date(snapshot) + ' · Click to refresh'}
           onClick={refresh}
           data-ok={synced}
         >

@@ -1308,7 +1308,15 @@ export function directoryFor(
 
 // Keep the last signed artwork available while the next revision is reviewed.
 export function approvedMaster(versions: MasterArtworkVersion[]) {
-  return versions.reduce<MasterArtworkVersion | undefined>((best, v) =>
-    v.status === 'Approved' && v.signed && (!best || v.signed > best.signed!)
-      ? v : best, undefined)
+  return versions.reduce<MasterArtworkVersion | undefined>(
+    (best, v) =>
+      v.status === 'Approved' &&
+      v.signed &&
+      (!best ||
+        v.signed > best.signed! ||
+        (v.signed === best.signed! && v.versionNumber > best.versionNumber))
+        ? v
+        : best,
+    undefined,
+  )
 }

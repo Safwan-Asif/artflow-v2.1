@@ -40,7 +40,6 @@ import {
   DENSITY_OPTIONS,
   HELP_ITEMS,
   KEYBOARD_SHORTCUTS,
-  LANDING_PAGES,
   RELEASE_NOTES,
   THEME_OPTIONS,
   describeSync,
@@ -762,31 +761,9 @@ export function SettingsDialog({
               <section className="acct-sec">
                 <h3>Workspace</h3>
                 <p className="acct-desc">
-                  Personal defaults across sessions. Direct links and URL
-                  filters always take priority.
+                  Personal display defaults across sessions. Homepage is always
+                  the default start view.
                 </p>
-
-                <label className="acct-field">
-                  <span>Personal landing page</span>
-                  <select
-                    value={draft.workspace.landingPage}
-                    onChange={(e) =>
-                      setDraft((prev) => ({
-                        ...prev,
-                        workspace: {
-                          ...prev.workspace,
-                          landingPage: e.target.value as AccountPreferences['workspace']['landingPage'],
-                        },
-                      }))
-                    }
-                  >
-                    {LANDING_PAGES.map((lp) => (
-                      <option key={lp.path} value={lp.path}>
-                        {lp.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
 
                 <label className="acct-field">
                   <span>Date format</span>

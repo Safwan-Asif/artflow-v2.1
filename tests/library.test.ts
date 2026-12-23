@@ -271,4 +271,271 @@ test('only an approved master is replaced by a later approval', () => {
   assert.equal(approvedMaster([{ ...revision, status: 'Declined' }, current]), current)
   const signed = { ...revision, status: 'Approved', signed: 55 }
   assert.equal(approvedMaster([current, signed]), signed)
+  const sameTimestampNewer = { ...revision, status: 'Approved', signed: 45, versionNumber: 5 }
+  assert.equal(approvedMaster([current, sameTimestampNewer]), sameTimestampNewer)
+  assert.equal(approvedMaster([sameTimestampNewer, current]), sameTimestampNewer)
+})
+
+test('Guest can access Approved Master Artwork files and HTTPS links while unapproved versions and supplier proofs stay restricted', async (t) => {
+  const { app } = await createApp({ demo: true, empty: true, dbPath: ':memory:' })
+  const server = app.listen(0, '127.0.0.1')
+  t.after(() => {
+    server.close()
+  })
+  await new Promise((resolve) => server.once('listening', resolve))
+  const baseUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port
+  const headers = (role: 'Admin' | 'Marketing' | 'Guest') => ({
+    'X-Artflow': '1',
+    'X-Demo-Role': role,
+    'Content-Type': 'application/json',
+  })
+  const tinyPng =
+    'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const now = Date.now()
+
+  // 1. Create and approve Master Artwork V1 (uploaded file)
+  const createV1 = await fetch(baseUrl + '/api/projects', {
+    method: 'POST',
+    headers: headers('Marketing'),
+    body: JSON.stringify({
+      kind: 'create',
+      file: tinyPng,
+      owners: ['Design'],
+      fields: {
+        title: 'QFM Flour 50kg',
+        brand: 'QFM',
+        sku: 'FGCAB001',
+        company: 'QFI',
+        category: 'Labels',
+        received: dateInput(now - 5 * 86400000),
+        review: dateInput(now - 5 * 86400000),
+        deadline: dateInput(now - 1 * 86400000),
+      },
+      meta: {
+        workflowType: 'artwork',
+        artworkSubtype: 'New',
+        historical: true,
+      },
+    }),
+  })
+  assert.equal(createV1.status, 200)
+  const artV1 = await createV1.json()
+  const approvedFileId = artV1.workflow?.attachmentId
+  assert.ok(approvedFileId)
+
+  const approveV1 = await fetch(baseUrl + '/api/projects', {
+    method: 'POST',
+    headers: headers('Marketing'),
+    body: JSON.stringify({
+      kind: 'decision',
+      id: artV1.id,
+      item: 0,
+      revision: artV1.log.length,
+      fields: {
+        owner: 'Design',
+        status: 'Approved',
+        reviewer: 'Nazir Abbas',
+        response: dateInput(now - 4 * 86400000),
+      },
+    }),
+  })
+  assert.equal(approveV1.status, 200)
+  const decV1 = await approveV1.json()
+  const signV1 = await fetch(baseUrl + '/api/projects', {
+    method: 'POST',
+    headers: headers('Marketing'),
+    body: JSON.stringify({
+      kind: 'sign',
+      id: artV1.id,
+      revision: decV1.log.length,
+      fields: { signed: dateInput(now - 4 * 86400000) },
+    }),
+  })
+  assert.equal(signV1.status, 200)
+
+  // 2. Create in-review Master Artwork V2 (must stay hidden from Guest)
+  const createV2 = await fetch(baseUrl + '/api/projects', {
+    method: 'POST',
+    headers: headers('Marketing'),
+    body: JSON.stringify({
+      kind: 'create',
+      file: tinyPng,
+      owners: ['Design'],
+      fields: {
+        title: 'QFM Flour 50kg',
+        brand: 'QFM',
+        sku: 'FGCAB001',
+        company: 'QFI',
+        category: 'Labels',
+        received: dateInput(now - 2 * 86400000),
+        review: dateInput(now - 2 * 86400000),
+        deadline: dateInput(now + 2 * 86400000),
+        confirmActive: artV1.id,
+      },
+      meta: {
+        workflowType: 'artwork',
+        artworkSubtype: 'Modify',
+        previousId: artV1.id,
+        historical: true,
+      },
+    }),
+  })
+  assert.equal(createV2.status, 200, await createV2.clone().text())
+  const artV2 = await createV2.json()
+  const unapprovedFileId = artV2.workflow?.attachmentId
+  assert.ok(unapprovedFileId)
+
+  // 3. Create Approved Master Artwork using HTTPS link instead of file
+  const createLinkMaster = await fetch(baseUrl + '/api/projects', {
+    method: 'POST',
+    headers: headers('Marketing'),
+    body: JSON.stringify({
+      kind: 'create',
+      owners: ['Design'],
+      fields: {
+        title: 'Linked Master Product',
+        brand: 'QFM',
+        sku: 'FGCAB002',
+        company: 'QFI',
+        category: 'Labels',
+        received: dateInput(now - 5 * 86400000),
+        review: dateInput(now - 5 * 86400000),
+        deadline: dateInput(now - 1 * 86400000),
+      },
+      meta: {
+        workflowType: 'artwork',
+        artworkSubtype: 'New',
+        attachmentLink: 'https://files.example.com/master/fgcab002.pdf',
+        historical: true,
+      },
+    }),
+  })
+  assert.equal(createLinkMaster.status, 200, await createLinkMaster.clone().text())
+  const linkProj = await createLinkMaster.json()
+  const approveLink = await fetch(baseUrl + '/api/projects', {
+    method: 'POST',
+    headers: headers('Marketing'),
+    body: JSON.stringify({
+      kind: 'decision',
+      id: linkProj.id,
+      item: 0,
+      revision: linkProj.log.length,
+      fields: {
+        owner: 'Design',
+        status: 'Approved',
+        reviewer: 'Nazir Abbas',
+        response: dateInput(now - 4 * 86400000),
+      },
+    }),
+  })
+  const decLink = await approveLink.json()
+  const signLink = await fetch(baseUrl + '/api/projects', {
+    method: 'POST',
+    headers: headers('Marketing'),
+    body: JSON.stringify({
+      kind: 'sign',
+      id: linkProj.id,
+      revision: decLink.log.length,
+      fields: { signed: dateInput(now - 4 * 86400000) },
+    }),
+  })
+  assert.equal(signLink.status, 200, await signLink.clone().text())
+
+  // 4. Create Approved Digital Proof (supplier proof must stay hidden from Guest)
+  const createProof = await fetch(baseUrl + '/api/projects', {
+    method: 'POST',
+    headers: headers('Marketing'),
+    body: JSON.stringify({
+      kind: 'create',
+      file: tinyPng,
+      owners: ['Design'],
+      fields: {
+        title: 'QFM Flour 50kg',
+        brand: 'QFM',
+        sku: 'FGCAB001',
+        supplier: 'Panda Printing',
+        company: 'QFI',
+        category: 'Labels',
+        received: dateInput(now - 3 * 86400000),
+        review: dateInput(now - 3 * 86400000),
+        deadline: dateInput(now - 1 * 86400000),
+      },
+      meta: {
+        workflowType: 'digital_proof',
+        historical: true,
+      },
+    }),
+  })
+  assert.equal(createProof.status, 200, await createProof.clone().text())
+  const proofProj = await createProof.json()
+  const proofFileId = proofProj.workflow?.attachmentId
+  assert.ok(proofFileId)
+  const approveProof = await fetch(baseUrl + '/api/projects', {
+    method: 'POST',
+    headers: headers('Marketing'),
+    body: JSON.stringify({
+      kind: 'decision',
+      id: proofProj.id,
+      item: 0,
+      revision: proofProj.log.length,
+      fields: {
+        owner: 'Design',
+        status: 'Approved',
+        reviewer: 'Nazir Abbas',
+        response: dateInput(now - 2 * 86400000),
+      },
+    }),
+  })
+  const decProof = await approveProof.json()
+  await fetch(baseUrl + '/api/projects', {
+    method: 'POST',
+    headers: headers('Marketing'),
+    body: JSON.stringify({
+      kind: 'sign',
+      id: proofProj.id,
+      revision: decProof.log.length,
+      fields: { signed: dateInput(now - 2 * 86400000) },
+    }),
+  })
+
+  // Verify Guest API projects payload
+  const guestProjectsRes = await fetch(baseUrl + '/api/projects', {
+    headers: headers('Guest'),
+  })
+  assert.equal(guestProjectsRes.status, 200)
+  const guestData = await guestProjectsRes.json()
+  const gV1 = guestData.projects.find((p: { id: string }) => p.id === artV1.id)
+  const gV2 = guestData.projects.find((p: { id: string }) => p.id === artV2.id)
+  const gLink = guestData.projects.find((p: { id: string }) => p.id === linkProj.id)
+  const gProof = guestData.projects.find((p: { id: string }) => p.id === proofProj.id)
+
+  assert.equal(gV1.workflow?.attachmentId, approvedFileId)
+  assert.equal(gV1.items[0].versions[0].file, approvedFileId)
+  assert.equal(gV2.workflow?.attachmentId, undefined)
+  assert.equal(gV2.items[0].versions[0].file, undefined)
+  assert.equal(
+    gLink.workflow?.attachmentLink,
+    'https://files.example.com/master/fgcab002.pdf',
+  )
+  assert.equal(gProof.workflow?.attachmentId, undefined)
+  assert.equal(gProof.items[0].versions[0].file, undefined)
+
+  // Verify Guest file endpoint authorization
+  const guestApprovedFile = await fetch(
+    baseUrl + '/api/files/' + encodeURIComponent(approvedFileId),
+    { headers: headers('Guest') },
+  )
+  assert.equal(guestApprovedFile.status, 200)
+
+  const guestUnapprovedFile = await fetch(
+    baseUrl + '/api/files/' + encodeURIComponent(unapprovedFileId),
+    { headers: headers('Guest') },
+  )
+  assert.equal(guestUnapprovedFile.status, 403)
+
+  const guestProofFile = await fetch(
+    baseUrl + '/api/files/' + encodeURIComponent(proofFileId),
+    { headers: headers('Guest') },
+  )
+  assert.equal(guestProofFile.status, 403)
 })

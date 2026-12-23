@@ -14,6 +14,8 @@ import {
   ChartNoAxesColumn,
   Package,
   Factory,
+  Layers,
+  Check,
   Plus,
   PanelLeftClose,
   ArrowRight,
@@ -62,6 +64,22 @@ function isDesktop(): boolean {
     typeof window !== 'undefined' &&
     window.matchMedia('(min-width: 761px)').matches
   )
+}
+
+function useIsMobileViewport(): boolean {
+  const [mobile, setMobile] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      window.matchMedia('(max-width: 760px)').matches,
+  )
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 760px)')
+    const sync = () => setMobile(mq.matches)
+    sync()
+    mq.addEventListener('change', sync)
+    return () => mq.removeEventListener('change', sync)
+  }, [])
+  return mobile
 }
 
 const COMPANY_LOGO = '/assets/aistudio/logo_6c4a89c9.png'
@@ -117,21 +135,36 @@ export function SidebarRail({
   const asideRef = useRef<HTMLElement>(null)
   const activityRef = useRef<HTMLAnchorElement>(null)
   const flyoutRef = useRef<HTMLDivElement>(null)
+  const libraryBtnRef = useRef<HTMLButtonElement>(null)
+  const libraryMenuRef = useRef<HTMLDivElement>(null)
   const flyoutOpenTimer = useRef<number | undefined>(undefined)
   const flyoutCloseTimer = useRef<number | undefined>(undefined)
   const flyoutItemTimer = useRef<number | undefined>(undefined)
 
   const [urgentOpen, setUrgentOpen] = useState(false)
+  const [libraryMenuOpen, setLibraryMenuOpen] = useState(false)
   const [flyoutPos, setFlyoutPos] = useState<{ left: number; top: number }>({
     left: 78,
     top: 120,
   })
+  const [libraryMenuPos, setLibraryMenuPos] = useState<{
+    right: number
+    bottom: number
+  }>({
+    right: 10,
+    bottom: 70,
+  })
 
+  const mobile = useIsMobileViewport()
   const expanded = pinned
 
   useEffect(() => {
     onExpandedChange?.(expanded)
   }, [expanded, onExpandedChange])
+
+  useEffect(() => {
+    if (!mobile || !marketing) setLibraryMenuOpen(false)
+  }, [mobile, marketing])
 
   // Compute live urgency radar & top 3 previews using existing activityRow()
   const { pendingCount, overdueCount, urgentTop } = useMemo(() => {
@@ -175,6 +208,42 @@ export function SidebarRail({
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
   }, [urgentOpen, accountMenuOpen])
+
+  // Close mobile Library popup on outside click or Escape, and keep anchored
+  useEffect(() => {
+    if (!libraryMenuOpen) return
+    const updatePos = () => {
+      const btn = libraryBtnRef.current
+      if (!btn) return
+      const rect = btn.getBoundingClientRect()
+      setLibraryMenuPos({
+        right: Math.max(10, Math.round(window.innerWidth - rect.right)),
+        bottom: Math.max(66, Math.round(window.innerHeight - rect.top + 10)),
+      })
+    }
+    updatePos()
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target
+      if (
+        target instanceof Node &&
+        !libraryMenuRef.current?.contains(target) &&
+        !libraryBtnRef.current?.contains(target)
+      ) {
+        setLibraryMenuOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setLibraryMenuOpen(false)
+    }
+    window.addEventListener('resize', updatePos)
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('resize', updatePos)
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [libraryMenuOpen])
 
   function updateFlyoutPos() {
     const link = activityRef.current
@@ -237,6 +306,7 @@ export function SidebarRail({
     ) {
       e.preventDefault()
       setUrgentOpen(false)
+      setLibraryMenuOpen(false)
       onNavigate(path)
     }
   }
@@ -244,7 +314,9 @@ export function SidebarRail({
   const renderNavLink = (item: (typeof navItems)[number]) => {
     const [path, label, Icon] = item
     const isActivity = path === '/activity'
+    const isLibraryItem = path === '/library' || path === '/suppliers'
     const isSelected = path === '/library' ? isLibrary && route !== '/suppliers' : route === path
+    const showActivePill = isSelected && !(mobile && marketing && isLibraryItem)
 
     return (
       <a
@@ -265,7 +337,8 @@ export function SidebarRail({
         className={
           'sb-link ' +
           (isSelected ? 'selected ' : '') +
-          (isActivity ? 'sb-link-activity' : '')
+          (isActivity ? 'sb-link-activity ' : '') +
+          (isLibraryItem ? 'sb-desktop-library-link' : '')
         }
         data-order={
           path === '/'
@@ -274,10 +347,12 @@ export function SidebarRail({
               ? 2
               : path === '/analytics'
                 ? 4
-                : 5
+                : path === '/library'
+                  ? 5
+                  : 6
         }
       >
-        {isSelected && (
+        {showActivePill && (
           <motion.i
             className="sb-active-pill"
             layoutId="sb-active-pill"
@@ -314,7 +389,8 @@ export function SidebarRail({
         ref={asideRef}
         className={
           'sb-rail ' +
-          (expanded ? 'is-open is-pinned ' : '')
+          (expanded ? 'is-open is-pinned ' : '') +
+          (marketing ? 'is-marketing ' : '')
         }
         onClick={handleRailClick}
         aria-label="Sidebar navigation"
@@ -332,6 +408,7 @@ export function SidebarRail({
                 onClick={(e) => {
                   e.stopPropagation()
                   setUrgentOpen(false)
+                  setLibraryMenuOpen(false)
                   onNavigate('/')
                 }}
               >
@@ -386,10 +463,100 @@ export function SidebarRail({
           <div className="sb-library"><span>Library</span></div>
           {renderNavLink(navItems[3])}
           {renderNavLink(navItems[4])}
+
+          <button
+            ref={libraryBtnRef}
+            type="button"
+            className={
+              'sb-link sb-mobile-library ' +
+              (isLibrary ? 'selected ' : '') +
+              (libraryMenuOpen ? 'is-menu-open' : '')
+            }
+            aria-label="Library"
+            title="Library"
+            aria-haspopup="menu"
+            aria-expanded={libraryMenuOpen}
+            onClick={() => setLibraryMenuOpen((open) => !open)}
+          >
+            {mobile && marketing && isLibrary && (
+              <motion.i
+                className="sb-active-pill"
+                layoutId="sb-active-pill"
+                transition={{ type: 'spring', stiffness: 460, damping: 36 }}
+              />
+            )}
+            <span className="sb-icon-wrap">
+              <Layers className="sb-icon" />
+            </span>
+          </button>
         </nav>
 
         <footer className="sb-foot">{renderAccount(!expanded)}</footer>
       </aside>
+
+      {libraryMenuOpen &&
+        mobile &&
+        marketing &&
+        createPortal(
+          <div
+            ref={libraryMenuRef}
+            className="sb-lib-menu"
+            style={{
+              right: libraryMenuPos.right,
+              bottom: libraryMenuPos.bottom,
+            }}
+            role="menu"
+            aria-label="Choose library"
+          >
+            <div className="sb-lib-menu-head">Library</div>
+            <button
+              type="button"
+              role="menuitem"
+              className={
+                'sb-lib-option ' +
+                (isLibrary && route !== '/suppliers' ? 'selected' : '')
+              }
+              onClick={() => {
+                setLibraryMenuOpen(false)
+                onNavigate('/library')
+              }}
+            >
+              <span className="sb-lib-option-icon">
+                <Package size={17} />
+              </span>
+              <span className="sb-lib-option-text">
+                <strong>Products</strong>
+                <small>Product catalog &amp; specs</small>
+              </span>
+              {isLibrary && route !== '/suppliers' && (
+                <Check size={15} className="sb-lib-option-check" />
+              )}
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={
+                'sb-lib-option ' + (route === '/suppliers' ? 'selected' : '')
+              }
+              onClick={() => {
+                setLibraryMenuOpen(false)
+                onNavigate('/suppliers')
+              }}
+            >
+              <span className="sb-lib-option-icon">
+                <Factory size={17} />
+              </span>
+              <span className="sb-lib-option-text">
+                <strong>Suppliers</strong>
+                <small>Vendor directory &amp; timelines</small>
+              </span>
+              {route === '/suppliers' && (
+                <Check size={15} className="sb-lib-option-check" />
+              )}
+            </button>
+          </div>,
+          document.body,
+        )}
 
       {urgentOpen &&
         createPortal(

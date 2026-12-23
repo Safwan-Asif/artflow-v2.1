@@ -125,6 +125,41 @@ function LibraryArtwork({ submission }: { submission?: Submission }) {
   return <Artwork project={p} proof={p.items[item]?.versions.at(-1)} />
 }
 
+function safeHttpsUrl(raw?: string) {
+  if (!raw) return undefined
+  try {
+    const parsed = new URL(raw.trim())
+    return parsed.protocol === 'https:' ? parsed.toString() : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function safeFileExtension(mimeType: string) {
+  const clean = mimeType.split(';')[0].trim().toLowerCase()
+  const map: Record<string, string> = {
+    'application/pdf': 'pdf',
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/webp': 'webp',
+    'image/gif': 'gif',
+    'image/svg+xml': 'svg',
+  }
+  if (map[clean]) return map[clean]
+  const sub = clean.split('/')[1]?.replace(/[^a-z0-9]/gi, '')
+  return sub || 'bin'
+}
+
+function safeDownloadName(raw: string) {
+  return (
+    raw
+      .trim()
+      .replace(/[\\/:*?"<>|]+/g, '-')
+      .replace(/\s+/g, ' ') || 'master-artwork'
+  )
+}
+
 function MasterArtworkNodeCard({
   row,
   inspect,
@@ -152,6 +187,8 @@ function MasterArtworkNodeCard({
   // A missing file on a revision must never serve an earlier workflow upload.
   const file =
     proof?.file || (localIndex === 0 ? p.workflow?.attachmentId : undefined)
+  const externalLink =
+    localIndex === 0 ? safeHttpsUrl(p.workflow?.attachmentLink) : undefined
   const label = productLabel(row) + '-V' + versionNumber
   async function download() {
     if (!file) return
@@ -166,7 +203,7 @@ function MasterArtworkNodeCard({
       const blob = await res.blob()
       const a = document.createElement('a')
       a.href = URL.createObjectURL(blob)
-      a.download = label + '.' + blob.type.split('/')[1]
+      a.download = `${safeDownloadName(label)}.${safeFileExtension(blob.type)}`
       a.click()
       setTimeout(() => URL.revokeObjectURL(a.href), 30000)
     } catch {
@@ -178,7 +215,7 @@ function MasterArtworkNodeCard({
   return (
     <div className="lib-master-card" data-state={selected.status}>
       <div className="lib-current">
-        {canAccess && file && (
+        {canAccess && (file || proof?.sample) && (
           <Artwork project={p} proof={proof} zoomable={false} />
         )}
         <div className="lib-current-copy">
@@ -189,33 +226,50 @@ function MasterArtworkNodeCard({
           <small>
             V{versionNumber} · {selected.status} · {date(signed || selected.at)}
             {!current && ' · No approved master yet'}
-            {current && !file && ' · File unavailable'}
+            {current && !file && !externalLink && ' · File unavailable'}
           </small>
         </div>
-        {canAccess && file && (
+        {canAccess && (file || (current && externalLink)) && (
           <div className="lib-current-actions">
-            <button
-              type="button"
-              onClick={() =>
-                preview({
-                  project: p,
-                  source: {
-                    id: file,
-                    name: label,
-                    label,
-                    thumbnail: !!proof?.thumbnail,
-                    previous: false,
-                  },
-                })
-              }
-            >
-              <Eye size={15} /> Quick Preview
-            </button>
-            {current && (
-              <button type="button" disabled={busy} onClick={download}>
-                <Download size={15} /> {busy ? 'Downloading…' : 'Download'}
+            {file && (
+              <button
+                type="button"
+                onClick={() =>
+                  preview({
+                    project: p,
+                    source: {
+                      id: file,
+                      name: label,
+                      label,
+                      thumbnail: !!proof?.thumbnail,
+                      previous: false,
+                    },
+                  })
+                }
+              >
+                <Eye size={15} /> Quick Preview
               </button>
             )}
+            {current && file ? (
+              <button
+                type="button"
+                className="lib-download-btn"
+                disabled={busy}
+                onClick={download}
+              >
+                <Download size={15} /> {busy ? 'Downloading…' : 'Download'}
+              </button>
+            ) : current && externalLink ? (
+              <a
+                className="lib-download-btn"
+                href={externalLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Opens approved master artwork link in a new tab"
+              >
+                <Download size={15} /> Download
+              </a>
+            ) : null}
           </div>
         )}
       </div>
@@ -1331,7 +1385,7 @@ export default function Library({
                         <MasterArtworkNodeCard
                           row={row}
                           inspect={inspect}
-                          canAccess={user.role !== 'Guest'}
+                          canAccess={true}
                         />
                       ) : (
                         <p className="lib-empty-inline">

@@ -2125,7 +2125,11 @@ button.lib-kpi[aria-pressed='true'] {
 
 .lib-kpi[data-tone='declined'] { --kpi-tone: var(--lib-declined) }
 .lib-kpi[data-tone='declined'] .lib-kpi-val { color: var(--kpi-tone) }
-.lib-current, .lib-current-actions, .lib-current-actions button, .lib-current-copy b {
+.lib-current,
+.lib-current-actions,
+.lib-current-actions button,
+.lib-current-actions a,
+.lib-current-copy b {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2157,19 +2161,33 @@ button.lib-kpi[aria-pressed='true'] {
 .lib-current-copy strong { font-size: 14px }
 .lib-current-copy small { color: var(--text-secondary) }
 .lib-current-actions { flex-wrap: wrap }
-.lib-current-actions button {
+.lib-current-actions button,
+.lib-current-actions a {
   padding: 9px 12px;
   font-size: 12px;
   font-weight: 600;
   border-radius: 9px;
   border: 1px solid var(--lib-edge);
   justify-content: center;
+  text-decoration: none;
+  cursor: pointer;
 }
+.lib-current-actions .lib-download-btn,
 .lib-current-actions button + button {
   background: var(--lib-accent);
   color: var(--lib-on-accent);
+  border-color: transparent;
 }
-.lib-current-actions button:hover { filter: brightness(1.1) }
+.lib-current-actions .lib-download-btn:hover,
+.lib-current-actions .lib-download-btn:focus-visible,
+.lib-current-actions button + button:hover {
+  background: var(--lib-accent);
+  color: var(--lib-on-accent);
+  filter: brightness(1.08);
+}
+.lib-current-actions button:not(.lib-download-btn):hover {
+  filter: brightness(1.1);
+}
 .lib-master-card .lib-ver-strip {
   border-top: 1px solid var(--lib-edge);
   padding-top: 10px;
@@ -2182,6 +2200,7 @@ button.lib-kpi[aria-pressed='true'] {
   .lib-current > .art:not(.hero) { width: 64px; height: 48px }
   .lib-current-copy { flex-basis: 118px }
   .lib-current-actions, .lib-ver-strip-label { width: 100% }
-  .lib-current-actions button { flex: 1 0 auto; padding: 10px 5px; font-size: 11px }
+  .lib-current-actions button,
+  .lib-current-actions a { flex: 1 0 auto; padding: 10px 5px; font-size: 11px }
   .lib-ver-chip { min-height: 32px }
 }
