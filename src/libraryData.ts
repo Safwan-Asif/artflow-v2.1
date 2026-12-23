@@ -348,8 +348,14 @@ export function catalog(records: RecordData[], projects: Project[]) {
         })
       }
       allVersions.sort((a, b) => b.at - a.at || b.versionNumber - a.versionNumber)
-      // Prefer centralized internal/primary artwork (no supplier or Modify/signed artwork)
+      // Prefer centralized internal Master Artwork root (holding shares or non-Modify origin)
       const primary =
+        uniqueArtSubs.find(
+          (a) =>
+            !a.p.supplier.trim() &&
+            (Boolean(a.p.workflow?.nextStages?.length) ||
+              a.p.workflow?.artworkSubtype !== 'Modify'),
+        ) ||
         uniqueArtSubs.find((a) => !a.p.supplier.trim()) ||
         uniqueArtSubs[0]
       const intendedSupplier = uniqueArtSubs
@@ -590,6 +596,8 @@ export function sampleLibrary(now: number) {
       const active = (j === 1 && i % 2 === 0) || i % 7 === 2
       const count = active ? 2 + (i % 3) : 4
       for (let k = 0; k < count; k++) {
+        // Master Artwork (k === 0) is strictly internal: one canonical chain per SKU with no supplier.
+        if (k === 0 && j > 0) continue
         const open = active && k === count - 1
         const declined = open && i % 7 === 2
         const at = end - ((i % 90) + (count - 1 - k) * 5 + (j ? 1 : 2)) * day
@@ -626,7 +634,7 @@ export function sampleLibrary(now: number) {
           brand,
           title,
           sku,
-          supplier,
+          supplier: k === 0 ? '' : supplier,
           registered,
           deadline: at + 2 * day,
           urgent: false,
@@ -666,6 +674,621 @@ export function sampleLibrary(now: number) {
     }
   }
   return { records, projects }
+}
+
+export type WorkflowSourceGroup = 'supplier_dp' | 'master_artwork' | 'other'
+
+export type WorkflowSourceMatch = {
+  kind: 'digital_proof' | 'artwork'
+  project: Project
+  proof?: Proof
+  fileId?: string
+  link?: string
+  fileName?: string
+  versionNumber: number
+  supplier: string
+  status: string
+  at: number
+  label: string
+  group?: WorkflowSourceGroup
+}
+
+export function formatVersionCode(n: number): string {
+  return 'V.' + String(Math.max(1, Math.trunc(n))).padStart(2, '0')
+}
+
+export function isApprovedStatus(status: string): boolean {
+  const s = status.trim().toLowerCase()
+  return s === 'approved' || s === 'signed off'
+}
+
+export function isDeclinedStatus(status: string): boolean {
+  const s = status.trim().toLowerCase()
+  return s === 'declined' || s === 'rejected'
+}
+
+export function proofVersionStatus(
+  proj: Project,
+  proof: Proof | undefined,
+  isLatest: boolean,
+): string {
+  if (proof?.gates?.some((g) => g.status === 'Rejected')) return 'Declined'
+  if (
+    proof?.gates?.length &&
+    proof.gates.every((g) => g.status === 'Approved')
+  ) {
+    return 'Approved'
+  }
+  if (isLatest) {
+    if (proj.state === 'Cancelled') return 'Cancelled'
+    if (proj.signed) return 'Approved'
+    if (proj.closed) return 'Closed'
+    if (proj.workflow?.designFirst && !proj.items[0]?.versions.length) {
+      return 'Awaiting upload'
+    }
+  }
+  return 'In review'
+}
+
+function projectStageKind(proj: Project): 'artwork' | 'digital_proof' | 'cromalin' | 'cylinder_proof' {
+  const wf = proj.workflow?.workflowType
+  if (wf === 'digital_proof') return 'digital_proof'
+  if (wf === 'cromalin') return 'cromalin'
+  if (wf === 'cylinder_proof') return 'cylinder_proof'
+  if (wf === 'artwork') return 'artwork'
+  const lastType = (proj.items[0]?.versions.at(-1)?.type || '').toLowerCase()
+  if (lastType.includes('cylinder')) return 'cylinder_proof'
+  if (lastType.includes('cromalin')) return 'cromalin'
+  if (lastType.includes('digital')) return 'digital_proof'
+  return 'artwork'
+}
+
+function isNewerVersion(a: { at: number; versionNumber: number }, b: { at: number; versionNumber: number }): boolean {
+  return a.at > b.at || (a.at === b.at && a.versionNumber > b.versionNumber)
+}
+
+function pickCompactSupplierProofs(list: WorkflowSourceMatch[]): WorkflowSourceMatch[] {
+  if (!list.length) return []
+  const newestFirst = list
+    .slice()
+    .sort((a, b) => b.at - a.at || b.versionNumber - a.versionNumber)
+  const latestApproved = newestFirst.find((v) => isApprovedStatus(v.status))
+  const newestDeclined = newestFirst.find((v) => isDeclinedStatus(v.status))
+  const out: WorkflowSourceMatch[] = []
+  if (latestApproved) {
+    out.push({ ...latestApproved, group: 'supplier_dp' })
+    if (
+      newestDeclined &&
+      (newestDeclined.project.id !== latestApproved.project.id ||
+        newestDeclined.versionNumber !== latestApproved.versionNumber) &&
+      isNewerVersion(newestDeclined, latestApproved)
+    ) {
+      out.push({ ...newestDeclined, group: 'supplier_dp' })
+    }
+    return out
+  }
+  return [{ ...newestFirst[0], group: 'supplier_dp' }]
+}
+
+function formatSourceLabel(
+  kind: 'artwork' | 'digital_proof',
+  versionNumber: number,
+  status: string,
+  supplier: string,
+): string {
+  const parts = [
+    kind === 'artwork' ? 'Master Artwork' : 'Digital Proof',
+    formatVersionCode(versionNumber),
+  ]
+  if (kind === 'digital_proof' && supplier) parts.push(supplier)
+  if (status) parts.push(status)
+  return parts.join(' · ')
+}
+
+function latestProofFile(sub: Submission): {
+  proof?: Proof
+  fileId?: string
+  link?: string
+} {
+  const item = sub.p.items[sub.item]
+  const versions = item?.versions ?? []
+  for (let i = versions.length - 1; i >= 0; i--) {
+    const v = versions[i]
+    if (v.file || v.sample === 'current') {
+      return {
+        proof: v,
+        fileId: v.file,
+        link: sub.p.workflow?.attachmentLink,
+      }
+    }
+  }
+  const latest = versions.at(-1)
+  const fileId = sub.p.workflow?.attachmentId
+  const link = sub.p.workflow?.attachmentLink
+  if (fileId || link) {
+    return { proof: latest, fileId, link }
+  }
+  return { proof: latest }
+}
+
+export function resolveMasterArtworkSource(
+  row: ProductRow | undefined,
+  opts?: { preferApproved?: boolean },
+): WorkflowSourceMatch | undefined {
+  if (!row?.master?.versions.length) return undefined
+  const candidates = row.master.versions
+    .filter(
+      (v) =>
+        Boolean(v.fileId) ||
+        Boolean(v.submission.p.workflow?.attachmentLink) ||
+        Boolean(v.signed) ||
+        v.gates.length > 0,
+    )
+    .slice()
+    .sort((a, b) => b.at - a.at || b.versionNumber - a.versionNumber)
+  if (!candidates.length) return undefined
+  const hasVisual = (v: (typeof candidates)[number]) =>
+    Boolean(v.fileId) ||
+    Boolean(v.submission.p.workflow?.attachmentLink) ||
+    v.submission.p.items[v.submission.item]?.versions[v.localIndex]?.sample ===
+      'current'
+  const picked = opts?.preferApproved
+    ? candidates.find((v) => isApprovedStatus(v.status) && hasVisual(v)) ||
+      candidates.find((v) => isApprovedStatus(v.status)) ||
+      candidates.find(hasVisual) ||
+      candidates[0]
+    : candidates.find(hasVisual) || candidates[0]
+  const proof =
+    picked.submission.p.items[picked.submission.item]?.versions[
+      picked.localIndex
+    ]
+  const fileId =
+    picked.fileId || proof?.file || picked.submission.p.workflow?.attachmentId
+  const link = picked.submission.p.workflow?.attachmentLink
+  return {
+    kind: 'artwork',
+    project: picked.submission.p,
+    proof,
+    fileId,
+    link,
+    fileName: picked.submission.p.workflow?.attachmentFileName,
+    versionNumber: picked.versionNumber,
+    supplier: '',
+    status: picked.status,
+    at: picked.at,
+    group: 'master_artwork',
+    label: formatSourceLabel('artwork', picked.versionNumber, picked.status, ''),
+  }
+}
+
+export function hasMasterArtworkFile(row: ProductRow | undefined): boolean {
+  return Boolean(resolveMasterArtworkSource(row))
+}
+
+export type DigitalProofRevisionSupplierOption = {
+  supplier: string
+  versions: WorkflowSourceMatch[]
+}
+
+export function getDigitalProofRevisionOptions(
+  row: ProductRow | undefined,
+): DigitalProofRevisionSupplierOption[] {
+  if (!row) return []
+  const digitalProofSubs = [
+    ...row.branches.flatMap((b) => b.history),
+    ...row.journeys.flatMap((j) => j.history),
+  ]
+    .filter((sub) => sub.stage === 1)
+    .sort((a, b) => b.at - a.at || b.number - a.number)
+
+  const bySupplier = new Map<
+    string,
+    { supplier: string; versions: WorkflowSourceMatch[] }
+  >()
+  const seenKeys = new Set<string>()
+
+  const seenSubKeys = new Set<string>()
+  const uniqueSubs = digitalProofSubs.filter((sub) => {
+    const sk = `${sub.p.id}:${sub.item}`
+    if (seenSubKeys.has(sk)) return false
+    seenSubKeys.add(sk)
+    return true
+  })
+
+  for (const sub of uniqueSubs) {
+    const rawSupplier = (sub.p.supplier || '').trim()
+    const supplier = !isInternalDesignName(rawSupplier) ? rawSupplier : ''
+    if (!supplier) continue
+    const supKey = key(supplier)
+    const item = sub.p.items[sub.item]
+    const versions = item?.versions ?? []
+    let foundInVersions = false
+
+    for (let i = versions.length - 1; i >= 0; i--) {
+      const v = versions[i]
+      const fileId = v.file || undefined
+      const link = sub.p.workflow?.attachmentLink
+      if (!fileId && !link && v.sample !== 'current') continue
+      const dedup = `${sub.p.id}:${sub.item}:${i}`
+      if (seenKeys.has(dedup)) continue
+      seenKeys.add(dedup)
+      foundInVersions = true
+      const verNum = displayVersion(sub.p, i + 1)
+      const isLatest = i === versions.length - 1
+      const verApproved =
+        v.gates.length > 0 && v.gates.every((g) => g.status === 'Approved')
+      const verDeclined = v.gates.some((g) => g.status === 'Rejected')
+      const verStatus = isLatest
+        ? sub.status
+        : verDeclined
+          ? 'Declined'
+          : verApproved
+            ? 'Approved'
+            : 'Closed'
+      if (!bySupplier.has(supKey)) {
+        bySupplier.set(supKey, { supplier, versions: [] })
+      }
+      bySupplier.get(supKey)!.versions.push({
+        kind: 'digital_proof',
+        project: sub.p,
+        proof: v,
+        fileId,
+        link,
+        fileName: sub.p.workflow?.attachmentFileName,
+        versionNumber: verNum,
+        supplier,
+        status: verStatus,
+        at: v.at || sub.at,
+        group: 'supplier_dp',
+        label: formatSourceLabel('digital_proof', verNum, verStatus, supplier),
+      })
+    }
+
+    if (!foundInVersions) {
+      const media = latestProofFile(sub)
+      if (!media.fileId && !media.link && media.proof?.sample !== 'current') {
+        continue
+      }
+      const dedup = `${sub.p.id}:${sub.item}:workflow`
+      if (seenKeys.has(dedup)) continue
+      seenKeys.add(dedup)
+      if (!bySupplier.has(supKey)) {
+        bySupplier.set(supKey, { supplier, versions: [] })
+      }
+      bySupplier.get(supKey)!.versions.push({
+        kind: 'digital_proof',
+        project: sub.p,
+        proof: media.proof,
+        fileId: media.fileId,
+        link: media.link,
+        fileName: sub.p.workflow?.attachmentFileName,
+        versionNumber: sub.number,
+        supplier,
+        status: sub.status,
+        at: sub.at,
+        group: 'supplier_dp',
+        label: formatSourceLabel(
+          'digital_proof',
+          sub.number,
+          sub.status,
+          supplier,
+        ),
+      })
+    }
+  }
+
+  return [...bySupplier.values()]
+    .map((entry) => ({
+      supplier: entry.supplier,
+      versions: entry.versions.sort(
+        (a, b) => b.at - a.at || b.versionNumber - a.versionNumber,
+      ),
+    }))
+    .sort((a, b) => {
+      const aApprovedAt = Math.max(
+        0,
+        ...a.versions.filter((v) => isApprovedStatus(v.status)).map((v) => v.at),
+      )
+      const bApprovedAt = Math.max(
+        0,
+        ...b.versions.filter((v) => isApprovedStatus(v.status)).map((v) => v.at),
+      )
+      if (aApprovedAt !== bApprovedAt) return bApprovedAt - aApprovedAt
+      return a.supplier.localeCompare(b.supplier)
+    })
+}
+
+export function resolveProofRevisionSource(
+  row: ProductRow | undefined,
+  supplier?: string,
+  targetProjectId?: string,
+  targetVersionNumber?: number,
+): WorkflowSourceMatch | undefined {
+  if (!row) return undefined
+  const options = getDigitalProofRevisionOptions(row)
+  if (!options.length) return undefined
+
+  const filtered =
+    supplier && supplier.trim()
+      ? options.filter((opt) => key(opt.supplier) === key(supplier))
+      : options
+  const allVersions = filtered
+    .flatMap((opt) => opt.versions)
+    .sort((a, b) => b.at - a.at || b.versionNumber - a.versionNumber)
+  if (!allVersions.length) return undefined
+
+  if (targetProjectId) {
+    const exactVer =
+      targetVersionNumber !== undefined
+        ? allVersions.find(
+            (v) =>
+              v.project.id === targetProjectId &&
+              v.versionNumber === targetVersionNumber,
+          )
+        : undefined
+    if (exactVer) return exactVer
+    const exactProj = allVersions.find((v) => v.project.id === targetProjectId)
+    if (exactProj) return exactProj
+  }
+
+  // Prefer latest Approved by default for Digital Proof revisions
+  return (
+    allVersions.find((v) => isApprovedStatus(v.status)) || allVersions[0]
+  )
+}
+
+export function hasProofRevisionFile(row: ProductRow | undefined): boolean {
+  return Boolean(resolveProofRevisionSource(row))
+}
+
+export function getPreviousVersionPreviews(
+  row: ProductRow | undefined,
+  mode: 'modify_artwork' | 'revision_proof' | 'new_proof',
+  supplier?: string,
+): WorkflowSourceMatch[] {
+  if (!row) return []
+
+  if (mode === 'modify_artwork') {
+    const latest = resolveMasterArtworkSource(row, { preferApproved: false })
+    return latest ? [latest] : []
+  }
+
+  if (mode === 'new_proof') {
+    const approvedMaster = resolveMasterArtworkSource(row, {
+      preferApproved: true,
+    })
+    return approvedMaster ? [approvedMaster] : []
+  }
+
+  // revision_proof:
+  // - Only selected supplier's Digital Proof: latest Approved (+ newest Declined if newer)
+  // - Plus single latest Master Artwork for reference
+  const dpOptions = getDigitalProofRevisionOptions(row)
+  const filtered =
+    supplier && supplier.trim()
+      ? dpOptions.filter((o) => key(o.supplier) === key(supplier))
+      : dpOptions
+  const compactDp = pickCompactSupplierProofs(
+    filtered.flatMap((o) => o.versions),
+  )
+  const latestMaster = resolveMasterArtworkSource(row, {
+    preferApproved: false,
+  })
+  return latestMaster ? [...compactDp, latestMaster] : compactDp
+}
+
+/**
+ * Shared single-source-of-truth resolver used by Project Details.
+ * Mirrors the exact confirmed rules from the Single-SKU Launcher:
+ * - Modify Artwork: single latest Master Artwork (even if Declined)
+ * - New Digital Proof: single latest Approved Master Artwork (fallback to latest with media)
+ * - Revision Digital Proof: same supplier only -> latest Approved (+ newest Declined if newer) + single latest Master Artwork
+ */
+export function resolveProjectPreviousVersions(
+  p: Project,
+  projects: Project[],
+): WorkflowSourceMatch[] {
+  const wf = p.workflow?.workflowType
+  const isModifyArtwork =
+    wf === 'artwork' && p.workflow?.artworkSubtype === 'Modify'
+  const isNewDigitalProof =
+    wf === 'digital_proof' && p.workflow?.proofSubtype !== 'Revision'
+  const isRevisionDigitalProof =
+    wf === 'digital_proof' && p.workflow?.proofSubtype === 'Revision'
+  const isLaterProof = wf === 'cromalin' || wf === 'cylinder_proof'
+
+  if (
+    !isModifyArtwork &&
+    !isNewDigitalProof &&
+    !isRevisionDigitalProof &&
+    !isLaterProof &&
+    !p.workflow?.previousId &&
+    !p.workflow?.sharedFrom?.artworkId
+  ) {
+    return []
+  }
+
+  const normSku = key(p.sku)
+  const normSup = key(p.supplier || '')
+  const directId = p.workflow?.previousId
+  const sharedId = p.workflow?.sharedFrom?.artworkId
+
+  const sameProduct = (other: Project) => {
+    if (p.productId && other.productId && other.productId === p.productId) {
+      return true
+    }
+    return Boolean(normSku) && key(other.sku) === normSku
+  }
+
+  const collectEntries = (
+    list: Project[],
+    kindFilter: 'artwork' | 'digital_proof' | 'any',
+  ): WorkflowSourceMatch[] => {
+    const out: WorkflowSourceMatch[] = []
+    const seen = new Set<string>()
+    for (const cand of list) {
+      if (cand.id === p.id) continue
+      const stageKind = projectStageKind(cand)
+      if (kindFilter === 'artwork' && stageKind !== 'artwork') continue
+      if (kindFilter === 'digital_proof' && stageKind !== 'digital_proof') {
+        continue
+      }
+      const mappedKind: 'artwork' | 'digital_proof' =
+        stageKind === 'artwork' ? 'artwork' : 'digital_proof'
+      const sup =
+        mappedKind === 'artwork' ? '' : (cand.supplier || '').trim()
+      const item = cand.items[0]
+      const versions = item?.versions ?? []
+      let found = false
+      for (let i = versions.length - 1; i >= 0; i--) {
+        const v = versions[i]
+        const fileId = v.file || undefined
+        const link = cand.workflow?.attachmentLink
+        if (!fileId && !link && v.sample !== 'current') continue
+        const dk = `${cand.id}:${i}`
+        if (seen.has(dk)) continue
+        seen.add(dk)
+        found = true
+        const verNum = displayVersion(cand, i + 1)
+        const status = proofVersionStatus(cand, v, i === versions.length - 1)
+        out.push({
+          kind: mappedKind,
+          project: cand,
+          proof: v,
+          fileId,
+          link,
+          fileName: cand.workflow?.attachmentFileName,
+          versionNumber: verNum,
+          supplier: sup,
+          status,
+          at: v.at || cand.signed || cand.registered,
+          group: mappedKind === 'artwork' ? 'master_artwork' : 'supplier_dp',
+          label: formatSourceLabel(mappedKind, verNum, status, sup),
+        })
+      }
+      if (!found && (cand.workflow?.attachmentId || cand.workflow?.attachmentLink)) {
+        const dk = `${cand.id}:workflow`
+        if (seen.has(dk)) continue
+        seen.add(dk)
+        const verNum = displayVersion(cand, Math.max(1, versions.length))
+        const lastProof = versions.at(-1)
+        const status = proofVersionStatus(cand, lastProof, true)
+        out.push({
+          kind: mappedKind,
+          project: cand,
+          proof: lastProof,
+          fileId: cand.workflow.attachmentId,
+          link: cand.workflow.attachmentLink,
+          fileName: cand.workflow?.attachmentFileName,
+          versionNumber: verNum,
+          supplier: sup,
+          status,
+          at: lastProof?.at || cand.signed || cand.registered,
+          group: mappedKind === 'artwork' ? 'master_artwork' : 'supplier_dp',
+          label: formatSourceLabel(mappedKind, verNum, status, sup),
+        })
+      }
+    }
+    return out.sort((a, b) => b.at - a.at || b.versionNumber - a.versionNumber)
+  }
+
+  const pickSingleMaster = (): WorkflowSourceMatch | undefined => {
+    const directCandidates: Project[] = []
+    if (sharedId) {
+      const sp = projects.find((o) => o.id === sharedId)
+      if (sp) directCandidates.push(sp)
+    }
+    if (directId) {
+      const dp = projects.find((o) => o.id === directId)
+      if (dp && projectStageKind(dp) === 'artwork') directCandidates.push(dp)
+    }
+    const matching = projects.filter(
+      (o) =>
+        o.id !== p.id &&
+        sameProduct(o) &&
+        projectStageKind(o) === 'artwork',
+    )
+    const masterList = collectEntries(
+      [...directCandidates, ...matching],
+      'artwork',
+    )
+    if (!masterList.length) return undefined
+
+    if (isNewDigitalProof) {
+      return (
+        masterList.find((m) => isApprovedStatus(m.status)) || masterList[0]
+      )
+    }
+    // For Modify Artwork & Revision DP: honor explicit source if still the newest or return newest overall
+    if (isModifyArtwork && directId) {
+      const directMatch = masterList.find((m) => m.project.id === directId)
+      if (directMatch && masterList[0].project.id === directId) return directMatch
+    }
+    return masterList[0]
+  }
+
+  if (isModifyArtwork) {
+    const singleMaster = pickSingleMaster()
+    return singleMaster ? [singleMaster] : []
+  }
+
+  if (isNewDigitalProof) {
+    const approvedMaster = pickSingleMaster()
+    return approvedMaster ? [approvedMaster] : []
+  }
+
+  if (isRevisionDigitalProof) {
+    const sameSupProjects = projects.filter((o) => {
+      if (o.id === p.id) return false
+      if (!sameProduct(o)) return false
+      if (projectStageKind(o) !== 'digital_proof') return false
+      if (!normSup) return true
+      return key(o.supplier || '') === normSup
+    })
+    const directProj = directId
+      ? projects.find(
+          (o) =>
+            o.id === directId &&
+            o.id !== p.id &&
+            projectStageKind(o) === 'digital_proof' &&
+            (!normSup || key(o.supplier || '') === normSup),
+        )
+      : undefined
+    const dpEntries = collectEntries(
+      directProj ? [directProj, ...sameSupProjects] : sameSupProjects,
+      'digital_proof',
+    )
+    const compactDp = pickCompactSupplierProofs(dpEntries)
+    const latestMaster = pickSingleMaster()
+    return latestMaster ? [...compactDp, latestMaster] : compactDp
+  }
+
+  // Cromalin / Cylinder Proof / fallback linked workflow
+  const linkedProjects: Project[] = []
+  if (directId) {
+    const dp = projects.find((o) => o.id === directId)
+    if (dp) linkedProjects.push(dp)
+  }
+  if (sharedId) {
+    const sp = projects.find((o) => o.id === sharedId)
+    if (sp) linkedProjects.push(sp)
+  }
+  const sameSupRelated = projects.filter(
+    (o) =>
+      o.id !== p.id &&
+      sameProduct(o) &&
+      (projectStageKind(o) === 'artwork' ||
+        !normSup ||
+        key(o.supplier || '') === normSup),
+  )
+  const all = collectEntries([...linkedProjects, ...sameSupRelated], 'any')
+  const dpCompact = pickCompactSupplierProofs(
+    all.filter((e) => e.kind === 'digital_proof'),
+  )
+  const masterOne =
+    all.find((e) => e.kind === 'artwork' && isApprovedStatus(e.status)) ||
+    all.find((e) => e.kind === 'artwork')
+  return masterOne ? [...dpCompact, masterOne] : dpCompact
 }
 
 export type Start = { product: ProductRow; supplier: string; component: string }

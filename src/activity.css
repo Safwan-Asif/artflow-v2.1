@@ -9,6 +9,26 @@
   font-variant-numeric: tabular-nums;
   color: var(--text-primary);
 }
+.ac-page svg.lucide {
+  stroke-width: 2px;
+  flex-shrink: 0;
+  vertical-align: middle;
+}
+.ac-kpis i,
+.ac-queue button > i,
+.ac-checks i {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.ac-kpis i svg,
+.ac-queue button > i svg {
+  stroke-width: 1.85px;
+}
+.ac-checks i svg {
+  stroke-width: 2.2px;
+}
 .ac-page :is(div, button, span, h3) {
   min-width: 0;
 }
@@ -401,15 +421,20 @@
   right: 50%;
 }
 .ac-checks i {
-  width: 20px;
-  height: 20px;
+  width: 22px;
+  height: 22px;
   position: relative;
-  background: var(--panel);
+  background: var(--surface-elevated);
   border-radius: 50%;
-  border: 2px solid var(--inactive);
-  display: grid;
-  place-items: center;
-  color: var(--on);
+  border: 1.5px solid var(--inactive);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  transition: transform 0.16s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.16s ease, border-color 0.16s ease;
+}
+.ac-checks svg.lucide {
+  stroke-width: 2.5px;
 }
 .ac-checks small {
   margin: 0;
@@ -418,13 +443,14 @@
 }
 .ac-checks [data-status='Approved'] i,
 .ac-checks [data-status='Approved']:before {
-  background: #65ef9c;
-  border-color: #65ef9c;
-  box-shadow: 0 0 8px #65ef9c47;
+  background: linear-gradient(135deg, #55ffab, #176d3c);
+  border-color: #55ffab;
+  color: #06241b;
+  box-shadow: 0 0 10px rgba(85, 255, 171, 0.35);
 }
 .ac-checks [data-status='Pending'] i {
   border-color: #ffd454;
-  box-shadow: 0 0 8px #ffd45470;
+  box-shadow: 0 0 10px rgba(255, 202, 96, 0.35);
 }
 .ac-checks [data-status='Pending'] i:after {
   content: '';
@@ -434,18 +460,23 @@
   border-radius: 50%;
 }
 .ac-checks [data-status='Revision'] i {
-  background: #c39aff;
+  background: linear-gradient(135deg, #c39aff, #6a32d8);
   border-color: #c39aff;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(195, 154, 255, 0.35);
 }
 .ac-checks [data-status='Rejected'] i {
-  background: #ff8484;
-  border-color: #ff8484;
+  background: linear-gradient(135deg, #ff8387, #b22222);
+  border-color: #ff8387;
+  color: #ffffff;
+  box-shadow: 0 0 10px rgba(255, 131, 135, 0.35);
 }
 .ac-checks [data-status='Cancelled'] i {
   border-style: dashed;
 }
 .ac-checks button:hover i {
-  outline: 1px solid var(--text-primary);
+  transform: scale(1.12);
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.2);
 }
 .ac-pages {
   gap: 6px;

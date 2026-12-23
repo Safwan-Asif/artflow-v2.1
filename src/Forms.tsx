@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Paperclip, Check, CalendarClock } from 'lucide-react'
+import { Paperclip, Check, CalendarClock, Link2 } from 'lucide-react'
 import {
   categories,
   current,
@@ -71,6 +71,7 @@ export function Workflow({
 }) {
   const rejected = !!decision?.declined
   const [file, setFile] = useState<File>()
+  const [artworkLink, setArtworkLink] = useState('')
   const [reuse, setReuse] = useState(false)
   const [received, setReceived] = useState('')
   const [review, setReview] = useState('')
@@ -87,8 +88,8 @@ export function Workflow({
     onPreview?.()
     if (!next) return
     if (!next.size || next.size > 5 * 1024 * 1024 ||
-        !['application/pdf','image/png','image/jpeg','image/webp'].includes(next.type)) {
-      setError('Choose a PDF, PNG, JPEG or WebP up to 5 MB.')
+        !['application/pdf','image/png','image/jpeg'].includes(next.type)) {
+      setError('Choose a PNG, JPG or PDF up to 5 MB.')
       return
     }
     setFile(next)
@@ -156,6 +157,16 @@ export function Workflow({
       setError('Select at least one review department.')
       return
     }
+    const cleanUploadLink = artworkLink.trim()
+    if (kind === 'upload' && stageType === 'artwork' && cleanUploadLink) {
+      if (
+        !URL.canParse(cleanUploadLink) ||
+        new URL(cleanUploadLink).protocol !== 'https:'
+      ) {
+        setError('Enter a valid HTTPS link.')
+        return
+      }
+    }
     let customCombined = ''
     let customMs = NaN
     if (customTime && kind !== 'create' && kind !== 'upload') {
@@ -208,9 +219,13 @@ export function Workflow({
           kind === 'upload'
             ? selectedOwners
             : (form.getAll('owners') as Owner[]),
+        ...(kind === 'upload' && stageType === 'artwork' && cleanUploadLink
+          ? { meta: { attachmentLink: cleanUploadLink } }
+          : {}),
         ...files,
       })
       setSelectedFileName('')
+      setArtworkLink('')
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
     } finally {
@@ -327,12 +342,29 @@ export function Workflow({
             onDrop={e => {e.preventDefault(); selectFile(e.dataTransfer.files[0])}}>
             <Paperclip size={20}/>
             <strong>{file?.name || (reuse ? p?.workflow?.attachmentFileName || 'Captured file' : 'Drop a file or browse')}</strong>
-            <small>{file ? (file.size / 1048576).toFixed(2) + ' MB · Choose another file' : 'PDF, JPG, PNG or WebP · Up to 5 MB'}</small>
+            <small>{file ? (file.size / 1048576).toFixed(2) + ' MB · Choose another file' : 'PNG, JPG or PDF · Up to 5 MB'}</small>
             <input type="file" name="file" aria-label="Upload proof file"
-              accept="image/png,image/jpeg,image/webp,application/pdf"
+              accept="image/png,image/jpeg,application/pdf"
               onChange={e=>{selectFile(e.target.files?.[0]);e.target.value=''}}/>
           </label>
           {file && <button className="pd-btn-ghost" type="button" onClick={()=>selectFile()}>Remove file</button>}
+          {stageType === 'artwork' && (
+            <label className="pd-df-field">
+              <span>
+                <Link2 size={13} aria-hidden="true" /> Reference or artwork link (optional)
+              </span>
+              <input
+                type="url"
+                name="link"
+                placeholder="https://drive.google.com/..."
+                value={artworkLink}
+                onChange={(e) => {
+                  setArtworkLink(e.target.value)
+                  if (error) setError('')
+                }}
+              />
+            </label>
+          )}
           {!proof && !file && p?.workflow?.attachmentId && (
             <label className="pd-wf-reuse">
               <input type="checkbox" name="reuse" checked={reuse}
@@ -396,7 +428,7 @@ export function Workflow({
             <input
               type="file"
               name="file"
-              accept="application/pdf,image/png,image/jpeg,image/webp"
+              accept="application/pdf,image/png,image/jpeg"
               onChange={(e) =>
                 setSelectedFileName(e.target.files?.[0]?.name || '')
               }

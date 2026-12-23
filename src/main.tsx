@@ -1,7 +1,7 @@
 import {WorkflowTools} from './WorkflowTools'
 import { PreviewProvider } from './ProofViewer'
 import { LibraryOverview } from './LibraryOverview'
-import { directoryFor, type RecordData, type Start } from './libraryData'
+import { directoryFor, sampleLibrary, type RecordData, type Start } from './libraryData'
 import {
   useCallback,
   useDeferredValue,
@@ -242,6 +242,14 @@ function Dashboard({
         : undefined,
     [route, data.library, projects, data.libraryDemo, now],
   )
+  const inspectorProjects = useMemo(() => {
+    if (!data.libraryDemo) return projects
+    const seen = new Set(projects.map((proj) => proj.id))
+    return [
+      ...projects,
+      ...sampleLibrary(now).projects.filter((proj) => !seen.has(proj.id)),
+    ]
+  }, [data.libraryDemo, projects, now])
   const [showCharts, setShowCharts] = useState(true)
   const [q, setQ] = useState<Query>(read)
   const sidebarAvatarRef = useRef<HTMLButtonElement>(null)
@@ -683,11 +691,11 @@ function Dashboard({
       <Inspector
         key={`${selected.id}:${initialProof?.item ?? ''}:${initialProof?.version ?? ''}`}
         p={selected}
-        projects={projects}
+        projects={inspectorProjects}
         full={!inspector}
         initialProof={initialProof}
         suppliers={data.library.filter(r=>r.kind==='supplier').map(r=>r.name)}
-        visit={id=>{const target=projects.find(row=>row.id===id);if(target)open(target,!inspector)}}
+        visit={id=>{const target=inspectorProjects.find(row=>row.id===id);if(target)open(target,!inspector)}}
         user={user}
         now={now}
         close={close}
@@ -841,7 +849,7 @@ function Dashboard({
             role={user.role}
             navigate={navigate}
             key={route}
-            create={marketing ? () => show('create') : undefined}
+            create={marketing ? () => navigate('/new') : undefined}
             board={board}
             q={q}
             change={update}

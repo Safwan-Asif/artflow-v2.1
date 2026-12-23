@@ -54,6 +54,11 @@ import { SamplePack, samplePack } from './SamplePack'
 import { usePreviewHeaders } from './ProofViewer'
 import { pdfPage } from './pdfPreview'
 import { Badge } from './ui'
+import {
+  formatVersionCode,
+  resolveProjectPreviousVersions,
+  type WorkflowSourceMatch,
+} from './libraryData'
 import './projectDetails.css'
 
 type TabId = 'approvals' | 'overview' | 'timeline' | 'activity'
@@ -66,7 +71,7 @@ const PACKAGING_STAGES: { id: WorkflowType; label: string }[] = [
 ]
 
 function padVersion(n: number): string {
-  return 'V.' + String(n).padStart(2, '0')
+  return formatVersionCode(n)
 }
 
 function relativeTime(at: number, now: number): string {
@@ -89,6 +94,14 @@ function eventTone(label: string): {
     return { tone: 'revision', tag: 'Revision' }
   if (/approv|sign-off|closed/.test(lower))
     return { tone: 'approval', tag: 'Approved' }
+  if (/supplier shared/.test(lower))
+    return { tone: 'upload', tag: 'Supplier' }
+  if (/procurement shared/.test(lower))
+    return { tone: 'upload', tag: 'Shared' }
+  if (/marketing initiated/.test(lower))
+    return { tone: 'neutral', tag: 'Initiated' }
+  if (/marketing requested review/.test(lower))
+    return { tone: 'neutral', tag: 'Requested' }
   if (/upload|proof|submitted|started/.test(lower))
     return { tone: 'upload', tag: 'Uploaded' }
   return { tone: 'neutral', tag: 'Update' }
@@ -100,6 +113,17 @@ function stageToneClass(s: string): string {
   if (s === 'In review') return 'is-active'
   if (s === 'On hold') return 'is-muted'
   return 'is-muted'
+}
+
+type PreviousVersionPreview = WorkflowSourceMatch & {
+  kindLabel: string
+}
+
+function toPreviousPreview(match: WorkflowSourceMatch): PreviousVersionPreview {
+  return {
+    ...match,
+    kindLabel: match.kind === 'artwork' ? 'Master Artwork' : 'Digital Proof',
+  }
 }
 
 type StageNode = {
@@ -358,11 +382,11 @@ function ReviseMasterArtworkForm({
           <span>
             {file
               ? file.name
-              : 'Upload revised Master Artwork (PDF or image · max 5 MB)'}
+              : 'Upload revised Master Artwork (PNG, JPG or PDF · max 5 MB)'}
           </span>
           <input
             type="file"
-            accept="image/png,image/jpeg,image/webp,application/pdf"
+            accept="image/png,image/jpeg,application/pdf"
             onChange={(e) => setFile(e.target.files?.[0] || null)}
           />
         </label>
@@ -655,11 +679,11 @@ function InlineDecisionForm({
         <span>
           {evidenceFile
             ? evidenceFile.name
-            : 'Attach evidence (optional · PDF or image, max 5 MB)'}
+            : 'Attach evidence (optional · PNG, JPG or PDF, max 5 MB)'}
         </span>
         <input
           type="file"
-          accept="application/pdf,image/png,image/jpeg,image/webp"
+          accept="application/pdf,image/png,image/jpeg"
           onChange={(e) => setEvidenceFile(e.target.files?.[0] || null)}
         />
       </label>
@@ -705,6 +729,7 @@ function InlineDecisionForm({
 function ProofStageViewer({
   project,
   proof,
+  previousPreview,
   stageLabel,
   versionOptions,
   selectedVersion,
@@ -720,10 +745,11 @@ function ProofStageViewer({
 }: {
   project: Project
   proof?: Proof
+  previousPreview?: PreviousVersionPreview
   stageLabel: string
-  versionOptions: { idx: number; label: string }[]
-  selectedVersion: number
-  onSelectVersion: (idx: number) => void
+  versionOptions: { value: string; label: string; group?: string }[]
+  selectedVersion: string
+  onSelectVersion: (value: string) => void
   isHistorical: boolean
   zoom: number
   onZoom: (z: number) => void
@@ -743,8 +769,16 @@ function ProofStageViewer({
   const pdfBlobRef = useRef<Blob | null>(null)
   const loadedFileIdRef = useRef<string | undefined>(undefined)
 
-  const fileId = proof?.file || project.workflow?.attachmentId
-  const useSample = !draft && !fileId && samplePack(project, proof)
+  const showingPrevious = Boolean(!draft && previousPreview)
+  const displayProject = showingPrevious ? previousPreview!.project : project
+  const displayProof = showingPrevious ? previousPreview!.proof : proof
+  const fileId = showingPrevious
+    ? previousPreview!.fileId
+    : proof?.file || project.workflow?.attachmentId
+  const externalLink = showingPrevious
+    ? previousPreview!.link
+    : project.workflow?.attachmentLink
+  const useSample = !draft && !fileId && samplePack(displayProject, displayProof)
 
   useEffect(() => {
     if (!fileId && !draft) {
@@ -821,20 +855,54 @@ function ProofStageViewer({
         <div className="pd-viewer-meta">
           <span className="pd-viewer-stage">{stageLabel}</span>
           {draft && <small>Preview · Unsaved</small>}
-          {!draft && versionOptions.length > 0 && (
-            <select
-              className="pd-ver-select pd-tabular"
-              aria-label="Proof version"
-              value={selectedVersion}
-              onChange={(e) => onSelectVersion(+e.target.value)}
-            >
-              {versionOptions.map((opt) => (
-                <option key={opt.idx} value={opt.idx}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+          {showingPrevious && previousPreview && (
+            <span className="pd-readonly-tag">
+              {previousPreview.kindLabel} {padVersion(previousPreview.versionNumber)} · Previous
+            </span>
           )}
+          {!draft && versionOptions.length > 0 && (() => {
+            const groups: { name: string; opts: typeof versionOptions }[] = []
+            for (const opt of versionOptions) {
+              const name = opt.group || ''
+              const existing = groups.find((g) => g.name === name)
+              if (existing) existing.opts.push(opt)
+              else groups.push({ name, opts: [opt] })
+            }
+            const showGroups =
+              groups.length > 1 || (groups.length === 1 && groups[0].name !== '')
+            return (
+              <select
+                className="pd-ver-select pd-tabular"
+                aria-label="Proof version"
+                value={selectedVersion}
+                onChange={(e) => onSelectVersion(e.target.value)}
+              >
+                {showGroups
+                  ? groups.map((g) =>
+                      g.name ? (
+                        <optgroup key={g.name} label={g.name}>
+                          {g.opts.map((opt) => (
+                            <option key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ) : (
+                        g.opts.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))
+                      ),
+                    )
+                  : versionOptions.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+              </select>
+            )
+          })()}
           {isHistorical && (
             <span className="pd-readonly-tag">Read-only</span>
           )}
@@ -846,29 +914,42 @@ function ProofStageViewer({
               className="pd-icon-btn"
               href={'/api/files/' + encodeURIComponent(fileId)}
               download={
-                fileId === project.workflow?.attachmentId
-                  ? project.workflow?.attachmentFileName || true
-                  : true
+                showingPrevious
+                  ? previousPreview?.fileName || true
+                  : fileId === project.workflow?.attachmentId
+                    ? project.workflow?.attachmentFileName || true
+                    : true
               }
-              aria-label="Download proof"
-              title="Download proof"
+              aria-label={
+                showingPrevious ? 'Download previous version' : 'Download proof'
+              }
+              title={
+                showingPrevious ? 'Download previous version' : 'Download proof'
+              }
             >
               <Download size={16} />
             </a>
           )}
-          {!draft && allowDownload &&
-            project.workflow?.attachmentLink?.startsWith('https://') && (
-              <a
-                className="pd-icon-btn"
-                href={project.workflow.attachmentLink}
-                target="_blank"
-                rel="noreferrer"
-                aria-label="Open external link"
-                title="Open external proof link"
-              >
-                <ExternalLink size={16} />
-              </a>
-            )}
+          {!draft && allowDownload && externalLink?.startsWith('https://') && (
+            <a
+              className="pd-icon-btn"
+              href={externalLink}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={
+                showingPrevious
+                  ? 'Open previous external link'
+                  : 'Open external link'
+              }
+              title={
+                showingPrevious
+                  ? 'Open previous version link'
+                  : 'Open external proof link'
+              }
+            >
+              <ExternalLink size={16} />
+            </a>
+          )}
           <button
             type="button"
             className="pd-icon-btn"
@@ -898,13 +979,33 @@ function ProofStageViewer({
             className="pd-canvas"
             style={{ transform: `scale(${zoom / 100})` }}
           >
-            <SamplePack project={project} />
+            <SamplePack project={displayProject} />
           </div>
         ) : !fileId && !draft ? (
           <div className="pd-viewer-empty">
             <FileText size={28} strokeWidth={1.5} />
-            <strong>Awaiting artwork</strong>
-            <small>No image or PDF has been attached to this version yet.</small>
+            <strong>
+              {showingPrevious && externalLink?.startsWith('https://')
+                ? `Previous Master Artwork (${padVersion(previousPreview!.versionNumber)})`
+                : 'Awaiting artwork'}
+            </strong>
+            <small>
+              {showingPrevious && externalLink?.startsWith('https://')
+                ? 'Previous master artwork is stored as an external link while Design prepares the updated version.'
+                : 'No image or PDF has been attached to this version yet.'}
+            </small>
+            {showingPrevious &&
+              allowDownload &&
+              externalLink?.startsWith('https://') && (
+                <a
+                  className="pd-btn-ghost"
+                  href={externalLink}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  Open previous artwork ↗
+                </a>
+              )}
           </div>
         ) : failed ? (
           <div className="pd-viewer-empty">
@@ -922,7 +1023,7 @@ function ProofStageViewer({
               </a>
             )}
           </div>
-        ) : loading && !imgUrl ? (
+        ) : !imgUrl ? (
           <div className="pd-viewer-empty">
             <div className="pd-shimmer" aria-label="Loading artwork" />
           </div>
@@ -933,7 +1034,7 @@ function ProofStageViewer({
           >
             <img
               src={imgUrl}
-              alt={`${project.title} · ${stageLabel}`}
+              alt={`${displayProject.title} · ${showingPrevious ? `Previous ${padVersion(previousPreview!.versionNumber)}` : stageLabel}`}
               draggable={false}
             />
           </div>
@@ -1051,6 +1152,7 @@ export function ProjectDetails({
     }
     return Math.max(0, item.versions.length - 1)
   })
+  const [selectedPrevIdx, setSelectedPrevIdx] = useState<number | null>(null)
 
   // Preserved across tab switches!
   const [draft, setDraft] = useState<File>()
@@ -1071,12 +1173,32 @@ export function ProjectDetails({
   const [dangerError, setDangerError] = useState('')
   const moreRef = useRef<HTMLDivElement>(null)
 
+  const previousPreviews = useMemo(
+    () => resolveProjectPreviousVersions(p, projects).map(toPreviousPreview),
+    [p, projects],
+  )
   const safeVersionIdx = Math.min(
     Math.max(0, versionIdx),
     Math.max(0, item.versions.length - 1),
   )
   const proof: Proof | undefined = item.versions[safeVersionIdx]
   const isLatestVersion = !item.versions.length || safeVersionIdx === item.versions.length - 1
+  const validSelectedPrev =
+    selectedPrevIdx !== null && Boolean(previousPreviews[selectedPrevIdx])
+  const viewingPriorReadOnly = item.versions.length > 0 && validSelectedPrev
+  const activePreviousPreview = validSelectedPrev
+    ? previousPreviews[selectedPrevIdx!]
+    : !proof && !p.workflow?.attachmentId && previousPreviews.length > 0
+      ? previousPreviews[0]
+      : undefined
+  const selectedVersionValue = validSelectedPrev
+    ? `prev:${selectedPrevIdx}`
+    : item.versions.length > 0
+      ? `cur:${safeVersionIdx}`
+      : previousPreviews.length > 0
+        ? 'prev:0'
+        : ''
+
   const versionNumber = item.versions.length ? safeVersionIdx + 1 : 1
   const versionLabel = padVersion(displayVersion(p, versionNumber))
 
@@ -1091,9 +1213,19 @@ export function ProjectDetails({
   const overdueGates = pendingGates.filter((g) => g.due < now)
   const projectAge = duration(Math.max(0, (p.closed ?? now) - workflowStart(p)))
   const revisionCount = Math.max(0, item.versions.length - 1)
-  const canEdit = isMarketing && !p.closed && !p.state && isLatestVersion
+  const canEdit =
+    isMarketing &&
+    !p.closed &&
+    !p.state &&
+    isLatestVersion &&
+    !viewingPriorReadOnly
 
-  const needsUpload = canEdit && (!proof || proof.correction?.status === 'Pending')
+  const needsUpload =
+    isMarketing &&
+    !p.closed &&
+    !p.state &&
+    isLatestVersion &&
+    (!proof || proof.correction?.status === 'Pending')
   const completed = Boolean(p.closed)
   const tabs: { id: TabId; label: string }[] = [
     {
@@ -1113,11 +1245,23 @@ export function ProjectDetails({
     () => (p.category === 'Labels' ? buildTracker(p, projects) : []),
     [p, projects],
   )
+  const previousPreview = activePreviousPreview
 
-  const versionOptions = item.versions.map((v, idx) => ({
-    idx,
-    label: `${padVersion(displayVersion(p, idx + 1))} · ${v.type}`,
-  }))
+  const versionOptions: { value: string; label: string; group?: string }[] = [
+    ...item.versions.map((v, idx) => ({
+      value: `cur:${idx}`,
+      label: `${padVersion(displayVersion(p, idx + 1))} · ${v.type}${idx === item.versions.length - 1 ? ' · Current' : ''}`,
+      group: previousPreviews.length > 0 ? 'This workflow' : undefined,
+    })),
+    ...previousPreviews.map((prev, idx) => ({
+      value: `prev:${idx}`,
+      label: `${padVersion(prev.versionNumber)} · ${prev.status} · ${date(prev.at)}`,
+      group:
+        prev.kind === 'artwork'
+          ? 'Master Artwork'
+          : `Digital Proof${prev.supplier ? ` · ${prev.supplier}` : ''}`,
+    })),
+  ]
 
   // Grouped chronological timeline across all versions
   const timelineGroups = useMemo(() => {
@@ -1149,9 +1293,13 @@ export function ProjectDetails({
     return groups
   }, [item.versions, now, p])
 
-  // Newest-first activity stream
+  // Newest-at-top / oldest-at-bottom activity stream with deterministic tie-breaking
   const activities = useMemo(
-    () => [...p.log].sort((a, b) => b.at - a.at),
+    () =>
+      p.log
+        .map((entry, idx) => ({ entry, idx }))
+        .sort((a, b) => b.entry.at - a.entry.at || b.idx - a.idx)
+        .map((x) => x.entry),
     [p.log],
   )
 
@@ -1212,6 +1360,7 @@ export function ProjectDetails({
     setCancelReason('')
     setDeleteTyped('')
     setDangerError('')
+    setSelectedPrevIdx(null)
   }, [p.id])
 
   const deleteEligibility = useMemo(
@@ -1514,6 +1663,7 @@ export function ProjectDetails({
                     setItemIdx(idx)
                     setDraft(undefined)
                     setVersionIdx(Math.max(0, it.versions.length - 1))
+                    setSelectedPrevIdx(null)
                     setPdfPageNum(1)
                     setActiveDecision(null)
                   }}
@@ -1614,16 +1764,22 @@ export function ProjectDetails({
             <ProofStageViewer
               project={p}
               proof={proof}
+              previousPreview={previousPreview}
               draft={needsUpload ? draft : undefined}
               stageLabel={stageName}
               versionOptions={versionOptions}
-              selectedVersion={safeVersionIdx}
-              onSelectVersion={(idx) => {
-                setVersionIdx(idx)
+              selectedVersion={selectedVersionValue}
+              onSelectVersion={(val) => {
+                if (val.startsWith('prev:')) {
+                  setSelectedPrevIdx(Number(val.slice(5)))
+                } else if (val.startsWith('cur:')) {
+                  setSelectedPrevIdx(null)
+                  setVersionIdx(Number(val.slice(4)))
+                }
                 setPdfPageNum(1)
                 setActiveDecision(null)
               }}
-              isHistorical={!isLatestVersion}
+              isHistorical={!isLatestVersion || viewingPriorReadOnly}
               zoom={zoom}
               onZoom={setZoom}
               page={pdfPageNum}
@@ -1677,6 +1833,29 @@ export function ProjectDetails({
               {/* MARKETING · APPROVALS */}
               {isMarketing && (tab === 'approvals' || needsUpload) && (
                 <div className="pd-section" style={tab !== 'approvals' ? {display:'none'} : undefined}>
+                  {p.workflow?.remarks && (
+                    <div className="pd-notes-block">
+                      <span className="pd-block-label">
+                        {p.workflow.workflowType === 'artwork' &&
+                        p.workflow.artworkSubtype === 'Modify'
+                          ? 'Modification brief'
+                          : p.workflow.workflowType === 'artwork'
+                            ? 'Artwork brief'
+                            : 'Workflow brief'}
+                      </span>
+                      <p>{p.workflow.remarks}</p>
+                      {needsUpload &&
+                        p.workflow.workflowType === 'artwork' &&
+                        p.workflow.artworkSubtype === 'Modify' &&
+                        previousPreview && (
+                          <small className="pd-brief-hint">
+                            Previewing previous Master Artwork{' '}
+                            {padVersion(previousPreview.versionNumber)} until
+                            the updated file is attached.
+                          </small>
+                        )}
+                    </div>
+                  )}
                   {needsUpload ? (
                     <Workflow
                       key={p.id + '-' + itemIdx + '-' + p.log.length}
@@ -1686,6 +1865,7 @@ export function ProjectDetails({
                       save={async (command) => {
                         await save(command)
                         setDraft(undefined)
+                        setSelectedPrevIdx(null)
                         setVersionIdx(item.versions.length)
                         setActiveDecision(null)
                         setNotice('Review started · ' + command.owners?.join(', '))
@@ -1723,9 +1903,11 @@ export function ProjectDetails({
                   )}
 
                   {!needsUpload && <>
-                  {!isLatestVersion && (
+                  {(!isLatestVersion || viewingPriorReadOnly) && (
                     <div className="pd-history-banner">
-                      Viewing historical {versionLabel} · Read-only record
+                      {viewingPriorReadOnly && activePreviousPreview
+                        ? `Viewing ${activePreviousPreview.kindLabel} ${padVersion(activePreviousPreview.versionNumber)}${activePreviousPreview.supplier ? ` · ${activePreviousPreview.supplier}` : ''} · ${activePreviousPreview.status} · ${date(activePreviousPreview.at)} · Read-only reference`
+                        : `Viewing historical ${versionLabel} · Read-only record`}
                     </div>
                   )}
 
@@ -1924,6 +2106,7 @@ export function ProjectDetails({
                             nextVersion={displayVersion(p, item.versions.length + 1)}
                             save={async (c) => {
                               await save(c)
+                              setSelectedPrevIdx(null)
                               setVersionIdx(item.versions.length)
                             }}
                             onDone={(msg) => setNotice(msg)}
@@ -2020,7 +2203,14 @@ export function ProjectDetails({
 
                   {isAdmin && p.workflow?.remarks && (
                     <div className="pd-notes-block">
-                      <span className="pd-block-label">Workflow remarks</span>
+                      <span className="pd-block-label">
+                        {p.workflow.workflowType === 'artwork' &&
+                        p.workflow.artworkSubtype === 'Modify'
+                          ? 'Modification brief'
+                          : p.workflow.workflowType === 'artwork'
+                            ? 'Artwork brief'
+                            : 'Workflow brief'}
+                      </span>
                       <p>{p.workflow.remarks}</p>
                     </div>
                   )}

@@ -327,11 +327,12 @@ export function SidebarRail({
               <button
                 type="button"
                 className="sb-compact-trigger"
-                aria-label="Expand sidebar"
-                title="Expand sidebar"
+                aria-label="Go to home"
+                title="Go to home"
                 onClick={(e) => {
                   e.stopPropagation()
-                  onTogglePin()
+                  setUrgentOpen(false)
+                  onNavigate('/')
                 }}
               >
                 <img

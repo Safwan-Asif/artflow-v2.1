@@ -18,7 +18,7 @@ test('SKU and supplier histories remain separate, including repeated stages', ()
   assert.equal(first.journeys.length, 2)
   assert.equal(
     first.journeys.find((j) => j.supplier === 'Panda Printing')?.history.length,
-    4,
+    3,
   )
   assert.equal(
     first.journeys.find((j) => j.supplier === 'EYG Printing')?.history[0]
@@ -31,7 +31,7 @@ test('SKU and supplier histories remain separate, including repeated stages', ()
     /already/,
   )
   assert.throws(() => validateRecord({ ...first, company: 'Different' }, lib), /already/)
-  const p = projects[0]
+  const p = projects.find((proj) => Boolean(proj.supplier))!
   const result = catalog(
     [],
     [

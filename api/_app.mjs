@@ -2,13 +2,7 @@
 var mediaTypes = [
   "image/jpeg",
   "image/png",
-  "image/webp",
-  "application/pdf",
-  "video/mp4",
-  "video/webm",
-  "audio/mpeg",
-  "audio/wav",
-  "audio/webm"
+  "application/pdf"
 ];
 var categories = ["Labels", "Branding", "POSM", "Misc"];
 var departments = [
@@ -73,6 +67,8 @@ function actions(p) {
             reviewer: p.workflow.assignedApprovers?.Design?.userName || "Nazir Abbas"
           }
         });
+      } else if (p.workflow?.subStatus === "awaiting_supplier_upload") {
+        pending.push({ project: p, item, gate: { owner: "Supplier", reviewer: p.supplier, status: "Pending", start: workflowStart(p), due: p.deadline } });
       } else {
         marketing(workflowStart(p), item);
       }
@@ -143,7 +139,11 @@ function apply(previous, c, operator, now = Date.now()) {
     const referenceCode = meta?.referenceCode || `WF-${year}-${refSeq}`;
     const wfType = meta?.workflowType;
     const depts = (meta?.selectedReviewDepts?.length ? meta.selectedReviewDepts : c.owners ?? []).filter((o) => departments.includes(o));
-    const isParallelProof = !!wfType && (wfType !== "artwork" || meta?.designFirst !== true && (!!c.file || !!meta?.attachmentLink));
+    const waitingForSupplier = !!wfType && wfType !== "artwork" && meta?.subStatus === "awaiting_supplier_upload";
+    if (waitingForSupplier) {
+      requireValid(!c.file && !meta?.attachmentLink && !!value("supplier"), "Choose a supplier and leave the proof empty to wait for upload.");
+    }
+    const isParallelProof = !!wfType && !waitingForSupplier && (wfType !== "artwork" || meta?.designFirst !== true && (!!c.file || !!meta?.attachmentLink));
     const reviewAt = historical && isParallelProof && value("review") ? time("review", received) : historical ? received : now;
     if (isParallelProof) {
       requireValid(
@@ -170,18 +170,26 @@ function apply(previous, c, operator, now = Date.now()) {
         "Invalid workflow attachments"
       );
     }
-    const isNewArtwork = wfType === "artwork" && meta?.artworkSubtype === "New";
+    const isArtwork = wfType === "artwork";
+    const isNewArtwork = isArtwork && meta?.artworkSubtype === "New";
+    const isRevisionProof = wfType === "digital_proof" && meta?.proofSubtype === "Revision";
+    if (isRevisionProof) {
+      requireValid(
+        c.file || meta?.attachmentLink,
+        "Attach the revised Digital Proof or provide an HTTPS link."
+      );
+    }
     const rawSupplier = value("supplier");
     requireValid(
-      isNewArtwork || !isInternalDesignName(rawSupplier),
+      isArtwork || !isInternalDesignName(rawSupplier),
       "Design \xB7 Nazir Abbas is an internal stage owner, not an external supplier."
     );
     const rawIntended = (value("intendedSupplier") || meta?.intendedSupplier || "").trim().slice(0, 200);
     const intendedSupplier = rawIntended && !isInternalDesignName(rawIntended) ? rawIntended : void 0;
-    const assignedSupplier = isNewArtwork ? "" : rawSupplier;
-    const mergedApprovers = meta?.assignedApprovers || isNewArtwork ? {
+    const assignedSupplier = isArtwork && isInternalDesignName(rawSupplier) ? "" : rawSupplier;
+    const mergedApprovers = meta?.assignedApprovers || isArtwork ? {
       ...meta?.assignedApprovers || {},
-      ...wfType === "artwork" ? {
+      ...isArtwork ? {
         Design: meta?.assignedApprovers?.Design || {
           userId: "usr_des_nazir",
           userName: "Nazir Abbas",
@@ -190,6 +198,7 @@ function apply(previous, c, operator, now = Date.now()) {
       } : {}
     } : void 0;
     const sharedFileId = wfType && c.file ? crypto.randomUUID() : void 0;
+    const cleanRemarks = (typeof meta?.remarks === "string" ? meta.remarks.trim() : "") || value("remarks") || void 0;
     const p2 = {
       id,
       title: required("title"),
@@ -231,7 +240,8 @@ function apply(previous, c, operator, now = Date.now()) {
           workflowType: wfType,
           artworkSubtype: meta?.artworkSubtype,
           proofSubtype: meta?.proofSubtype,
-          intendedSupplier: wfType === "artwork" ? intendedSupplier : void 0,
+          previousId: meta?.previousId,
+          intendedSupplier: isNewArtwork ? intendedSupplier : void 0,
           sharedFrom: meta?.sharedFrom,
           priority,
           packSize: meta?.packSize || value("packSize") || void 0,
@@ -240,7 +250,7 @@ function apply(previous, c, operator, now = Date.now()) {
           stageVersion: meta?.stageVersion || "v.1",
           productCategory: meta?.productCategory || value("productCategory") || void 0,
           artworkChannel: meta?.artworkChannel || category,
-          subStatus: isParallelProof ? "in_parallel_review" : "awaiting_design_upload",
+          subStatus: isParallelProof ? "in_parallel_review" : waitingForSupplier ? "awaiting_supplier_upload" : "awaiting_design_upload",
           referenceCode,
           selectedReviewDepts: depts,
           assignedApprovers: mergedApprovers,
@@ -251,25 +261,56 @@ function apply(previous, c, operator, now = Date.now()) {
           attachmentId: sharedFileId,
           attachmentFileName: meta?.attachmentFileName,
           attachmentLink: meta?.attachmentLink,
-          remarks: meta?.remarks || value("remarks") || void 0,
+          remarks: cleanRemarks,
           initiator: operator
         }
       } : {}
     };
-    log(p2, "Procurement request received", p2.received);
-    log(
-      p2,
-      wfType ? `Project registered \xB7 ${referenceCode}` : "Project registered"
-    );
-    if (p2.sku) log(p2, `SKU registered \xB7 ${p2.sku}`);
-    if (wfType === "artwork" && !isParallelProof) {
-      const designer = meta?.assignedApprovers?.Design?.userName || "Nazir Abbas";
-      log(p2, `Routed to Design Studio \xB7 ${designer}`);
-    } else if (isParallelProof) {
-      log(p2, `Review requested \xB7 ${depts.join(", ")}`, reviewAt, 0, 1);
+    if (wfType === "digital_proof") {
+      log(
+        p2,
+        p2.supplier ? `Supplier shared the digital proof \xB7 ${p2.supplier}` : "Supplier shared the digital proof",
+        p2.received
+      );
+      log(p2, "Procurement shared with marketing for review", p2.received);
+      log(
+        p2,
+        isParallelProof ? `Marketing requested review \xB7 ${depts.join(", ")}` : "Marketing requested review",
+        p2.received,
+        0,
+        isParallelProof ? 1 : void 0
+      );
+    } else if (wfType === "artwork") {
+      log(p2, "Marketing initiated", p2.received);
+      log(p2, `Project registered \xB7 ${referenceCode}`, p2.received);
+      if (p2.sku) log(p2, `SKU registered \xB7 ${p2.sku}`, p2.received);
+      if (!isParallelProof) {
+        const designer = meta?.assignedApprovers?.Design?.userName || "Nazir Abbas";
+        log(p2, `Routed to Design Studio \xB7 ${designer}`, p2.received);
+      } else {
+        log(
+          p2,
+          `Marketing requested review \xB7 ${depts.join(", ")}`,
+          reviewAt,
+          0,
+          1
+        );
+      }
+    } else {
+      log(p2, "Procurement request received", p2.received);
+      log(
+        p2,
+        wfType ? `Project registered \xB7 ${referenceCode}` : "Project registered"
+      );
+      if (p2.sku) log(p2, `SKU registered \xB7 ${p2.sku}`);
+      if (waitingForSupplier) {
+        log(p2, "Proof requested \xB7 " + p2.supplier, received);
+      } else if (isParallelProof) {
+        log(p2, `Review requested \xB7 ${depts.join(", ")}`, reviewAt, 0, 1);
+      }
     }
     if (p2.workflow?.remarks) {
-      log(p2, `Briefing \xB7 ${p2.workflow.remarks}`);
+      log(p2, `Briefing \xB7 ${p2.workflow.remarks}`, p2.received);
     }
     return p2;
   }
@@ -378,7 +419,14 @@ function apply(previous, c, operator, now = Date.now()) {
     const proof = {
       at,
       type: proofType,
-      gates: owners.map((owner) => ({ owner, start, due, status: "Pending" }))
+      gates: owners.map((owner) => ({
+        owner,
+        start,
+        due,
+        status: "Pending",
+        reviewer: p.workflow?.assignedApprovers?.[owner]?.userName
+      })),
+      ...p.workflow?.sharedFrom ? { artworkVersion: p.workflow.sharedFrom.artworkVersion } : {}
     };
     if (c.file) {
       proof.file = crypto.randomUUID();
@@ -388,16 +436,27 @@ function apply(previous, c, operator, now = Date.now()) {
     if (!v && !c.file && f.reuse === "on") {
       requireValid(p.workflow?.attachmentId, "No captured file available.");
       proof.file = p.workflow.attachmentId;
-      proof.image = /\.(jpe?g|png|webp)$/i.test(
+      proof.image = /\.(jpe?g|png)$/i.test(
         p.workflow.attachmentFileName || ""
       );
     }
+    const rawUploadLink = typeof c.meta?.attachmentLink === "string" ? c.meta.attachmentLink.trim() : value("link");
+    if (rawUploadLink) {
+      requireValid(
+        URL.canParse(rawUploadLink) && new URL(rawUploadLink).protocol === "https:",
+        "Enter a valid HTTPS link."
+      );
+    }
     item.versions.push(proof);
-    if (p.workflow) p.workflow.subStatus = "in_parallel_review";
+    if (p.workflow) {
+      p.workflow.subStatus = "in_parallel_review";
+      p.workflow.selectedReviewDepts = [...owners];
+      if (rawUploadLink) p.workflow.attachmentLink = rawUploadLink;
+    }
     log(
       p,
       (v ? "Revision" : "Proof") + (c.file ? " uploaded" : " registered"),
-      now,
+      at,
       idx,
       item.versions.length
     );
@@ -764,7 +823,9 @@ function catalog(records, projects) {
         });
       }
       allVersions.sort((a, b) => b.at - a.at || b.versionNumber - a.versionNumber);
-      const primary = uniqueArtSubs.find((a) => !a.p.supplier.trim()) || uniqueArtSubs[0];
+      const primary = uniqueArtSubs.find(
+        (a) => !a.p.supplier.trim() && (Boolean(a.p.workflow?.nextStages?.length) || a.p.workflow?.artworkSubtype !== "Modify")
+      ) || uniqueArtSubs.find((a) => !a.p.supplier.trim()) || uniqueArtSubs[0];
       const intendedSupplier = uniqueArtSubs.map((a) => a.p.workflow?.intendedSupplier).find(Boolean);
       const latestVersion = Math.max(1, ...allVersions.map((v) => v.versionNumber));
       const latestSignedVersion = Math.max(
@@ -951,6 +1012,7 @@ function sampleLibrary(now) {
       const active = j === 1 && i % 2 === 0 || i % 7 === 2;
       const count2 = active ? 2 + i % 3 : 4;
       for (let k = 0; k < count2; k++) {
+        if (k === 0 && j > 0) continue;
         const open = active && k === count2 - 1;
         const declined = open && i % 7 === 2;
         const at = end - (i % 90 + (count2 - 1 - k) * 5 + (j ? 1 : 2)) * day;
@@ -981,7 +1043,7 @@ function sampleLibrary(now) {
           brand,
           title,
           sku,
-          supplier,
+          supplier: k === 0 ? "" : supplier,
           registered,
           deadline: at + 2 * day,
           urgent: false,
@@ -1186,7 +1248,7 @@ function advance(previous, c, operator, now = Date.now()) {
     );
   }
   requireValid(
-    c.file || c.meta?.attachmentLink,
+    c.file || c.meta?.attachmentLink || c.meta?.subStatus === "awaiting_supplier_upload",
     "Attach the new proof or provide an HTTPS link."
   );
   const parent = previous.closed ? structuredClone(previous) : apply(
@@ -1235,6 +1297,7 @@ function advance(previous, c, operator, now = Date.now()) {
       },
       meta: {
         workflowType: next.type,
+        subStatus: c.meta?.subStatus,
         historical: c.meta?.historical === true,
         stageVersion: c.meta?.stageVersion || (w.workflowType === "artwork" ? "v." + artworkVersion : "v." + maxVersion),
         sharedFrom,

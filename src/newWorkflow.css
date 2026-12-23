@@ -1209,6 +1209,7 @@
 
 .nw-btn-primary:hover:not(:disabled) {
   opacity: 0.92;
+  color: var(--on);
 }
 
 .nw-btn-primary:disabled {
@@ -1406,5 +1407,91 @@
   .nw-progress-fill,
   .nw-disclosure summary svg {
     transition: none;
+  }
+}
+
+/* Previous Master Artwork & Linked Library Reference Previews */
+.nw-artwork-preview-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--tile);
+}
+
+.nw-artwork-preview-media {
+  width: 112px;
+  flex-shrink: 0;
+}
+
+.nw-artwork-preview-media .art {
+  width: 112px;
+  height: 112px;
+  border-radius: 10px;
+}
+
+.nw-artwork-preview-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+
+.nw-artwork-preview-meta strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.nw-artwork-preview-meta small {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.nw-batch-preview-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nw-ref-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nw-ref-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--tile);
+}
+
+.nw-ref-thumb {
+  width: 52px;
+  flex-shrink: 0;
+}
+
+.nw-ref-thumb .art {
+  width: 52px;
+  height: 52px;
+  border-radius: 8px;
+}
+
+@media (max-width: 600px) {
+  .nw-artwork-preview-card {
+    flex-direction: column;
+  }
+  .nw-artwork-preview-media,
+  .nw-artwork-preview-media .art {
+    width: 100%;
+    max-width: 200px;
   }
 }

@@ -1,13 +1,7 @@
 export const mediaTypes = [
   'image/jpeg',
   'image/png',
-  'image/webp',
   'application/pdf',
-  'video/mp4',
-  'video/webm',
-  'audio/mpeg',
-  'audio/wav',
-  'audio/webm',
 ]
 export const categories = ['Labels', 'Branding', 'POSM', 'Misc'] as const
 export const departments = [
@@ -374,21 +368,31 @@ export function apply(
         'Invalid workflow attachments',
       )
     }
-    const isNewArtwork = wfType === 'artwork' && meta?.artworkSubtype === 'New'
+    const isArtwork = wfType === 'artwork'
+    const isNewArtwork = isArtwork && meta?.artworkSubtype === 'New'
+    const isRevisionProof =
+      wfType === 'digital_proof' && meta?.proofSubtype === 'Revision'
+    if (isRevisionProof) {
+      requireValid(
+        c.file || meta?.attachmentLink,
+        'Attach the revised Digital Proof or provide an HTTPS link.',
+      )
+    }
     const rawSupplier = value('supplier')
     requireValid(
-      isNewArtwork || !isInternalDesignName(rawSupplier),
+      isArtwork || !isInternalDesignName(rawSupplier),
       'Design · Nazir Abbas is an internal stage owner, not an external supplier.',
     )
     const rawIntended = (value('intendedSupplier') || meta?.intendedSupplier || '').trim().slice(0, 200)
     const intendedSupplier =
       rawIntended && !isInternalDesignName(rawIntended) ? rawIntended : undefined
-    const assignedSupplier = isNewArtwork ? '' : rawSupplier
+    const assignedSupplier =
+      isArtwork && isInternalDesignName(rawSupplier) ? '' : rawSupplier
     const mergedApprovers: Partial<Record<Owner, ApproverInfo>> | undefined =
-      meta?.assignedApprovers || isNewArtwork
+      meta?.assignedApprovers || isArtwork
         ? {
             ...(meta?.assignedApprovers || {}),
-            ...(wfType === 'artwork'
+            ...(isArtwork
               ? {
                   Design: meta?.assignedApprovers?.Design || {
                     userId: 'usr_des_nazir',
@@ -400,6 +404,10 @@ export function apply(
           }
         : undefined
     const sharedFileId = wfType && c.file ? crypto.randomUUID() : undefined
+    const cleanRemarks =
+      (typeof meta?.remarks === 'string' ? meta.remarks.trim() : '') ||
+      value('remarks') ||
+      undefined
     const p: Project = {
       id,
       title: required('title'),
@@ -450,7 +458,8 @@ export function apply(
               workflowType: wfType,
               artworkSubtype: meta?.artworkSubtype,
               proofSubtype: meta?.proofSubtype,
-              intendedSupplier: wfType === 'artwork' ? intendedSupplier : undefined,
+              previousId: meta?.previousId,
+              intendedSupplier: isNewArtwork ? intendedSupplier : undefined,
               sharedFrom: meta?.sharedFrom,
               priority,
               packSize: meta?.packSize || value('packSize') || undefined,
@@ -473,29 +482,62 @@ export function apply(
               attachmentId: sharedFileId,
               attachmentFileName: meta?.attachmentFileName,
               attachmentLink: meta?.attachmentLink,
-              remarks: meta?.remarks || value('remarks') || undefined,
+              remarks: cleanRemarks,
               initiator: operator,
             },
           }
         : {}),
     }
-    log(p, 'Procurement request received', p.received)
-    log(
-      p,
-      wfType ? `Project registered · ${referenceCode}` : 'Project registered',
-    )
-    if (p.sku) log(p, `SKU registered · ${p.sku}`)
-    if (wfType === 'artwork' && !isParallelProof) {
-      const designer =
-        meta?.assignedApprovers?.Design?.userName || 'Nazir Abbas'
-      log(p, `Routed to Design Studio · ${designer}`)
-    } else if (waitingForSupplier) {
-      log(p, 'Proof requested · ' + p.supplier, received)
-    } else if (isParallelProof) {
-      log(p, `Review requested · ${depts.join(', ')}`, reviewAt, 0, 1)
+    if (wfType === 'digital_proof') {
+      log(
+        p,
+        p.supplier
+          ? `Supplier shared the digital proof · ${p.supplier}`
+          : 'Supplier shared the digital proof',
+        p.received,
+      )
+      log(p, 'Procurement shared with marketing for review', p.received)
+      log(
+        p,
+        isParallelProof
+          ? `Marketing requested review · ${depts.join(', ')}`
+          : 'Marketing requested review',
+        p.received,
+        0,
+        isParallelProof ? 1 : undefined,
+      )
+    } else if (wfType === 'artwork') {
+      log(p, 'Marketing initiated', p.received)
+      log(p, `Project registered · ${referenceCode}`, p.received)
+      if (p.sku) log(p, `SKU registered · ${p.sku}`, p.received)
+      if (!isParallelProof) {
+        const designer =
+          meta?.assignedApprovers?.Design?.userName || 'Nazir Abbas'
+        log(p, `Routed to Design Studio · ${designer}`, p.received)
+      } else {
+        log(
+          p,
+          `Marketing requested review · ${depts.join(', ')}`,
+          reviewAt,
+          0,
+          1,
+        )
+      }
+    } else {
+      log(p, 'Procurement request received', p.received)
+      log(
+        p,
+        wfType ? `Project registered · ${referenceCode}` : 'Project registered',
+      )
+      if (p.sku) log(p, `SKU registered · ${p.sku}`)
+      if (waitingForSupplier) {
+        log(p, 'Proof requested · ' + p.supplier, received)
+      } else if (isParallelProof) {
+        log(p, `Review requested · ${depts.join(', ')}`, reviewAt, 0, 1)
+      }
     }
     if (p.workflow?.remarks) {
-      log(p, `Briefing · ${p.workflow.remarks}`)
+      log(p, `Briefing · ${p.workflow.remarks}`, p.received)
     }
     return p
   }
@@ -664,14 +706,26 @@ export function apply(
     if (!v && !c.file && f.reuse === 'on') {
       requireValid(p.workflow?.attachmentId, 'No captured file available.')
       proof.file = p.workflow.attachmentId
-      proof.image = /\.(jpe?g|png|webp)$/i.test(
+      proof.image = /\.(jpe?g|png)$/i.test(
         p.workflow.attachmentFileName || '',
+      )
+    }
+    const rawUploadLink =
+      typeof c.meta?.attachmentLink === 'string'
+        ? c.meta.attachmentLink.trim()
+        : value('link')
+    if (rawUploadLink) {
+      requireValid(
+        URL.canParse(rawUploadLink) &&
+          new URL(rawUploadLink).protocol === 'https:',
+        'Enter a valid HTTPS link.',
       )
     }
     item.versions.push(proof)
     if (p.workflow) {
       p.workflow.subStatus = 'in_parallel_review'
       p.workflow.selectedReviewDepts = [...owners]
+      if (rawUploadLink) p.workflow.attachmentLink = rawUploadLink
     }
     log(
       p,

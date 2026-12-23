@@ -14,11 +14,9 @@ import {
   Check,
   ChevronDown,
   FileText,
-  Film,
   Layers,
   Link2,
   Lock,
-  Music,
   Package,
   Paperclip,
   Plus,
@@ -55,13 +53,21 @@ import {
 } from './domain'
 import { attachment } from './Forms'
 import {
+  formatVersionCode,
+  getDigitalProofRevisionOptions,
+  getPreviousVersionPreviews,
+  isApprovedStatus,
   key,
   officialCode,
+  resolveMasterArtworkSource,
+  resolveProofRevisionSource,
   types,
   type Directory,
   type ProductRow,
   type Start,
+  type WorkflowSourceMatch,
 } from './libraryData'
+import { Artwork } from './ProofViewer'
 import { date, dateInput } from './metrics'
 import {
   activeMatch,
@@ -97,6 +103,7 @@ const STEP_LABELS = [
 export type DraftState = {
   batch?: Batch
   productId?: string
+  previousId?: string
   productMode?: 'existing' | 'pending' | 'new'
   variant?: string
   packaging?: string
@@ -304,6 +311,7 @@ function formToEntry(form: DraftState, files: File[]): BatchEntry {
   return {
     id: crypto.randomUUID(),
     productId: isExisting ? form.productId : undefined,
+    previousId: form.previousId,
     mode,
     sku: mode === 'pending' ? '' : form.sku,
     title: form.title,
@@ -325,6 +333,7 @@ function formToEntry(form: DraftState, files: File[]): BatchEntry {
 function entryToFormFields(r: BatchEntry): Partial<DraftState> {
   return {
     productId: r.productId,
+    previousId: r.previousId,
     productMode: r.mode,
     sku: r.sku,
     title: r.title,
@@ -372,8 +381,14 @@ function recommendedVersionFor(
     .flatMap((j) => j.history)
   const maxSameStage = Math.max(
     0,
+    workflowType === 'artwork' && p.master ? p.master.latestVersion : 0,
     ...history.filter((h) => h.stage === stageIdx).map((h) => h.number),
   )
+  // Digital Proof numbering is strictly independent per SKU + supplier:
+  // a brand-new supplier always starts at V.01 regardless of Master Artwork version.
+  if (workflowType === 'digital_proof') {
+    return 'v.' + Math.max(1, maxSameStage + 1)
+  }
   const maxPrevApproved = Math.max(
     0,
     ...(p.journeys || [])
@@ -420,10 +435,6 @@ function AttachmentThumb({ file }: { file: File }) {
     <span className="nw-media-icon" aria-hidden="true">
       {file.type === 'application/pdf' ? (
         <FileText size={16} />
-      ) : file.type.startsWith('video/') ? (
-        <Film size={16} />
-      ) : file.type.startsWith('audio/') ? (
-        <Music size={16} />
       ) : (
         <Paperclip size={16} />
       )}
@@ -464,11 +475,10 @@ export function NewWorkflowPage({
   const [form, setForm] = useState<DraftState>(() => {
     const draft = loadDraft(now, draftKey)
     if (!start || draft.title || draft.sku || draft.batch) return draft
-    const startSupplier = isInternalDesignName(start.supplier) ? '' : start.supplier
     const fields = {
       ...productFields(start.product),
-      supplier: startSupplier,
-      intendedSupplier: startSupplier,
+      supplier: '',
+      intendedSupplier: '',
       deliverables: start.component || start.product.packaging,
     }
     return {
@@ -506,6 +516,8 @@ export function NewWorkflowPage({
   // Submission state
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [revisionVersionKey, setRevisionVersionKey] = useState('')
+  const [previewVersionKey, setPreviewVersionKey] = useState('')
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const skuInputRef = useRef<HTMLInputElement>(null)
@@ -514,10 +526,25 @@ export function NewWorkflowPage({
   const category = categoryForChannel(form.artworkChannel)
   const isLabels = category === 'Labels'
   const isBatch = isLabels && !!form.batch && form.batch.rows.length >= 2
-  const isNewArtwork = form.workflowType === 'artwork' && form.artworkSubtype === 'New'
-  const isModifyArtwork = form.workflowType === 'artwork' && form.artworkSubtype === 'Modify'
-  const requiresSupplier = form.workflowType !== 'artwork'
-  const effectiveSupplier = isNewArtwork ? '' : form.supplier.trim()
+  const isArtwork = form.workflowType === 'artwork'
+  const isNewArtwork = isArtwork && form.artworkSubtype === 'New'
+  const isModifyArtwork = isArtwork && form.artworkSubtype === 'Modify'
+  const isDigitalProof = form.workflowType === 'digital_proof'
+  const isNewDigitalProof = isDigitalProof && form.proofSubtype === 'New'
+  const isRevisionProof = isDigitalProof && form.proofSubtype === 'Revision'
+  const requiresSupplier = !isArtwork
+  const effectiveSupplier = isArtwork ? '' : form.supplier.trim()
+  const stepLabels = [
+    STEP_LABELS[0],
+    STEP_LABELS[1],
+    isArtwork ? 'Owner & Timing' : STEP_LABELS[2],
+    isNewArtwork
+      ? 'Brief'
+      : isModifyArtwork
+        ? 'Preview & Brief'
+        : STEP_LABELS[3],
+    STEP_LABELS[4],
+  ] as const
 
   const hasSingleSelection =
     isLabels &&
@@ -598,33 +625,43 @@ export function NewWorkflowPage({
     [directory.products, projects],
   )
 
+  const eligibleProducts = useMemo(() => {
+    if (isModifyArtwork) {
+      return directory.products.filter((p) => Boolean(resolveMasterArtworkSource(p)))
+    }
+    if (isRevisionProof) {
+      return directory.products.filter((p) => Boolean(resolveProofRevisionSource(p)))
+    }
+    return directory.products
+  }, [directory.products, isModifyArtwork, isRevisionProof])
+
   const catalogBrands = useMemo(
     () =>
-      [...new Set(directory.products.map((p) => p.brand).filter(Boolean))].sort(
+      [...new Set(eligibleProducts.map((p) => p.brand).filter(Boolean))].sort(
         (a, b) => a.localeCompare(b),
       ),
-    [directory.products],
+    [eligibleProducts],
   )
 
   const catalogCategories = useMemo(() => {
     const scope = filterBrand
-      ? directory.products.filter((p) => p.brand === filterBrand)
-      : directory.products
+      ? eligibleProducts.filter((p) => p.brand === filterBrand)
+      : eligibleProducts
     return [...new Set(scope.map((p) => p.category).filter(Boolean))].sort(
       (a, b) => a.localeCompare(b),
     )
-  }, [directory.products, filterBrand])
+  }, [eligibleProducts, filterBrand])
 
   const browsedProducts = useMemo(() => {
     if (!browseOpen) return []
-    return directory.products
+    return eligibleProducts
       .filter(
         (p) =>
           (!filterBrand || p.brand === filterBrand) &&
           (!filterCategory || p.category === filterCategory),
       )
       .slice(0, 40)
-  }, [browseOpen, directory.products, filterBrand, filterCategory])
+  }, [browseOpen, eligibleProducts, filterBrand, filterCategory])
 
   const knownCompanies = useMemo(
     () =>
@@ -648,19 +685,26 @@ export function NewWorkflowPage({
   // Live smart lookup suggestions (Unicode + compact SKU aware)
   const lookupResults = useMemo(() => {
     const q = lookup.trim()
-    if (!q) return { exact: undefined as ProductRow | undefined, matches: [] as ProductRow[] }
+    if (!q) {
+      return {
+        exact: undefined as ProductRow | undefined,
+        matches: [] as ProductRow[],
+        skippedIneligible: 0,
+      }
+    }
     const normQ = key(q)
     const compactQ = normQ.replace(/[^\p{L}\p{N}]/gu, '')
-    const exact = directory.products.find((p) => {
-      if (!p.sku) return false
-      const pNorm = key(p.sku)
-      const pCompact = pNorm.replace(/[^\p{L}\p{N}]/gu, '')
-      return pNorm === normQ || (compactQ.length >= 3 && pCompact === compactQ)
-    })
+    const findExact = (pool: ProductRow[]) =>
+      pool.find((p) => {
+        if (!p.sku) return false
+        const pNorm = key(p.sku)
+        const pCompact = pNorm.replace(/[^\p{L}\p{N}]/gu, '')
+        return pNorm === normQ || (compactQ.length >= 3 && pCompact === compactQ)
+      })
     const tokens = normQ.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
-    const partial = directory.products
-      .filter((p) => {
-        if (exact && p.id === exact.id) return false
+    const filterMatches = (pool: ProductRow[], exactItem?: ProductRow) =>
+      pool.filter((p) => {
+        if (exactItem && p.id === exactItem.id) return false
         const hay = key(
           [p.sku, p.title, p.brand, p.pack, p.company, productLabel(p)].join(' '),
         )
@@ -670,9 +714,34 @@ export function NewWorkflowPage({
           (compactQ.length >= 3 && compactHay.includes(compactQ))
         )
       })
-      .slice(0, exact ? 5 : 6)
-    return { exact, matches: exact ? [exact, ...partial] : partial }
-  }, [directory.products, lookup])
+
+    if (isRevisionProof || isModifyArtwork) {
+      const exactEligible = findExact(eligibleProducts)
+      const eligiblePartial = filterMatches(eligibleProducts, exactEligible).slice(
+        0,
+        exactEligible ? 5 : 6,
+      )
+      const eligibleMatches = exactEligible
+        ? [exactEligible, ...eligiblePartial]
+        : eligiblePartial
+      const allExact = findExact(directory.products)
+      const allMatches = filterMatches(directory.products, allExact)
+      const totalCatalogMatches = (allExact ? 1 : 0) + allMatches.length
+      return {
+        exact: exactEligible,
+        matches: eligibleMatches,
+        skippedIneligible: Math.max(0, totalCatalogMatches - eligibleMatches.length),
+      }
+    }
+
+    const exact = findExact(directory.products)
+    const partial = filterMatches(directory.products, exact).slice(0, exact ? 5 : 6)
+    return {
+      exact,
+      matches: exact ? [exact, ...partial] : partial,
+      skippedIneligible: 0,
+    }
+  }, [directory.products, eligibleProducts, isModifyArtwork, isRevisionProof, lookup])
 
   // Inline fuzzy suggestions for new/pending item form (prevents silent duplicates)
   const newItemCandidates = useMemo(() => {
@@ -702,13 +771,185 @@ export function NewWorkflowPage({
     return inspectBatch(syncedBatch, directory, projects, media)
   }, [directory, media, projects, syncedBatch])
 
-  const hasArtwork =
-    form.workflowType === 'artwork' &&
-    !!(media.length || form.attachmentLink.trim())
-  const awaitingSupplier = isLabels && form.workflowType !== 'artwork' &&
-    !media.length && !form.attachmentLink.trim()
-  const awaitingDesign =
-    form.workflowType === 'artwork' && (!hasArtwork || !!form.designFirst)
+  const revisionSupplierOptions = useMemo(
+    () =>
+      isRevisionProof && !isBatch && matched
+        ? getDigitalProofRevisionOptions(matched)
+        : [],
+    [isBatch, isRevisionProof, matched],
+  )
+
+  const batchRevisionSuppliers = useMemo(() => {
+    if (!isRevisionProof || !isBatch) return []
+    const sets = selectedEntries.map((ent) => {
+      const prod = directory.products.find((p) =>
+        ent.productId
+          ? p.productId === ent.productId
+          : !!ent.sku && key(p.sku) === key(ent.sku),
+      )
+      return getDigitalProofRevisionOptions(prod).map((o) => o.supplier)
+    })
+    if (!sets.length) return []
+    const inter = sets[0].filter((sup) =>
+      sets.slice(1).every((list) => list.some((s) => key(s) === key(sup))),
+    )
+    const pool = inter.length ? inter : [...new Set(sets.flat())]
+    return pool.sort((a, b) => a.localeCompare(b))
+  }, [directory.products, isBatch, isRevisionProof, selectedEntries])
+
+  const activeRevisionSupplierOpt = useMemo(() => {
+    if (!revisionSupplierOptions.length) return undefined
+    return (
+      revisionSupplierOptions.find(
+        (opt) => key(opt.supplier) === key(form.supplier),
+      ) || revisionSupplierOptions[0]
+    )
+  }, [form.supplier, revisionSupplierOptions])
+
+  const activeRevisionVersions = useMemo(() => {
+    if (!isRevisionProof || isBatch || !matched || !activeRevisionSupplierOpt) {
+      return []
+    }
+    return getPreviousVersionPreviews(
+      matched,
+      'revision_proof',
+      activeRevisionSupplierOpt.supplier,
+    ).filter((v) => v.kind === 'digital_proof')
+  }, [activeRevisionSupplierOpt, isBatch, isRevisionProof, matched])
+
+  const chosenRevisionVersion = useMemo(() => {
+    if (!activeRevisionVersions.length) return undefined
+    if (revisionVersionKey) {
+      const found = activeRevisionVersions.find(
+        (v) => `${v.project.id}:${v.versionNumber}` === revisionVersionKey,
+      )
+      if (found) return found
+    }
+    return activeRevisionVersions[0]
+  }, [activeRevisionVersions, revisionVersionKey])
+
+  useEffect(() => {
+    if (!isRevisionProof || isBatch || !revisionSupplierOptions.length) return
+    const matchedOpt = revisionSupplierOptions.find(
+      (o) => key(o.supplier) === key(form.supplier),
+    )
+    if (!matchedOpt) {
+      const first = revisionSupplierOptions[0]
+      const preferred =
+        first.versions.find((v) => isApprovedStatus(v.status)) ||
+        first.versions[0]
+      setCustomSupplierMode(false)
+      setForm((prev) => ({
+        ...prev,
+        supplier: first.supplier,
+        previousId: preferred?.project.id,
+      }))
+      setRevisionVersionKey(
+        preferred ? `${preferred.project.id}:${preferred.versionNumber}` : '',
+      )
+    }
+  }, [form.supplier, isBatch, isRevisionProof, revisionSupplierOptions])
+
+  const step4PreviousVersions = useMemo(() => {
+    if (isBatch || !matched) return []
+    if (isModifyArtwork) {
+      return getPreviousVersionPreviews(matched, 'modify_artwork')
+    }
+    if (isRevisionProof) {
+      return getPreviousVersionPreviews(
+        matched,
+        'revision_proof',
+        activeRevisionSupplierOpt?.supplier,
+      )
+    }
+    if (isNewDigitalProof) {
+      return getPreviousVersionPreviews(
+        matched,
+        'new_proof',
+        effectiveSupplier || undefined,
+      )
+    }
+    return []
+  }, [
+    activeRevisionSupplierOpt?.supplier,
+    effectiveSupplier,
+    isBatch,
+    isModifyArtwork,
+    isNewDigitalProof,
+    isRevisionProof,
+    matched,
+  ])
+
+  const selectedPreviewSource = useMemo(() => {
+    if (!step4PreviousVersions.length) return undefined
+    if (isRevisionProof) {
+      if (previewVersionKey) {
+        const previewHit = step4PreviousVersions.find(
+          (v) => `${v.project.id}:${v.versionNumber}` === previewVersionKey,
+        )
+        if (previewHit) return previewHit
+      }
+      return chosenRevisionVersion || step4PreviousVersions[0]
+    }
+    if (previewVersionKey) {
+      const hit = step4PreviousVersions.find(
+        (v) => `${v.project.id}:${v.versionNumber}` === previewVersionKey,
+      )
+      if (hit) return hit
+    }
+    return step4PreviousVersions[0]
+  }, [
+    chosenRevisionVersion,
+    isRevisionProof,
+    previewVersionKey,
+    step4PreviousVersions,
+  ])
+
+  const selectedSources = useMemo(() => {
+    return selectedEntries.map((entry) => {
+      const prod = directory.products.find((p) =>
+        entry.productId
+          ? p.productId === entry.productId
+          : !!entry.sku && key(p.sku) === key(entry.sku),
+      )
+      const source: WorkflowSourceMatch | undefined = isModifyArtwork
+        ? !isBatch && selectedPreviewSource
+          ? selectedPreviewSource
+          : resolveMasterArtworkSource(prod)
+          : isRevisionProof
+            ? !isBatch && selectedPreviewSource
+              ? selectedPreviewSource
+              : !isBatch && chosenRevisionVersion
+                ? chosenRevisionVersion
+                : resolveProofRevisionSource(
+                    prod,
+                    entry.override.supplier || form.supplier || undefined,
+                    entry.previousId,
+                  )
+            : isNewDigitalProof && !isBatch
+              ? selectedPreviewSource
+              : undefined
+      return { entry, prod, source }
+    })
+  }, [
+    chosenRevisionVersion,
+    directory.products,
+    form.supplier,
+    isBatch,
+    isModifyArtwork,
+    isNewDigitalProof,
+    isRevisionProof,
+    selectedEntries,
+    selectedPreviewSource,
+  ])
+
+  const awaitingSupplier =
+    isLabels &&
+    !isArtwork &&
+    !isRevisionProof &&
+    !media.length &&
+    !form.attachmentLink.trim()
+  const awaitingDesign = isArtwork
 
   const conflict = useMemo(() => {
     if (!isLabels || isBatch || !matched) return undefined
@@ -792,7 +1033,7 @@ export function NewWorkflowPage({
 
   useEffect(() => {
     if (
-      !isNewArtwork &&
+      !isArtwork &&
       form.supplier &&
       !isInternalDesignName(form.supplier) &&
       !selectedSupplierObj &&
@@ -800,7 +1041,52 @@ export function NewWorkflowPage({
     ) {
       setCustomSupplierMode(true)
     }
-  }, [form.supplier, isNewArtwork, selectedSupplierObj, sortedSuppliers.length])
+  }, [form.supplier, isArtwork, selectedSupplierObj, sortedSuppliers.length])
+
+  function applyWorkflowMode(
+    nextType: WorkflowType,
+    nextArtSub: 'New' | 'Modify' = form.artworkSubtype,
+    nextProofSub: 'New' | 'Revision' = form.proofSubtype,
+  ) {
+    setError('')
+    setSkuNotice('')
+    setFileError('')
+    const becomingArtwork = nextType === 'artwork'
+    if (becomingArtwork) {
+      setMedia([])
+      setCustomSupplierMode(false)
+      setCustomSupplierNote('')
+    }
+    if (
+      (becomingArtwork && nextArtSub === 'Modify') ||
+      (nextType === 'digital_proof' && nextProofSub === 'Revision')
+    ) {
+      setCreateMode('none')
+    }
+    setForm((prev) => {
+      const next: DraftState = {
+        ...prev,
+        workflowType: nextType,
+        artworkSubtype: nextArtSub,
+        proofSubtype: nextProofSub,
+        supplier: becomingArtwork ? '' : prev.supplier,
+        intendedSupplier: becomingArtwork ? '' : prev.intendedSupplier,
+        attachmentLink: becomingArtwork ? '' : prev.attachmentLink,
+        designFirst: becomingArtwork ? true : false,
+        touched: [...new Set([...prev.touched, 'workflowType'])],
+      }
+      if (prev.batch) {
+        next.batch = {
+          ...prev.batch,
+          rows: becomingArtwork
+            ? prev.batch.rows.map((r) => ({ ...r, files: [], link: '', design: true }))
+            : prev.batch.rows,
+          shared: sharedFromForm(next),
+        }
+      }
+      return next
+    })
+  }
 
   function updateField<K extends keyof DraftState>(
     field: K,
@@ -855,24 +1141,34 @@ export function NewWorkflowPage({
     setForm((prev) => {
       const shared = sharedFromForm(prev)
       if (selectedEntries.length === 0) {
-        const prodSup = nextEntry.productId
+        const matchedProd = nextEntry.productId
           ? directory.products.find((p) => p.productId === nextEntry.productId)
-              ?.supplier || ''
-          : ''
-        const cleanProdSup = isInternalDesignName(prodSup) ? '' : prodSup
-        const nextSupplier =
-          !prev.touched.includes('supplier') && cleanProdSup
-            ? cleanProdSup
-            : prev.supplier
-        const nextIntended =
-          !prev.touched.includes('intendedSupplier') && cleanProdSup
-            ? cleanProdSup
-            : prev.intendedSupplier
+          : undefined
+        const revSrc = isRevisionProof
+          ? resolveProofRevisionSource(matchedProd)
+          : undefined
+        const masterSrc = isModifyArtwork
+          ? resolveMasterArtworkSource(matchedProd)
+          : undefined
+        const cleanProdSup = revSrc?.supplier
+          ? revSrc.supplier
+          : matchedProd?.supplier && !isInternalDesignName(matchedProd.supplier)
+            ? matchedProd.supplier
+            : ''
+        const nextSupplier = isArtwork
+          ? ''
+          : revSrc?.supplier
+            ? revSrc.supplier
+            : !prev.touched.includes('supplier') && cleanProdSup
+              ? cleanProdSup
+              : prev.supplier
         return {
           ...prev,
           ...entryToFormFields(nextEntry),
+          previousId:
+            nextEntry.previousId || revSrc?.project.id || masterSrc?.project.id,
           supplier: nextSupplier,
-          intendedSupplier: nextIntended,
+          intendedSupplier: '',
           batch: undefined,
           stageVersion: 'v.1',
           touched: [
@@ -1006,7 +1302,28 @@ export function NewWorkflowPage({
   }
 
   function selectCatalogProduct(p: ProductRow) {
+    if (isModifyArtwork && !resolveMasterArtworkSource(p)) {
+      setSkuNotice('Modify Artwork is blocked because this SKU has no Master Artwork in Library.')
+      return
+    }
+    if (isRevisionProof && !resolveProofRevisionSource(p)) {
+      setSkuNotice('Revision Digital Proof requires a SKU with an existing Digital Proof in the Library.')
+      return
+    }
+    const masterSrc = isModifyArtwork ? resolveMasterArtworkSource(p) : undefined
+    const revSrc = isRevisionProof ? resolveProofRevisionSource(p) : undefined
     const entry = makeBatchEntry(p)
+    entry.previousId = masterSrc?.project.id || revSrc?.project.id
+    if (revSrc && selectedEntries.length === 0) {
+      setCustomSupplierMode(false)
+      setRevisionVersionKey(`${revSrc.project.id}:${revSrc.versionNumber}`)
+    }
+    if (selectedEntries.length === 0) {
+      setPreviewVersionKey('')
+    }
+    if (revSrc?.supplier && isBatch && form.supplier && key(revSrc.supplier) !== key(form.supplier)) {
+      entry.override = { ...entry.override, supplier: revSrc.supplier }
+    }
     const ok = addEntryToSelection(entry)
     if (ok) {
       setLookup('')
@@ -1182,7 +1499,7 @@ export function NewWorkflowPage({
       next.reduce((n, f) => n + f.size, 0) > 8 * 1024 * 1024 ||
       next.some((f) => !f.size || !mediaTypes.includes(f.type))
     ) {
-      setFileError('Attach up to 10 supported files (PDF, images, video, audio), 8 MB total.')
+      setFileError('Attach up to 10 supported files (PNG, JPG or PDF), 8 MB total.')
       return
     }
     setFileError('')
@@ -1273,7 +1590,23 @@ export function NewWorkflowPage({
     if (index === 1) {
       if (isLabels) {
         if (selectedEntries.length === 0) {
-          return 'Select at least one SKU from Library, or add a new / pending item.'
+          return isModifyArtwork
+            ? 'Select at least one SKU that already has a Master Artwork in the Library.'
+            : isRevisionProof
+              ? 'Select at least one SKU with an existing Digital Proof in the Library.'
+              : 'Select at least one SKU from Library, or add a new / pending item.'
+        }
+        if (isModifyArtwork) {
+          const missingMaster = selectedSources.find((x) => !x.source)
+          if (missingMaster) {
+            return `"${missingMaster.entry.title || missingMaster.entry.sku}" has no Master Artwork in Library. Remove it or pick an SKU with existing Master Artwork.`
+          }
+        }
+        if (isRevisionProof) {
+          const missingProof = selectedSources.find((x) => !x.source)
+          if (missingProof) {
+            return `"${missingProof.entry.title || missingProof.entry.sku}" has no existing Digital Proof in Library.`
+          }
         }
         if (isBatch && form.batch) {
           for (const r of form.batch.rows) {
@@ -1313,7 +1646,7 @@ export function NewWorkflowPage({
       if (requiresSupplier && !form.supplier.trim()) {
         return 'Select or enter a printing supplier for this proof stage.'
       }
-      if (!isNewArtwork && isInternalDesignName(form.supplier)) {
+      if (!isArtwork && isInternalDesignName(form.supplier)) {
         return 'Design · Nazir Abbas is internal. Choose an external printing supplier.'
       }
       const received = Date.parse(form.receivedAt + '+03:00')
@@ -1339,6 +1672,12 @@ export function NewWorkflowPage({
       return ''
     }
     if (index === 3) {
+      if (isModifyArtwork && !form.remarks.trim()) {
+        return 'Enter a modification brief explaining the required artwork updates.'
+      }
+      if (isNewArtwork || isModifyArtwork) {
+        return ''
+      }
       if (isBatch && syncedBatch) {
         const check = inspectBatch(syncedBatch, directory, projects, media)
         if (check.unused.size > 0) {
@@ -1346,13 +1685,20 @@ export function NewWorkflowPage({
         }
         const rowMissingProof = check.rows.find((x) =>
           x.issue.some((msg) =>
-            ['Assign proof or routing', 'Check proof link'].includes(msg),
+            [
+              'Attach revised proof or HTTPS link',
+              'Assign proof or routing',
+              'Check proof link',
+            ].includes(msg),
           ),
         )
         if (rowMissingProof) {
-          return `Assign a file, valid https:// proof link, or Design-first routing for "${rowMissingProof.r.title || rowMissingProof.r.sku}".`
+          return `Attach a file or valid https:// proof link for "${rowMissingProof.r.title || rowMissingProof.r.sku}".`
         }
         return ''
+      }
+      if (isRevisionProof && !media.length && !form.attachmentLink.trim()) {
+        return 'Attach the revised Digital Proof file or provide a valid HTTPS link.'
       }
       if (!isValidHttpsUrl(form.attachmentLink)) {
         return 'External proof link must be a valid URL starting with https://.'
@@ -1368,7 +1714,7 @@ export function NewWorkflowPage({
       setError(msg)
       return
     }
-    move(Math.min(STEP_LABELS.length - 1, step + 1))
+    move(Math.min(stepLabels.length - 1, step + 1))
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -1417,7 +1763,7 @@ export function NewWorkflowPage({
       setError('Acknowledge the active workflow before launching.')
       return
     }
-    if (!awaitingDesign && form.selectedDepts.length === 0) {
+    if (form.selectedDepts.length === 0) {
       setError('Select at least one review department.')
       return
     }
@@ -1426,12 +1772,12 @@ export function NewWorkflowPage({
       return
     }
 
-    const file = media[0]
+    const file = isArtwork ? undefined : media[0]
     setBusy(true)
     try {
       const encoded = file ? await attachment(file) : {}
       const assignedApprovers: Partial<Record<Owner, ApproverInfo>> = {}
-      if (form.workflowType === 'artwork') {
+      if (isArtwork) {
         assignedApprovers.Design =
           form.approvers.Design || DEFAULT_APPROVERS.Design
       }
@@ -1444,10 +1790,20 @@ export function NewWorkflowPage({
           ? `${form.packSize.trim()} Artwork`
           : 'Master artwork')
       const remarksParts = [form.remarks.trim()]
-      if (customSupplierMode && customSupplierNote.trim()) {
+      if (!isArtwork && customSupplierMode && customSupplierNote.trim()) {
         remarksParts.push(`Supplier contact: ${customSupplierNote.trim()}`)
       }
       const finalRemarks = remarksParts.filter(Boolean).join('\n')
+      const singleSourceId =
+        isModifyArtwork
+          ? form.previousId || selectedSources[0]?.source?.project.id
+          : isRevisionProof
+            ? chosenRevisionVersion?.project.id ||
+              activeRevisionVersions[0]?.project.id ||
+              form.previousId
+            : isNewDigitalProof
+              ? selectedPreviewSource?.project.id
+              : undefined
 
       await save({
         kind: 'create',
@@ -1467,7 +1823,7 @@ export function NewWorkflowPage({
             : '',
           subcategory: matched?.subcategory || form.subcategory || '',
           packaging: matched?.packaging || form.packaging || '',
-          supplier: effectiveSupplier,
+          supplier: isArtwork ? '' : effectiveSupplier,
           packSize: form.packSize.trim(),
           productCategory: form.productCategory.trim(),
           received: form.receivedAt,
@@ -1478,25 +1834,22 @@ export function NewWorkflowPage({
         },
         owners: form.selectedDepts,
         ...encoded,
-        additionalFiles: await Promise.all(
-          media.slice(1).map(async (f) => ({
-            name: f.name,
-            data: (await attachment(f)).file,
-          })),
-        ),
+        additionalFiles: isArtwork
+          ? []
+          : await Promise.all(
+              media.slice(1).map(async (f) => ({
+                name: f.name,
+                data: (await attachment(f)).file,
+              })),
+            ),
         meta: {
           historical: !!form.historical,
-          designFirst: !!form.designFirst,
+          designFirst: isArtwork ? true : !!form.designFirst,
           subStatus: awaitingSupplier ? 'awaiting_supplier_upload' : undefined,
           workflowType: form.workflowType,
-          artworkSubtype:
-            form.workflowType === 'artwork' ? form.artworkSubtype : undefined,
-          proofSubtype:
-            form.workflowType !== 'artwork' ? form.proofSubtype : undefined,
-          intendedSupplier:
-            isNewArtwork && form.intendedSupplier.trim()
-              ? form.intendedSupplier.trim()
-              : undefined,
+          artworkSubtype: isArtwork ? form.artworkSubtype : undefined,
+          proofSubtype: !isArtwork ? form.proofSubtype : undefined,
+          previousId: singleSourceId,
           priority: form.priority,
           packSize: form.packSize.trim() || undefined,
           stageVersion: effectiveVersion,
@@ -1505,7 +1858,9 @@ export function NewWorkflowPage({
           selectedReviewDepts: form.selectedDepts,
           assignedApprovers,
           attachmentFileName: file?.name,
-          attachmentLink: form.attachmentLink.trim() || undefined,
+          attachmentLink: isArtwork
+            ? undefined
+            : form.attachmentLink.trim() || undefined,
           remarks: finalRemarks || undefined,
           initiator: user.name,
         },
@@ -1626,10 +1981,10 @@ export function NewWorkflowPage({
       {/* Progress stepper (desktop horizontal + mobile compact bar) */}
       <nav className="nw-stepper" aria-label="Workflow steps">
         <ol className="nw-stepper-list">
-          {STEP_LABELS.map((label, i) => {
+          {stepLabels.map((label, i) => {
             const state = i === step ? 'active' : i < step ? 'done' : 'upcoming'
             return (
-              <li key={label} className={`nw-step-item is-${state}`}>
+              <li key={i} className={`nw-step-item is-${state}`}>
                 <button
                   type="button"
                   disabled={!canJumpTo(i)}
@@ -1651,14 +2006,14 @@ export function NewWorkflowPage({
         <div className="nw-stepper-mobile">
           <div className="nw-stepper-mobile-meta">
             <span>
-              Step {step + 1} of {STEP_LABELS.length}
+              Step {step + 1} of {stepLabels.length}
             </span>
-            <strong>{STEP_LABELS[step]}</strong>
+            <strong>{stepLabels[step]}</strong>
           </div>
           <div className="nw-progress-track" aria-hidden="true">
             <div
               className="nw-progress-fill"
-              style={{ width: `${((step + 1) / STEP_LABELS.length) * 100}%` }}
+              style={{ width: `${((step + 1) / stepLabels.length) * 100}%` }}
             />
           </div>
         </div>
@@ -1713,7 +2068,7 @@ export function NewWorkflowPage({
                         type="button"
                         aria-pressed={selected}
                         className="nw-type-trigger"
-                        onClick={() => updateField('workflowType', opt.id)}
+                        onClick={() => applyWorkflowMode(opt.id)}
                       >
                         <div className="nw-type-head">
                           <strong>{opt.label}</strong>
@@ -1731,7 +2086,9 @@ export function NewWorkflowPage({
                               key={sub}
                               type="button"
                               aria-pressed={form.artworkSubtype === sub}
-                              onClick={() => updateField('artworkSubtype', sub)}
+                              onClick={() =>
+                                applyWorkflowMode('artwork', sub, form.proofSubtype)
+                              }
                             >
                               {sub === 'New' ? 'New artwork' : 'Modify artwork'}
                             </button>
@@ -1746,7 +2103,9 @@ export function NewWorkflowPage({
                               key={sub}
                               type="button"
                               aria-pressed={form.proofSubtype === sub}
-                              onClick={() => updateField('proofSubtype', sub)}
+                              onClick={() =>
+                                applyWorkflowMode('digital_proof', form.artworkSubtype, sub)
+                              }
                             >
                               {sub === 'New'
                                 ? 'New digital proof'
@@ -1774,7 +2133,11 @@ export function NewWorkflowPage({
               </h2>
               <p>
                 {isLabels
-                  ? 'Search the Library for one SKU, or add up to 25 SKUs to launch together as a batch.'
+                  ? isModifyArtwork
+                    ? 'Select existing Library SKUs that have an approved or active Master Artwork (1 to 25 SKUs).'
+                    : isRevisionProof
+                      ? 'Select existing Library SKUs that already have a Digital Proof with any supplier.'
+                      : 'Search the Library for one SKU, or add up to 25 SKUs to launch together as a batch.'
                   : 'Enter the title and basic product details for this request.'}
               </p>
             </div>
@@ -1787,7 +2150,11 @@ export function NewWorkflowPage({
                     <label htmlFor="nw-sku" className="nw-label">
                       {selectedEntries.length > 0
                         ? 'Add another SKU (optional)'
-                        : 'Search by SKU code, name, or brand'}
+                        : isModifyArtwork
+                          ? 'Search Library SKUs with Master Artwork'
+                          : isRevisionProof
+                            ? 'Search Library SKUs with existing Digital Proof'
+                            : 'Search by SKU code, name, or brand'}
                     </label>
                     <button
                       type="button"
@@ -1835,74 +2202,97 @@ export function NewWorkflowPage({
                   {/* Dropdown matches */}
                   {lookup.trim() && createMode === 'none' && (
                     <div className="nw-suggestions">
-                      {lookupResults.matches.map((p) => (
-                        <button
-                          key={p.id}
-                          type="button"
-                          className="nw-suggestion-row"
-                          onClick={() => selectCatalogProduct(p)}
-                        >
-                          <div>
-                            <strong>{p.title}</strong>
-                            <small>
-                              {[productLabel(p), p.brand, p.pack, p.company]
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </small>
-                          </div>
-                          <span className="nw-add-hint">
-                            <Plus size={14} /> Add
-                          </span>
-                        </button>
-                      ))}
+                      {lookupResults.matches.map((p) => {
+                        const src = isModifyArtwork
+                          ? resolveMasterArtworkSource(p)
+                          : isRevisionProof
+                            ? resolveProofRevisionSource(p)
+                            : undefined
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className="nw-suggestion-row"
+                            onClick={() => selectCatalogProduct(p)}
+                          >
+                            <div>
+                              <strong>{p.title}</strong>
+                              <small className="nw-tabular">
+                                {[
+                                  productLabel(p),
+                                  p.brand,
+                                  p.pack,
+                                  src?.label || p.company,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
+                              </small>
+                            </div>
+                            <span className="nw-add-hint">
+                              <Plus size={14} /> Add
+                            </span>
+                          </button>
+                        )
+                      })}
 
                       {lookupResults.matches.length === 0 && (
                         <div className="nw-no-match">
-                          <span>No exact match in Library for “{lookup.trim()}”.</span>
+                          <span>
+                            {lookupResults.skippedIneligible > 0
+                              ? isModifyArtwork
+                                ? `Blocked: ${lookupResults.skippedIneligible} matching SKU(s) have no Master Artwork in the Library yet.`
+                                : `No selectable match: ${lookupResults.skippedIneligible} matching SKU(s) have no existing Digital Proof in Library.`
+                              : `No exact match in Library for “${lookup.trim()}”.`}
+                          </span>
                         </div>
                       )}
 
-                      <div className="nw-fallback-actions">
-                        <button
-                          type="button"
-                          className="nw-btn-quiet"
-                          onClick={() => openCreateMode('new')}
-                        >
-                          <Plus size={14} />
-                          <span>Enter new SKU code</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="nw-btn-quiet"
-                          onClick={() => openCreateMode('pending')}
-                        >
-                          <span>Code pending (assign later)</span>
-                        </button>
-                      </div>
+                      {!isModifyArtwork && !isRevisionProof && (
+                        <div className="nw-fallback-actions">
+                          <button
+                            type="button"
+                            className="nw-btn-quiet"
+                            onClick={() => openCreateMode('new')}
+                          >
+                            <Plus size={14} />
+                            <span>Enter new SKU code</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="nw-btn-quiet"
+                            onClick={() => openCreateMode('pending')}
+                          >
+                            <span>Code pending (assign later)</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
                   {/* Quick create actions when search is empty and nothing selected */}
-                  {!lookup.trim() && createMode === 'none' && (
-                    <div className="nw-quick-links">
-                      <span>Not in Library yet?</span>
-                      <button
-                        type="button"
-                        className="nw-inline-link"
-                        onClick={() => openCreateMode('new')}
-                      >
-                        Add new SKU code
-                      </button>
-                      <span aria-hidden="true">·</span>
-                      <button
-                        type="button"
-                        className="nw-inline-link"
-                        onClick={() => openCreateMode('pending')}
-                      >
-                        Code pending
-                      </button>
-                    </div>
-                  )}
+                  {!lookup.trim() &&
+                    createMode === 'none' &&
+                    !isModifyArtwork &&
+                    !isRevisionProof && (
+                      <div className="nw-quick-links">
+                        <span>Not in Library yet?</span>
+                        <button
+                          type="button"
+                          className="nw-inline-link"
+                          onClick={() => openCreateMode('new')}
+                        >
+                          Add new SKU code
+                        </button>
+                        <span aria-hidden="true">·</span>
+                        <button
+                          type="button"
+                          className="nw-inline-link"
+                          onClick={() => openCreateMode('pending')}
+                        >
+                          Code pending
+                        </button>
+                      </div>
+                    )}
                 </div>
 
                 {/* Optional Brand -> Category cascading browser */}
@@ -2194,6 +2584,13 @@ export function NewWorkflowPage({
                             ? p.productId === row.productId
                             : !!row.sku && key(p.sku) === key(row.sku),
                         )
+                        const rowSource = isModifyArtwork
+                          ? resolveMasterArtworkSource(rowProd)
+                          : isRevisionProof
+                            ? resolveProofRevisionSource(rowProd)
+                            : undefined
+                        const rowBlocked =
+                          (isModifyArtwork || isRevisionProof) && !rowSource
                         const rowConflict =
                           rowProd &&
                           activeMatch(
@@ -2212,12 +2609,24 @@ export function NewWorkflowPage({
                           <li key={row.id} className="nw-row-item">
                             <div className="nw-row-main">
                               <strong>{row.title}</strong>
-                              <small>
-                                {[codeLabel, row.brand, row.pack, row.company]
+                              <small className="nw-tabular">
+                                {[
+                                  codeLabel,
+                                  row.brand,
+                                  row.pack,
+                                  rowSource?.label || row.company,
+                                ]
                                   .filter(Boolean)
                                   .join(' · ')}
                               </small>
-                              {rowConflict && (
+                              {rowBlocked && (
+                                <small className="nw-bad-text">
+                                  {isModifyArtwork
+                                    ? 'Blocked: No Master Artwork in Library — remove this SKU.'
+                                    : 'Blocked: No existing Digital Proof in Library — remove this SKU.'}
+                                </small>
+                              )}
+                              {!rowBlocked && rowConflict && (
                                 <small className="nw-warn-text">
                                   Active {activeType.short} exists ·{' '}
                                   {rowConflict.workflow?.referenceCode}
@@ -2328,55 +2737,149 @@ export function NewWorkflowPage({
           <div className="nw-slide">
             <div className="nw-slide-head">
               <h2>
-                {isNewArtwork ? 'Artwork Owner & Timing' : 'Supplier & Timing'}
+                {isArtwork ? 'Artwork Owner & Timing' : 'Supplier & Timing'}
               </h2>
               <p>
-                {isNewArtwork
-                  ? 'New Master Artwork starts internally with Design Studio before selective sharing to printing suppliers.'
+                {isArtwork
+                  ? isModifyArtwork
+                    ? 'Master Artwork modifications stay 100% internal with Design Studio until approved.'
+                    : 'New Master Artwork stays 100% internal with Design Studio until approved.'
                   : isBatch
                     ? 'These settings apply to every SKU in the batch. Override individual items below if needed.'
                     : 'Assign the printing supplier and set your SLA priority.'}
               </p>
             </div>
 
-            {isNewArtwork ? (
+            {isArtwork ? (
               <div className="nw-group">
                 <div className="nw-owner-box">
                   <div className="nw-owner-badge">
                     <span className="nw-label">First-stage owner</span>
                     <strong>{INTERNAL_DESIGN_OWNER} (Internal)</strong>
                     <small>
-                      Master Artwork will sit under Design until approved and
-                      ready to share with printing vendors.
+                      {isModifyArtwork
+                        ? 'Updated Master Artwork will stay under Design Studio until reviewed and signed off.'
+                        : 'Master Artwork stays internal under Design Studio until reviewed, signed off, and shared.'}
                     </small>
                   </div>
                 </div>
-
-                <div className="nw-field">
-                  <label htmlFor="nw-intended-supplier">
-                    Intended Supplier (if known, optional)
+              </div>
+            ) : isRevisionProof ? (
+              <div className="nw-group">
+                <div className="nw-label-row">
+                  <label htmlFor="nw-supplier" className="nw-label">
+                    Printing Supplier *
                   </label>
-                  <select
-                    id="nw-intended-supplier"
-                    value={form.intendedSupplier}
-                    onChange={(e) =>
-                      updateField('intendedSupplier', e.target.value)
-                    }
-                  >
-                    <option value="">
-                      Not decided yet — choose when sharing
-                    </option>
-                    {sortedSuppliers.map((s) => (
-                      <option key={s.id} value={s.name}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                  <small className="nw-muted-copy">
-                    Optional pre-selection only — does not initiate a supplier
-                    proof workflow until Master Artwork is signed off.
-                  </small>
                 </div>
+                {!isBatch ? (
+                  <>
+                    <select
+                      id="nw-supplier"
+                      required
+                      value={activeRevisionSupplierOpt?.supplier || ''}
+                      onChange={(e) => {
+                        const nextSup = e.target.value
+                        const opt = revisionSupplierOptions.find(
+                          (o) => key(o.supplier) === key(nextSup),
+                        )
+                        const preferred =
+                          opt?.versions.find((v) => isApprovedStatus(v.status)) ||
+                          opt?.versions[0]
+                        setForm((prev) => ({
+                          ...prev,
+                          supplier: nextSup,
+                          previousId: preferred?.project.id,
+                          touched: [...new Set([...prev.touched, 'supplier'])],
+                        }))
+                        setRevisionVersionKey(
+                          preferred
+                            ? `${preferred.project.id}:${preferred.versionNumber}`
+                            : '',
+                        )
+                        setPreviewVersionKey('')
+                      }}
+                    >
+                      {revisionSupplierOptions.map((opt) => {
+                        const summaryVer =
+                          opt.versions.find((v) => isApprovedStatus(v.status)) ||
+                          opt.versions[0]
+                        const summary = summaryVer
+                          ? `${opt.supplier} · ${formatVersionCode(summaryVer.versionNumber)} ${summaryVer.status}`
+                          : opt.supplier
+                        return (
+                          <option key={opt.supplier} value={opt.supplier}>
+                            {summary}
+                          </option>
+                        )
+                      })}
+                    </select>
+                    <small className="nw-muted-copy">
+                      Showing only suppliers with an existing Digital Proof for this SKU.
+                    </small>
+
+                    {activeRevisionVersions.length > 0 && (
+                      <div className="nw-field">
+                        <label htmlFor="nw-revision-version" className="nw-label">
+                          Digital Proof version *
+                        </label>
+                        <select
+                          id="nw-revision-version"
+                          className="nw-tabular"
+                          value={
+                            chosenRevisionVersion
+                              ? `${chosenRevisionVersion.project.id}:${chosenRevisionVersion.versionNumber}`
+                              : ''
+                          }
+                          onChange={(e) => {
+                            const val = e.target.value
+                            setRevisionVersionKey(val)
+                            setPreviewVersionKey(val)
+                            const hit = activeRevisionVersions.find(
+                              (v) => `${v.project.id}:${v.versionNumber}` === val,
+                            )
+                            if (hit) {
+                              setForm((prev) => ({
+                                ...prev,
+                                previousId: hit.project.id,
+                              }))
+                            }
+                          }}
+                        >
+                          {activeRevisionVersions.map((ver) => (
+                            <option
+                              key={`${ver.project.id}:${ver.versionNumber}`}
+                              value={`${ver.project.id}:${ver.versionNumber}`}
+                            >
+                              {`${formatVersionCode(ver.versionNumber)} · ${ver.status} · ${date(ver.at)}`}
+                            </option>
+                          ))}
+                        </select>
+                        <small className="nw-muted-copy">
+                          {activeRevisionSupplierOpt?.supplier}: defaults to latest Approved; includes newest Declined if rejected later.
+                        </small>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <select
+                      id="nw-supplier"
+                      required
+                      value={form.supplier}
+                      onChange={(e) => updateField('supplier', e.target.value)}
+                    >
+                      <option value="">Select printing supplier…</option>
+                      {batchRevisionSuppliers.map((sup) => (
+                        <option key={sup} value={sup}>
+                          {sup}
+                        </option>
+                      ))}
+                    </select>
+                    <small className="nw-muted-copy">
+                      Showing only suppliers with an existing Digital Proof for the selected SKUs.
+                    </small>
+                  </>
+                )}
               </div>
             ) : (
               <div className="nw-group">
@@ -2408,13 +2911,7 @@ export function NewWorkflowPage({
                       value={selectedSupplierObj?.name || form.supplier}
                       onChange={(e) => updateField('supplier', e.target.value)}
                     >
-                      <option value="">
-                        {requiresSupplier
-                          ? 'Select printing supplier…'
-                          : isModifyArtwork
-                            ? 'Internal / No supplier assigned'
-                            : 'Select printing supplier…'}
-                      </option>
+                      <option value="">Select printing supplier…</option>
                       {sortedSuppliers.map((s) => (
                         <option key={s.id} value={s.name}>
                           {s.name}
@@ -2771,7 +3268,7 @@ export function NewWorkflowPage({
                           <small>{row.sku || 'Code pending'}</small>
                         </div>
                         <div className="nw-override-controls">
-                          {!isNewArtwork && (
+                          {!isArtwork && (
                             <select
                               aria-label={`Supplier for ${row.title}`}
                               value={row.override.supplier ?? ''}
@@ -2782,7 +3279,7 @@ export function NewWorkflowPage({
                               }
                             >
                               <option value="">
-                                Default ({effectiveSupplier || 'Internal'})
+                                Default ({effectiveSupplier || 'Select supplier'})
                               </option>
                               {sortedSuppliers.map((s) => (
                                 <option key={s.id} value={s.name}>
@@ -2829,220 +3326,492 @@ export function NewWorkflowPage({
           </div>
         )}
 
-        {/* SLIDE 4: FILES, LINKS & BRIEF */}
+        {/* SLIDE 4: BRIEF / LATEST ARTWORK PREVIEW / PROOF UPLOAD */}
         {step === 3 && (
           <div className="nw-slide">
             <div className="nw-slide-head">
-              <h2>Files, Links &amp; Brief</h2>
+              <h2>
+                {isNewArtwork
+                  ? 'Brief & Instructions'
+                  : isModifyArtwork
+                    ? 'Latest Artwork & Brief'
+                    : isRevisionProof
+                      ? 'Revised Digital Proof & Brief'
+                      : 'Files, Links & Brief'}
+              </h2>
               <p>
-                {form.workflowType === 'artwork'
-                  ? 'Attach reference briefs or leave blank so Design Studio prepares the draft first.'
-                  : 'Attach supplier proof PDFs/images or provide a secure HTTPS proof link.'}
+                {isNewArtwork
+                  ? 'Describe the artwork requirements for Design Studio. No file attachment or link is needed.'
+                  : isModifyArtwork
+                    ? 'Review the latest Master Artwork version below and enter your mandatory modification brief.'
+                    : isRevisionProof
+                      ? 'Attach the new revised Digital Proof file or paste a secure HTTPS proof link.'
+                      : 'Attach supplier proof PDFs/images or provide a secure HTTPS proof link.'}
               </p>
             </div>
 
-            <div className="nw-group">
-              <div
-                className={`nw-drop ${dragActive ? 'is-drag' : ''}`}
-                onDragOver={(e) => {
-                  e.preventDefault()
-                  setDragActive(true)
-                }}
-                onDragLeave={() => setDragActive(false)}
-                onDrop={handleDrop}
-              >
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  accept={mediaTypes.join(',')}
-                  onChange={(e) => {
-                    acceptFiles(e.target.files)
-                    e.target.value = ''
-                  }}
-                />
-                <Upload size={20} strokeWidth={1.6} />
-                <div>
-                  <strong>Drop artwork or proof files here</strong>
-                  <small>
-                    PDF, images, video or audio · max 5 MB each, 8 MB total
-                    {media.length
-                      ? ` · ${media.length} selected (${formatBytes(totalMediaBytes)})`
-                      : ''}
-                  </small>
-                </div>
-                <button
-                  type="button"
-                  className="nw-btn-secondary"
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  Browse files
-                </button>
-              </div>
-              {fileError && (
-                <p className="nw-inline-alert" role="alert">
-                  <AlertCircle size={14} />
-                  <span>{fileError}</span>
-                </p>
-              )}
-            </div>
-
-            {/* Attached files list (with 1-tap SKU mapping in batch mode) */}
-            {media.length > 0 && (
+            {/* MODIFY ARTWORK: Latest Master Artwork Preview (single or expandable multi-SKU batch) */}
+            {isModifyArtwork && (
               <div className="nw-group">
                 <span className="nw-label">
-                  Attached files ({media.length})
+                  {isBatch
+                    ? `Latest Master Artwork Previews (${selectedSources.length} SKUs)`
+                    : 'Latest Master Artwork Version'}
                 </span>
-                <ul className="nw-rows">
-                  {media.map((f) => {
-                    const fk = fileKey(f)
-                    const assignedRow =
-                      isBatch && form.batch
-                        ? form.batch.rows.find((r) => r.files.includes(fk))
-                        : undefined
+                {!isBatch ? (
+                  (() => {
+                    const item = selectedSources[0]
+                    const src = item?.source
+                    if (!src) {
+                      return (
+                        <div className="nw-no-match">
+                          <span>
+                            No Master Artwork found in the Library for this SKU.
+                          </span>
+                        </div>
+                      )
+                    }
                     return (
-                      <li key={fk} className="nw-media-row">
-                        <AttachmentThumb file={f} />
-                        <div className="nw-row-main">
-                          <strong>{f.name}</strong>
+                      <div className="nw-artwork-preview-card">
+                        <div className="nw-artwork-preview-media">
+                          <Artwork
+                            project={src.project}
+                            proof={src.proof}
+                            hero={false}
+                            zoomable={true}
+                          />
+                        </div>
+                        <div className="nw-artwork-preview-meta">
+                          <strong>{src.project.title}</strong>
+                          {step4PreviousVersions.length > 0 && (
+                            <div className="nw-field">
+                              <label htmlFor="nw-step4-art-ver" className="nw-label">
+                                Previous version preview
+                              </label>
+                              <select
+                                id="nw-step4-art-ver"
+                                className="nw-tabular"
+                                value={`${src.project.id}:${src.versionNumber}`}
+                                onChange={(e) => {
+                                  const val = e.target.value
+                                  setPreviewVersionKey(val)
+                                  const hit = step4PreviousVersions.find(
+                                    (v) => `${v.project.id}:${v.versionNumber}` === val,
+                                  )
+                                  if (hit) {
+                                    setForm((prev) => ({
+                                      ...prev,
+                                      previousId: hit.project.id,
+                                    }))
+                                  }
+                                }}
+                              >
+                                {step4PreviousVersions.map((ver) => (
+                                  <option
+                                    key={`${ver.project.id}:${ver.versionNumber}`}
+                                    value={`${ver.project.id}:${ver.versionNumber}`}
+                                  >
+                                    {`${formatVersionCode(ver.versionNumber)} · ${ver.status} · ${date(ver.at)}`}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
                           <small className="nw-tabular">
-                            {formatBytes(f.size)}
+                            {[
+                              item.entry.sku || 'Library SKU',
+                              `Master Artwork ${formatVersionCode(src.versionNumber)}`,
+                              src.status,
+                              date(src.at),
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </small>
+                          {src.link && (
+                            <a
+                              className="nw-inline-link"
+                              href={src.link}
+                              target="_blank"
+                              rel="noreferrer"
+                            >
+                              Open source proof link ↗
+                            </a>
+                          )}
+                          <small className="nw-muted-copy">
+                            Click preview thumbnail to zoom. Design Studio will see
+                            this version alongside your brief before uploading the
+                            update.
                           </small>
                         </div>
-                        {isBatch && form.batch && (
-                          <select
-                            className="nw-file-map"
-                            aria-label={`Assign ${f.name} to SKU`}
-                            value={assignedRow?.id || ''}
-                            onChange={(e) =>
-                              assignFileToRow(fk, e.target.value)
-                            }
-                          >
-                            <option value="">Assign to SKU…</option>
-                            {form.batch.rows.map((r) => (
-                              <option key={r.id} value={r.id}>
-                                {r.sku ? `${r.sku} · ${r.title}` : r.title}
-                              </option>
-                            ))}
-                          </select>
-                        )}
-                        <button
-                          type="button"
-                          className="nw-icon-close"
-                          aria-label={`Remove ${f.name}`}
-                          onClick={() => removeFile(f)}
-                        >
-                          <X size={15} />
-                        </button>
-                      </li>
+                      </div>
                     )
-                  })}
-                </ul>
+                  })()
+                ) : (
+                  <div className="nw-batch-preview-list">
+                    {selectedSources.map(({ entry, source }, idx) => (
+                      <details
+                        key={entry.id}
+                        className="nw-disclosure"
+                        open={idx === 0}
+                      >
+                        <summary>
+                          <span className="nw-tabular">
+                            {entry.sku ? `${entry.sku} · ` : ''}
+                            {entry.title}
+                            {source ? ` · v.${source.versionNumber}` : ' · Missing Master Artwork'}
+                          </span>
+                          <ChevronDown size={15} />
+                        </summary>
+                        <div className="nw-disclosure-body">
+                          {source ? (
+                            <div className="nw-artwork-preview-card">
+                              <div className="nw-artwork-preview-media">
+                                <Artwork
+                                  project={source.project}
+                                  proof={source.proof}
+                                  hero={false}
+                                  zoomable={true}
+                                />
+                              </div>
+                              <div className="nw-artwork-preview-meta">
+                                <strong>{source.project.title}</strong>
+                                <small className="nw-tabular">
+                                  {[
+                                    entry.sku || 'Library SKU',
+                                    `Master Artwork v.${source.versionNumber}`,
+                                    source.status,
+                                    date(source.at),
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </small>
+                                {source.link && (
+                                  <a
+                                    className="nw-inline-link"
+                                    href={source.link}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                  >
+                                    Open source proof link ↗
+                                  </a>
+                                )}
+                              </div>
+                            </div>
+                          ) : (
+                            <p className="nw-inline-alert" role="alert">
+                              <AlertCircle size={14} />
+                              <span>
+                                No Master Artwork available for this SKU. Remove it
+                                in Step 2 to continue.
+                              </span>
+                            </p>
+                          )}
+                        </div>
+                      </details>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
-            {/* Single-SKU link & design-first option */}
-            {!isBatch ? (
-              <div className="nw-group">
-                <label htmlFor="nw-proof-link" className="nw-label">
-                  External proof link (optional)
-                </label>
-                <div className="nw-search-wrap">
-                  <Link2 size={15} className="nw-search-icon" aria-hidden="true" />
-                  <input
-                    id="nw-proof-link"
-                    type="url"
-                    placeholder="https://drive.google.com/..."
-                    value={form.attachmentLink}
-                    onChange={(e) =>
-                      updateField('attachmentLink', e.target.value)
-                    }
-                  />
-                </div>
-                {form.workflowType === 'artwork' && hasArtwork && (
-                  <label className="nw-check-row">
-                    <input
-                      type="checkbox"
-                      checked={!!form.designFirst}
-                      onChange={(e) =>
-                        updateField('designFirst', e.target.checked)
-                      }
-                    />
-                    <span>
-                      Attachment is brief / reference only — route to Design
-                      Studio first
-                    </span>
-                  </label>
-                )}
-              </div>
-            ) : (
-              /* Batch per-SKU proof status / link / design-first */
-              form.batch && (
+            {/* REVISION & NEW DIGITAL PROOF: Previous Versions Preview Dropdown */}
+            {(isRevisionProof || isNewDigitalProof) &&
+              selectedSources.some((s) => s.source) && (
                 <div className="nw-group">
-                  <span className="nw-label">SKU proof assignment</span>
-                  <ul className="nw-rows">
-                    {form.batch.rows.map((r) => {
-                      const effectiveType =
-                        r.override.workflowType || form.workflowType
-                      const hasMappedFile = r.files.length > 0
-                      return (
-                        <li key={r.id} className="nw-batch-proof-row">
+                  <div className="nw-label-row">
+                    <span className="nw-label">
+                      {isRevisionProof
+                        ? 'Linked Digital Proof Reference'
+                        : 'Previous Versions Preview'}
+                    </span>
+                  </div>
+                  {!isBatch && step4PreviousVersions.length > 0 && selectedPreviewSource && (
+                    <div className="nw-field">
+                      <label htmlFor="nw-step4-dp-ver" className="nw-label">
+                        {isRevisionProof
+                          ? `Previous version preview (${activeRevisionSupplierOpt?.supplier || selectedPreviewSource.supplier})`
+                          : 'Previous approved Master Artwork'}
+                      </label>
+                      <select
+                        id="nw-step4-dp-ver"
+                        className="nw-tabular"
+                        value={`${selectedPreviewSource.project.id}:${selectedPreviewSource.versionNumber}`}
+                        onChange={(e) => {
+                          const val = e.target.value
+                          setPreviewVersionKey(val)
+                          const hit = step4PreviousVersions.find(
+                            (v) => `${v.project.id}:${v.versionNumber}` === val,
+                          )
+                          if (isRevisionProof && hit?.kind === 'digital_proof') {
+                            setRevisionVersionKey(val)
+                            setForm((prev) => ({
+                              ...prev,
+                              previousId: hit.project.id,
+                            }))
+                          }
+                        }}
+                      >
+                        {isRevisionProof ? (
+                          <>
+                            {step4PreviousVersions.some(
+                              (v) => v.kind === 'digital_proof',
+                            ) && (
+                              <optgroup
+                                label={`Digital Proof · ${activeRevisionSupplierOpt?.supplier || 'Supplier'}`}
+                              >
+                                {step4PreviousVersions
+                                  .filter((v) => v.kind === 'digital_proof')
+                                  .map((ver) => (
+                                    <option
+                                      key={`${ver.project.id}:${ver.versionNumber}`}
+                                      value={`${ver.project.id}:${ver.versionNumber}`}
+                                    >
+                                      {`${formatVersionCode(ver.versionNumber)} · ${ver.status} · ${date(ver.at)}`}
+                                    </option>
+                                  ))}
+                              </optgroup>
+                            )}
+                            {step4PreviousVersions.some(
+                              (v) => v.kind === 'artwork',
+                            ) && (
+                              <optgroup label="Master Artwork">
+                                {step4PreviousVersions
+                                  .filter((v) => v.kind === 'artwork')
+                                  .map((ver) => (
+                                    <option
+                                      key={`${ver.project.id}:${ver.versionNumber}`}
+                                      value={`${ver.project.id}:${ver.versionNumber}`}
+                                    >
+                                      {`${formatVersionCode(ver.versionNumber)} · ${ver.status} · ${date(ver.at)}`}
+                                    </option>
+                                  ))}
+                              </optgroup>
+                            )}
+                          </>
+                        ) : (
+                          step4PreviousVersions.map((ver) => (
+                            <option
+                              key={`${ver.project.id}:${ver.versionNumber}`}
+                              value={`${ver.project.id}:${ver.versionNumber}`}
+                            >
+                              {`${ver.kind === 'artwork' ? 'Master Artwork' : 'Digital Proof'} ${formatVersionCode(ver.versionNumber)}${ver.supplier ? ` · ${ver.supplier}` : ''} · ${ver.status} · ${date(ver.at)}`}
+                            </option>
+                          ))
+                        )}
+                      </select>
+                    </div>
+                  )}
+                  <div className="nw-ref-strip">
+                    {selectedSources.map(({ entry, source }) =>
+                      source ? (
+                        <div key={entry.id} className="nw-ref-item">
+                          <div className="nw-ref-thumb">
+                            <Artwork
+                              project={source.project}
+                              proof={source.proof}
+                              hero={false}
+                              zoomable={true}
+                            />
+                          </div>
                           <div className="nw-row-main">
-                            <strong>{r.title}</strong>
-                            <small>
-                              {[
-                                r.sku || 'Code pending',
-                                hasMappedFile
-                                  ? `${r.files.length} file${r.files.length === 1 ? '' : 's'} matched`
-                                  : r.link
-                                    ? 'Link attached'
-                                    : r.design && effectiveType === 'artwork'
-                                      ? 'Design prepares first'
-                                      : 'Needs file, link, or Design-first',
-                              ].join(' · ')}
+                            <strong>{entry.title}</strong>
+                            <small className="nw-tabular">
+                              {[entry.sku, source.label].filter(Boolean).join(' · ')}
                             </small>
                           </div>
-                          <div className="nw-batch-proof-controls">
-                            <input
-                              type="url"
-                              placeholder="https:// proof link"
-                              aria-label={`Proof link for ${r.title}`}
-                              value={r.link}
-                              onChange={(e) =>
-                                updateBatchRow(r.id, { link: e.target.value })
-                              }
-                            />
-                            {effectiveType === 'artwork' && (
-                              <label className="nw-check-inline">
+                        </div>
+                      ) : null,
+                    )}
+                  </div>
+                </div>
+              )}
+
+            {/* NON-ARTWORK PROOFS: Upload dropzone & HTTPS proof link */}
+            {!isArtwork && (
+              <>
+                <div className="nw-group">
+                  <div
+                    className={`nw-drop ${dragActive ? 'is-drag' : ''}`}
+                    onDragOver={(e) => {
+                      e.preventDefault()
+                      setDragActive(true)
+                    }}
+                    onDragLeave={() => setDragActive(false)}
+                    onDrop={handleDrop}
+                  >
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      multiple
+                      accept={mediaTypes.join(',')}
+                      onChange={(e) => {
+                        acceptFiles(e.target.files)
+                        e.target.value = ''
+                      }}
+                    />
+                    <Upload size={20} strokeWidth={1.6} />
+                    <div>
+                      <strong>
+                        {isRevisionProof
+                          ? 'Drop new revised Digital Proof file here'
+                          : 'Drop proof files here'}
+                      </strong>
+                      <small>
+                        PNG, JPG or PDF · max 5 MB each, 8 MB total
+                        {media.length
+                          ? ` · ${media.length} selected (${formatBytes(totalMediaBytes)})`
+                          : ''}
+                      </small>
+                    </div>
+                    <button
+                      type="button"
+                      className="nw-btn-secondary"
+                      onClick={() => fileInputRef.current?.click()}
+                    >
+                      Browse files
+                    </button>
+                  </div>
+                  {fileError && (
+                    <p className="nw-inline-alert" role="alert">
+                      <AlertCircle size={14} />
+                      <span>{fileError}</span>
+                    </p>
+                  )}
+                </div>
+
+                {/* Attached files list (with 1-tap SKU mapping in batch mode) */}
+                {media.length > 0 && (
+                  <div className="nw-group">
+                    <span className="nw-label">
+                      Attached files ({media.length})
+                    </span>
+                    <ul className="nw-rows">
+                      {media.map((f) => {
+                        const fk = fileKey(f)
+                        const assignedRow =
+                          isBatch && form.batch
+                            ? form.batch.rows.find((r) => r.files.includes(fk))
+                            : undefined
+                        return (
+                          <li key={fk} className="nw-media-row">
+                            <AttachmentThumb file={f} />
+                            <div className="nw-row-main">
+                              <strong>{f.name}</strong>
+                              <small className="nw-tabular">
+                                {formatBytes(f.size)}
+                              </small>
+                            </div>
+                            {isBatch && form.batch && (
+                              <select
+                                className="nw-file-map"
+                                aria-label={`Assign ${f.name} to SKU`}
+                                value={assignedRow?.id || ''}
+                                onChange={(e) =>
+                                  assignFileToRow(fk, e.target.value)
+                                }
+                              >
+                                <option value="">Assign to SKU…</option>
+                                {form.batch.rows.map((r) => (
+                                  <option key={r.id} value={r.id}>
+                                    {r.sku ? `${r.sku} · ${r.title}` : r.title}
+                                  </option>
+                                ))}
+                              </select>
+                            )}
+                            <button
+                              type="button"
+                              className="nw-icon-close"
+                              aria-label={`Remove ${f.name}`}
+                              onClick={() => removeFile(f)}
+                            >
+                              <X size={15} />
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                {/* Single-SKU or Batch link controls */}
+                {!isBatch ? (
+                  <div className="nw-group">
+                    <label htmlFor="nw-proof-link" className="nw-label">
+                      {isRevisionProof
+                        ? 'Revised Digital Proof link (or upload file above) *'
+                        : 'External proof link (optional)'}
+                    </label>
+                    <div className="nw-search-wrap">
+                      <Link2 size={15} className="nw-search-icon" aria-hidden="true" />
+                      <input
+                        id="nw-proof-link"
+                        type="url"
+                        placeholder="https://drive.google.com/..."
+                        value={form.attachmentLink}
+                        onChange={(e) =>
+                          updateField('attachmentLink', e.target.value)
+                        }
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  form.batch && (
+                    <div className="nw-group">
+                      <span className="nw-label">SKU proof assignment</span>
+                      <ul className="nw-rows">
+                        {form.batch.rows.map((r) => {
+                          const hasMappedFile = r.files.length > 0
+                          return (
+                            <li key={r.id} className="nw-batch-proof-row">
+                              <div className="nw-row-main">
+                                <strong>{r.title}</strong>
+                                <small>
+                                  {[
+                                    r.sku || 'Code pending',
+                                    hasMappedFile
+                                      ? `${r.files.length} file${r.files.length === 1 ? '' : 's'} matched`
+                                      : r.link
+                                        ? 'Link attached'
+                                        : isRevisionProof
+                                          ? 'Requires revised file or https:// link'
+                                          : 'Awaiting supplier upload',
+                                  ].join(' · ')}
+                                </small>
+                              </div>
+                              <div className="nw-batch-proof-controls">
                                 <input
-                                  type="checkbox"
-                                  checked={r.design}
+                                  type="url"
+                                  placeholder="https:// proof link"
+                                  aria-label={`Proof link for ${r.title}`}
+                                  value={r.link}
                                   onChange={(e) =>
-                                    updateBatchRow(r.id, {
-                                      design: e.target.checked,
-                                    })
+                                    updateBatchRow(r.id, { link: e.target.value })
                                   }
                                 />
-                                <span>Design first</span>
-                              </label>
-                            )}
-                          </div>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                </div>
-              )
+                              </div>
+                            </li>
+                          )
+                        })}
+                      </ul>
+                    </div>
+                  )
+                )}
+              </>
             )}
 
             <div className="nw-group">
               <label htmlFor="nw-remarks" className="nw-label">
-                Brief &amp; instructions (optional)
+                Brief &amp; instructions {isModifyArtwork ? '*' : '(optional)'}
               </label>
               <textarea
                 id="nw-remarks"
                 rows={4}
-                placeholder="Pantone references, barcode updates, Arabic panel corrections, or supplier notes…"
+                required={isModifyArtwork}
+                placeholder={
+                  isModifyArtwork
+                    ? 'Specify exact copy edits, nutrition table updates, barcode changes, or layout adjustments…'
+                    : 'Pantone references, nutrition claims, pack dimensions, or design instructions…'
+                }
                 value={form.remarks}
                 onChange={(e) => updateField('remarks', e.target.value)}
               />
@@ -3169,18 +3938,11 @@ export function NewWorkflowPage({
                       </dd>
                     </div>
                     <div>
-                      <dt>{isNewArtwork ? 'First-stage Owner' : 'Supplier'}</dt>
+                      <dt>{isArtwork ? 'First-stage Owner' : 'Supplier'}</dt>
                       <dd>
-                        {isNewArtwork ? (
-                          <>
-                            {INTERNAL_DESIGN_OWNER} (Internal)
-                            {form.intendedSupplier.trim()
-                              ? ` · Intended: ${form.intendedSupplier.trim()}`
-                              : ''}
-                          </>
-                        ) : (
-                          form.supplier.trim() || 'Internal / Not assigned yet'
-                        )}
+                        {isArtwork
+                          ? `${INTERNAL_DESIGN_OWNER} (Internal)`
+                          : form.supplier.trim() || 'Not assigned'}
                       </dd>
                     </div>
                     <div>
@@ -3190,11 +3952,15 @@ export function NewWorkflowPage({
                       </dd>
                     </div>
                     <div>
-                      <dt>Attachments</dt>
+                      <dt>{isArtwork ? 'Routing' : 'Attachments'}</dt>
                       <dd>
-                        {media.length
-                          ? media.map((f) => f.name).join(', ')
-                          : form.attachmentLink.trim() || 'None'}
+                        {isArtwork
+                          ? isModifyArtwork && selectedSources[0]?.source
+                            ? `Design Studio · Based on Master Artwork v.${selectedSources[0].source.versionNumber}`
+                            : 'Internal Brief → Design Studio'
+                          : media.length
+                            ? media.map((f) => f.name).join(', ')
+                            : form.attachmentLink.trim() || 'None'}
                       </dd>
                     </div>
                     {form.remarks.trim() && (
@@ -3239,19 +4005,18 @@ export function NewWorkflowPage({
                                   r.mode === 'pending'
                                     ? 'Code pending'
                                     : r.sku || '—',
-                                  s.workflowType === 'artwork' &&
-                                  s.artworkSubtype === 'New'
-                                    ? `${INTERNAL_DESIGN_OWNER}${s.intendedSupplier ? ` → ${s.intendedSupplier}` : ''}`
-                                    : s.supplier || 'Internal',
+                                  s.workflowType === 'artwork'
+                                    ? `${INTERNAL_DESIGN_OWNER} (Internal)`
+                                    : s.supplier || 'No supplier',
                                   s.priority,
                                   version,
-                                  r.files.length
-                                    ? `${r.files.length} file${r.files.length === 1 ? '' : 's'}`
-                                    : r.link
-                                      ? 'Proof link'
-                                      : r.design
-                                        ? 'Design first'
-                                        : 'No proof',
+                                  s.workflowType === 'artwork'
+                                    ? 'Design Studio'
+                                    : r.files.length
+                                      ? `${r.files.length} file${r.files.length === 1 ? '' : 's'}`
+                                      : r.link
+                                        ? 'Proof link'
+                                        : 'Awaiting upload',
                                 ].join(' · ')}
                               </small>
                               {visibleIssues.length > 0 && (

@@ -421,6 +421,19 @@ aside .wordmark {
 .categories svg {
   width: 23px;
   height: 23px;
+  stroke-width: 1.85px;
+  flex-shrink: 0;
+  vertical-align: middle;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.categories button:hover svg,
+.categories button[aria-pressed='true'] svg {
+  transform: scale(1.06);
+}
+svg.lucide {
+  stroke-width: 2px;
+  flex-shrink: 0;
+  vertical-align: middle;
 }
 /* Ribbon chart */
 .panel.flow {

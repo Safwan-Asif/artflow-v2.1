@@ -349,11 +349,11 @@ function Task({
             >
               <i>
                 {state === 'Approved' ? (
-                  <Check size={13} />
+                  <Check size={14} />
                 ) : state === 'Rejected' ? (
-                  <X size={13} />
+                  <X size={14} />
                 ) : state === 'Revision' ? (
-                  <RotateCcw size={12} />
+                  <RotateCcw size={13} />
                 ) : null}
               </i>
               <small>

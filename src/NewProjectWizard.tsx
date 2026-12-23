@@ -874,10 +874,9 @@ export function NewProjectWizard({
     const okType =
       picked.type === 'application/pdf' ||
       picked.type === 'image/png' ||
-      picked.type === 'image/jpeg' ||
-      picked.type === 'image/webp'
+      picked.type === 'image/jpeg'
     if (!okType) {
-      setError('Supported formats: PNG, JPEG, WebP or PDF')
+      setError('Supported formats: PNG, JPG or PDF')
       return
     }
     if (picked.size > 8 * 1024 * 1024) {
@@ -1710,7 +1709,7 @@ export function NewProjectWizard({
                     )}
                     <input
                       type="file"
-                      accept="image/png,image/jpeg,image/webp,application/pdf"
+                      accept="image/png,image/jpeg,application/pdf"
                       onChange={handleFileChange}
                     />
                   </label>

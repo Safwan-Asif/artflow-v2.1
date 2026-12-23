@@ -443,6 +443,7 @@ dialog.pd-dialog section.pd-panel {
   appearance: auto;
   padding: 4px 10px;
   min-height: 30px;
+  max-width: 100%;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
   background: color-mix(in srgb, var(--surface-elevated) 84%, transparent);
@@ -1503,6 +1504,7 @@ dialog.pd-dialog section.pd-panel {
 .pd-notes-block {
   display: flex;
   flex-direction: column;
+  gap: 6px;
 }
 
 .pd-overdue-row {
@@ -1543,6 +1545,14 @@ dialog.pd-dialog section.pd-panel {
   color: var(--text-secondary);
   background: color-mix(in srgb, var(--tile) 76%, transparent);
   border: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  white-space: pre-wrap;
+}
+
+.pd-brief-hint {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-tertiary, var(--text-secondary));
+  padding-inline: 2px;
 }
 
 /* Timeline Tab (All roles) */

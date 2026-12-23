@@ -4,6 +4,8 @@ import { isInternalDesignName, type Command, type Project } from './domain.ts'
 import {
   key,
   officialCode,
+  resolveMasterArtworkSource,
+  resolveProofRevisionSource,
   types,
   type Directory,
   type ProductRow,
@@ -45,6 +47,7 @@ export type Entry = {
   override: Partial<Settings>
   confirm?: string
   version?: string
+  previousId?: string
 }
 export type Batch = {
   id: string
@@ -230,12 +233,14 @@ export function inspectBatch(
         ? p.productId === r.productId
         : !!r.sku && key(p.sku) === key(r.sku),
     )
-    const isNewArt = s.workflowType === 'artwork' && s.artworkSubtype === 'New'
-    const effSupplier = isNewArt ? '' : s.supplier.trim()
+    const isArtwork = s.workflowType === 'artwork'
+    const isModifyArt = isArtwork && s.artworkSubtype === 'Modify'
+    const isRevisionProof =
+      s.workflowType === 'digital_proof' && s.proofSubtype === 'Revision'
+    const effSupplier = isArtwork ? '' : s.supplier.trim()
     const history = (p?.journeys || [])
       .filter(
-        (j) =>
-          s.workflowType === 'artwork' || key(effSupplier) === key(j.supplier),
+        (j) => isArtwork || key(effSupplier) === key(j.supplier),
       )
       .flatMap((j) => j.history)
     const stage = types.indexOf(s.workflowType)
@@ -244,6 +249,7 @@ export function inspectBatch(
       'v.' +
         Math.max(
           1,
+          isModifyArt && p?.master ? p.master.latestVersion + 1 : 1,
           ...history.filter((h) => h.stage === stage).map((h) => h.number + 1),
           ...(p?.journeys || [])
             .filter((j) => stage === 1 || key(effSupplier) === key(j.supplier))
@@ -251,14 +257,24 @@ export function inspectBatch(
             .filter((h) => h.approved && h.stage === stage - 1)
             .map((h) => h.number),
         )
+    const masterSource = isModifyArt ? resolveMasterArtworkSource(p) : undefined
+    const revProofSource = isRevisionProof
+      ? resolveProofRevisionSource(p, effSupplier || undefined, r.previousId)
+      : undefined
     const conflict = p && activeMatch(projects, p, effSupplier, s.workflowType)
     const issue: string[] = []
-    if (s.workflowType !== 'artwork' && !effSupplier)
+    if (!isArtwork && !effSupplier)
       issue.push('Select supplier')
-    if (!isNewArt && isInternalDesignName(effSupplier))
+    if (!isArtwork && isInternalDesignName(effSupplier))
       issue.push('Choose printing supplier')
     if (r.mode === 'existing' && (!p || p.sku !== r.sku))
       issue.push('Select a Library product')
+    if (isModifyArt && (!p || !masterSource))
+      issue.push('Missing Master Artwork in Library')
+    if (isModifyArt && !s.remarks.trim())
+      issue.push('Enter modification brief')
+    if (isRevisionProof && (!p || !revProofSource))
+      issue.push('No Digital Proof in Library')
     if (r.mode === 'new' && (!officialCode(r.sku) || p))
       issue.push(p ? 'Code exists in Library' : 'Enter a valid code')
     if (r.mode !== 'existing' && dir.products.some((p) => sameProduct(r, p)))
@@ -281,16 +297,23 @@ export function inspectBatch(
         )
     )
       issue.push('Duplicate SKU')
-    if (
+    if (isRevisionProof && !r.files.length && !r.link.trim())
+      issue.push('Attach revised proof or HTTPS link')
+    else if (
+      !isArtwork &&
       !r.files.length &&
       !r.link &&
-      !(s.workflowType === 'artwork' && r.design)
+      s.workflowType !== 'digital_proof' &&
+      s.workflowType !== 'cromalin' &&
+      s.workflowType !== 'cylinder_proof'
     )
       issue.push('Assign proof or routing')
-    if (r.link && (!URL.canParse(r.link) || !r.link.startsWith('https://')))
+    if (!isArtwork && r.link && (!URL.canParse(r.link) || !r.link.startsWith('https://')))
       issue.push('Check proof link')
-    for (const k of r.files)
-      if (!unused.delete(k)) issue.push('Remap missing or repeated file')
+    if (!isArtwork) {
+      for (const k of r.files)
+        if (!unused.delete(k)) issue.push('Remap missing or repeated file')
+    }
     if (conflict && conflict.id !== r.confirm) issue.push('Active workflow')
     const t = (v: string) => Date.parse(v + '+03:00')
     const received = t(s.receivedAt),
@@ -310,13 +333,15 @@ export function inspectBatch(
     return { r, s, conflict, version, issue }
   })
   const issues = rows.filter((x) => x.issue.length).length
+  const unusedSet =
+    b.shared.workflowType === 'artwork' ? new Set<string>() : unused
   return {
     rows,
     issues,
-    unused,
+    unused: unusedSet,
     ready:
       !issues &&
-      !unused.size &&
+      !unusedSet.size &&
       rows.length >= 2 &&
       rows.length <= 25 &&
       new Set(files.map(fileKey)).size === files.length,
@@ -334,14 +359,33 @@ export async function batchCommand(
   if (!check.ready) throw Error('Resolve batch issues before launching.')
   const rows: Command[] = []
   for (const { r, s, version } of check.rows) {
-    const mapped = r.files.map((k) => files.find((f) => fileKey(f) === k)!)
-    const primary = mapped[0]
-    const additionalFiles = await Promise.all(
-      mapped
-        .slice(1)
-        .map(async (f) => ({ name: f.name, data: (await encode(f)).file })),
+    const isArtwork = s.workflowType === 'artwork'
+    const isModifyArt = isArtwork && s.artworkSubtype === 'Modify'
+    const isRevisionProof =
+      s.workflowType === 'digital_proof' && s.proofSubtype === 'Revision'
+    const prod = dir.products.find((p) =>
+      r.productId
+        ? p.productId === r.productId
+        : !!r.sku && key(p.sku) === key(r.sku),
     )
-    const isNewArt = s.workflowType === 'artwork' && s.artworkSubtype === 'New'
+    const sourceId = isModifyArt
+      ? r.previousId || resolveMasterArtworkSource(prod)?.project.id
+      : isRevisionProof
+        ? r.previousId ||
+          resolveProofRevisionSource(prod, s.supplier || undefined)?.project.id
+        : r.previousId
+    const mapped = isArtwork
+      ? []
+      : r.files.map((k) => files.find((f) => fileKey(f) === k)!)
+    const primary = mapped[0]
+    const additionalFiles = isArtwork
+      ? []
+      : await Promise.all(
+          mapped
+            .slice(1)
+            .map(async (f) => ({ name: f.name, data: (await encode(f)).file })),
+        )
+    const cleanLink = isArtwork ? undefined : r.link.trim() || undefined
     rows.push({
       kind: 'create',
       productId: r.productId,
@@ -353,7 +397,7 @@ export async function batchCommand(
         productMode: r.mode,
         brand: r.brand,
         company: r.company,
-        supplier: isNewArt ? '' : s.supplier,
+        supplier: isArtwork ? '' : s.supplier,
         variant: r.variant,
         packSize: r.pack,
         packaging: r.packaging,
@@ -372,18 +416,18 @@ export async function batchCommand(
       meta: {
         workflowType: s.workflowType,
         priority: s.priority,
-        artworkSubtype:
-          s.workflowType === 'artwork' ? s.artworkSubtype : undefined,
-        proofSubtype: s.workflowType !== 'artwork' ? s.proofSubtype : undefined,
-        intendedSupplier:
-          isNewArt && s.intendedSupplier?.trim()
-            ? s.intendedSupplier.trim()
-            : undefined,
+        artworkSubtype: isArtwork ? s.artworkSubtype : undefined,
+        proofSubtype: !isArtwork ? s.proofSubtype : undefined,
+        previousId: sourceId,
         artworkChannel: 'Packaging & Labels',
         historical: s.historical,
         stageVersion: version,
-        designFirst: !primary && !r.link && r.design,
-        attachmentLink: r.link || undefined,
+        designFirst: isArtwork ? true : !primary && !cleanLink && r.design,
+        subStatus:
+          !isArtwork && !primary && !cleanLink
+            ? 'awaiting_supplier_upload'
+            : undefined,
+        attachmentLink: cleanLink,
         attachmentFileName: primary?.name,
         remarks: s.remarks,
         selectedReviewDepts: s.selectedDepts,

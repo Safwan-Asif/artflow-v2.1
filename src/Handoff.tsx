@@ -256,7 +256,7 @@ export function Handoff({
         <input
           name="file"
           type="file"
-          accept="application/pdf,image/png,image/jpeg,image/webp"
+          accept="application/pdf,image/png,image/jpeg"
         />
       </label>
       <label>
