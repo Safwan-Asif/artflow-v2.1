@@ -5,10 +5,8 @@ import {
   ChartPie,
   ChartSpline,
   LayoutDashboard,
-  Network,
+  ChartBarStacked,
 } from 'lucide-react'
-import { SilkRibbon, ribbonEnds } from './SilkRibbon'
-import { icons } from './ui'
 import { day } from './domain'
 import {
   count,
@@ -19,7 +17,7 @@ import {
   type Row,
   type Field,
 } from './analytics.ts'
-import { date } from './metrics'
+import { date, formatHours } from './metrics'
 
 export const colors = [
   '#39dfc6',
@@ -80,7 +78,7 @@ type ChartProps = {
   chosen?: string
   span?: number
 }
-export function Bars({ title, data, pick, chosen, span }: ChartProps) {
+export function Bars({ title, data, pick, chosen, span, format = String }: ChartProps & { format?: (value: number) => string }) {
   const max = Math.max(1, ...data.map((d) => d.n))
   return (
     <Panel title={title} span={span}>
@@ -90,7 +88,7 @@ export function Bars({ title, data, pick, chosen, span }: ChartProps) {
             <button
               key={name}
               aria-pressed={name === chosen}
-              title={name + ' · ' + n}
+              title={name + ' · ' + format(n)}
               onClick={() => pick(name, rows)}
             >
               <span>{name}</span>
@@ -103,7 +101,7 @@ export function Bars({ title, data, pick, chosen, span }: ChartProps) {
                   }}
                 />
               </i>
-              <strong>{n}</strong>
+              <strong>{format(n)}</strong>
             </button>
           ))
         ) : (
@@ -530,122 +528,48 @@ export function Workload({
     </Panel>
   )
 }
-export function Pipeline({
-  depts,
-  pick,
-  chosen,
-  now,
-}: {
+const bands = ['On track', 'Due soon', 'Overdue']
+export function DepartmentMatrix({depts, now, show}: {
   depts: Dept
-  pick: Pick
-  chosen?: string
   now: number
+  show: Pick
 }) {
-  const [mode, set] = useState('Volume')
-  const [focus, highlight] = useState('')
-  const uid = useId()
-  const nodes = depts
-    .map((d) => ({
-      ...d,
-      n:
-        mode === 'Rework'
-          ? d.rejects.length
-          : mode === 'Turnaround'
-            ? d.time
-            : mode === 'Overdue'
-              ? d.pending.filter((g) => g.due < now).length
-              : d.pending.length,
-    }))
-    .filter((d) => d.n !== undefined)
-    .sort((a, b) => b.n! - a.n!)
+  const peak = Math.max(1, ...depts.map(d => d.pending.length))
+  const band = (due: number) => due < now ? 2 : due <= now + day ? 1 : 0
   return (
-    <Panel
-      span={6}
-      title="Workflow pipeline"
-      icon={<Network />}
-      tools={
-        <div className="an-modes">
-          {['Volume', 'Turnaround', 'Overdue', 'Rework'].map((m) => (
-            <button key={m} aria-pressed={mode === m} onClick={() => set(m)}>
-              {m}
-            </button>
-          ))}
+    <Panel title="Department Performance Matrix" span={6} icon={<ChartBarStacked />}
+      tools={<div className="dm-key">{bands.map((label,i) =>
+        <span key={label}><i style={{background:signals[i]}}/>{label}</span>
+      )}</div>}>
+      <div className="dm-grid">
+        <div className="dm-row dm-head">
+          <span>Department</span><span>Pending tasks</span><span>Total</span>
+          <span title="Average completed review time">Avg. review</span>
+          <span title="Share of pending tasks within deadline">SLA</span>
         </div>
-      }
-    >
-      {!nodes.length ? (
-        <Blank />
-      ) : (
-        <div className="an-pipe">
-          <b>
-            {mode === 'Turnaround'
-              ? 'Avg. review'
-              : mode === 'Rework'
-                ? 'Rejections'
-                : mode === 'Volume'
-                  ? 'Pending'
-                  : 'Overdue'}
-            <strong>
-              {mode === 'Turnaround'
-                ? 'Hours'
-                : nodes.reduce((n, d) => n + d.n!, 0)}
-            </strong>
-          </b>
-          <svg
-            viewBox="0 0 1000 256"
-            preserveAspectRatio="none"
-            aria-hidden="true"
-          >
-            {nodes.map((d, i) => {
-              if (!d.n) return null
-              const peak = Math.min(44, 212 / nodes.length)
-              const weight = (peak * d.n) / nodes[0].n!
-              const end = ((i + 0.5) * 256) / nodes.length
-              return (
-                <g key={d.name} opacity={focus && focus !== d.name ? 0.3 : 1}>
-                  <SilkRibbon
-                    id={uid + i + 'r'}
-                    source="Analytics"
-                    target={d.name}
-                    gold={chosen === d.name || focus === d.name}
-                    start={128 + (end - 128) * 0.33}
-                    end={end}
-                    width={weight}
-                    peak={peak}
-                    startScale={0.51}
-                    endScale={0.78}
-                  />
-                </g>
-              )
-            })}
-          </svg>
-          <div>
-            {nodes.map((d) => {
-              const tint = ribbonEnds[d.name]
-              const Icon = icons[d.name] || Network
-              return (
-                <button
-                  key={d.name}
-                  aria-pressed={chosen === d.name}
-                  onClick={() => pick(d.name, d.list)}
-                  onMouseEnter={() => highlight(d.name)}
-                  onMouseLeave={() => highlight('')}
-                  onFocus={(e) => {
-                    if (e.currentTarget.matches(':focus-visible'))
-                      highlight(d.name)
-                  }}
-                  onBlur={() => highlight('')}
-                  style={{ borderColor: tint }}
-                >
-                  <Icon size={14} color={tint} />
-                  {d.name}
-                  <b>{mode === 'Turnaround' ? d.n!.toFixed(1) + 'h' : d.n}</b>
-                </button>
-              )
-            })}
+        {!depts.length && <Blank/>}
+        {depts.map(d => {
+          const counts = [0,0,0]
+          for (const gate of d.pending) counts[band(gate.due)]++
+          const total = d.pending.length
+          const sla = total ? Math.round(100*(total-counts[2])/total)+'%' : '—'
+          return <div className="dm-row" key={d.name}>
+            <button onClick={()=>show(d.name,d.list)}>{d.name}</button>
+            <div className="dm-track">
+              {counts.map((n,i)=>{
+                if (!n) return null
+                const label = d.name+' · '+bands[i]+' · '+n+' tasks'
+                return <button key={i} title={label} aria-label={label}
+                  style={{width:100*n/peak+'%',color:signals[i]}}
+                  onClick={()=>show(label,d.list.filter(r=>r.pending.some(g=>g.owner===d.name && band(g.due)===i)))}/>
+              })}
+            </div>
+            <b>{total}</b>
+            <span>{d.time === undefined ? '—' : formatHours(d.time)}</span>
+            <strong title="Pending tasks within deadline">{sla}</strong>
           </div>
-        </div>
-      )}
+        })}
+      </div>
     </Panel>
   )
 }

@@ -1643,11 +1643,21 @@ dialog {
 }
 .panel.flow:fullscreen {
   background: var(--canvas);
-  padding: 4vw;
+  display: grid;
+  /* Equal space above and below keeps the chart centered independently of the toolbar. */
+  grid-template-rows: 1fr min(72%, calc(100% - 156px)) 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  padding: clamp(6px, 2vmin, 24px);
   overflow: auto;
 }
-.flow:fullscreen .diagram {
-  height: 70vh;
+.panel.flow:fullscreen .flow-header {
+  align-self: start;
+}
+.panel.flow:fullscreen .diagram {
+  height: 100%;
+  min-height: 0;
+  max-height: none;
 }
 .workload .soon {
   background: #e8a329;
@@ -3491,7 +3501,7 @@ dialog.ios-sheet > section {
   .home-slide-overview .strip {
     flex: none;
   }
-  .home-slide-overview .panel.flow {
+  .home-slide-overview .panel.flow:not(:fullscreen) {
     flex: 1.15 1 0;
     min-height: 0;
     display: flex;
@@ -4003,3 +4013,29 @@ aside nav a.nav-create.selected:not(.sb-create) {
 }
 
 
+
+.panel.flow:not(:fullscreen) .diagram {
+  margin-top: 16px;
+}
+.flow-columns {
+  position: absolute;
+  bottom: calc(100% + 2px);
+  inset-inline: calc(-1 * var(--node));
+  display: flex;
+  justify-content: space-between;
+  color: var(--text-secondary);
+  font-size: clamp(9px, 1cqw, 11px);
+  font-weight: 600;
+  line-height: 14px;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+.flow-columns span {
+  width: var(--node);
+  text-align: center;
+}
+@media (max-height: 480px) {
+  .panel.flow:fullscreen {
+    grid-template-rows: 1fr calc(100% - 180px) 1fr;
+  }
+}

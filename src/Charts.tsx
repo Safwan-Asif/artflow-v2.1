@@ -16,6 +16,7 @@ import {
   ages,
   dateInput,
   flows,
+  formatHours,
   rejections,
   urgency,
   modes,
@@ -141,6 +142,13 @@ function FlowReadout({
 }
 type Link = { rows: Action[] }
 type Node = { id: string }
+const flowColumns: Record<Mode, [string, string]> = {
+  Workload: ['Projects', 'Dept. tasks'],
+  Overdue: ['Late projects', 'Overdue tasks'],
+  'Waiting Time': ['Waiting projects', 'Waiting time'],
+  Rework: ['Rework projects', 'Rejections'],
+}
+
 export function LivingSankey({
   all,
   now,
@@ -178,6 +186,13 @@ export function LivingSankey({
       now,
     )
     if (!links.length) return
+    // Deduplicate across all outgoing ribbons without changing layout weights.
+    const projects = new Map<string, Set<string>>()
+    for (const link of links) {
+      const ids = projects.get(link.source) ?? new Set<string>()
+      for (const { project } of link.rows) ids.add(project.id)
+      projects.set(link.source, ids)
+    }
     const nodes = [...categories, ...departments]
       .filter((id) => links.some((l) => l.source === id || l.target === id))
       .map((id) => ({ id }))
@@ -225,17 +240,12 @@ export function LivingSankey({
       })
     })
     layout.links.sort((a, b) => a.value - b.value)
-    return { ...layout, scales, peak: maxValue * unit }
+    return { ...layout, projects, scales, peak: maxValue * unit }
   }, [all, now, mode, activeProjects])
   const visible = graph?.links.flatMap((l) => l.rows) ?? []
   const hours = mode === 'Waiting Time'
   const unit = (v: number) =>
-    hours
-      ? Intl.NumberFormat('en', {
-          notation: 'compact',
-          maximumFractionDigits: 1,
-        }).format(v) + 'h'
-      : v
+    hours ? formatHours(v) : v
   const health = mode === 'Workload' ? '' : mode
   const on = (id: string) => ({
     onMouseEnter: () => enter(id),
@@ -349,6 +359,10 @@ export function LivingSankey({
             } as CSSProperties
           }
         >
+          <div className="flow-columns">
+            <span>{flowColumns[mode][0]}</span>
+            <span>{flowColumns[mode][1]}</span>
+          </div>
           <svg
             style={{
               animationName:
@@ -439,7 +453,7 @@ export function LivingSankey({
                 aria-pressed={left ? category === n.id : department === n.id}
                 className={
                   'node ' +
-                  (hours ? 'hours ' : '') +
+                  (hours && !left ? 'hours ' : '') +
                   (left ? 'source' : 'target') +
                   (n.id === lead ? ' lead' : '') +
                   (isConnected ? ' connected' : '') +
@@ -464,7 +478,7 @@ export function LivingSankey({
               >
                 <Badge name={n.id} />
                 <span>{n.id}</span>
-                <b>{unit(n.value!)}</b>
+                <b>{left ? graph.projects.get(n.id)?.size : unit(n.value!)}</b>
               </button>
             )
           })}

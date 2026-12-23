@@ -62,8 +62,8 @@ function deadlineInfo(deadline: number, now: number) {
   if (diff < 0) {
     const abs = -diff
     const amount =
-      abs >= day
-        ? Math.ceil(abs / day) + 'd'
+      abs > 48 * hour
+        ? duration(abs)
         : Math.max(1, Math.ceil(abs / hour)) + 'h'
     return { label: `${amount} past due`, bad: true, warn: false }
   }
@@ -71,7 +71,7 @@ function deadlineInfo(deadline: number, now: number) {
     return { label: 'Due today', bad: false, warn: true }
   }
   const days = Math.ceil(diff / day)
-  return { label: `Due in ${days}d`, bad: false, warn: days <= 2 }
+  return { label: `Due in ${duration(diff)}`, bad: false, warn: days <= 2 }
 }
 
 const Card = memo(function Card({

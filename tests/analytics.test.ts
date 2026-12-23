@@ -1,3 +1,5 @@
+import { duration as elapsed, formatHours } from '../src/metrics.ts'
+import { duration as analyticsDuration } from '../src/analytics.ts'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
@@ -130,4 +132,13 @@ test('pipeline counts parallel gates and drills into distinct workflows', () => 
   row.rejects.push(rejected)
   assert.equal(metric('Quality', 'Rework').value, '1')
   assert.equal(metric('Quality', 'Avg. Time').value, '24h')
+})
+
+test('hour metrics use days above 48 hours without rounding up to another day', () => {
+  for (const [value, label] of [[48, '48h'], [49, '2+ Days'], [64, '2+ Days'], [72, '3 Days'], [72.5, '3+ Days']] as const) {
+    assert.equal(formatHours(value), label)
+    assert.equal(elapsed(value * hour), label)
+    assert.equal(analyticsDuration(value, 'h'), label)
+  }
+  assert.equal(formatHours(12.5), '12.5h')
 })
