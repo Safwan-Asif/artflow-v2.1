@@ -7,6 +7,7 @@ import {
   firstPass,
   groups,
   matches,
+  pipelineMetric,
   record,
   unknown,
 } from '../src/analytics.ts'
@@ -111,4 +112,22 @@ test('first pass includes signed reviewed workflows and examines historical reje
 })
 test('CSV quotes cells and protects spreadsheet formulas', () => {
   assert.equal(csv([['=1+2', 'A"B', 1]]), '"\'=1+2","A""B","1"')
+})
+
+test('pipeline counts parallel gates and drills into distinct workflows', () => {
+  const row = record(p, now)
+  row.pending.push({ ...row.pending[0] })
+  const metric = (name: string, mode: Parameters<typeof pipelineMetric>[2]) =>
+    pipelineMetric([row], name, mode, now)
+  assert.equal(metric('Initiated', 'Workload').value, '1')
+  assert.equal(metric('Quality', 'Workload').value, '2')
+  assert.equal(metric('Quality', 'Overdue').list.length, 1)
+  assert.equal(metric('Arabic', 'Overdue').value, '0')
+  assert.equal(metric('Quality', 'Avg. Time').value, '—')
+  assert.equal(metric('Final Sign-off', 'Workload').value, '0')
+  const rejected = { ...row.pending[0], status: 'Rejected' as const, end: now }
+  row.reviews.push(rejected)
+  row.rejects.push(rejected)
+  assert.equal(metric('Quality', 'Rework').value, '1')
+  assert.equal(metric('Quality', 'Avg. Time').value, '24h')
 })

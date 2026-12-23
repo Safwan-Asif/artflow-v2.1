@@ -1,3 +1,4 @@
+import { GlassPipeline } from './GlassPipeline'
 import { workflowStart } from './domain.ts'
 import { useId, useMemo, useState } from 'react'
 import {
@@ -1015,7 +1016,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
           <div className="an-grid" key={tab}>
             {tab === 'Overview' && (
               <>
-                <Pipeline {...deptProps} />
+                <GlassPipeline rows={rows} now={now} chosen={filters.department} show={show} />
                 {sla}
                 {risk}
                 {brands}

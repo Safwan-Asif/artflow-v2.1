@@ -1,0 +1,196 @@
+.an-grid > .an-panel:has(.gp) {
+  background:
+    radial-gradient(ellipse at 48% 105%, #10845a30, transparent 70%),
+    linear-gradient(155deg, var(--tile), var(--surface));
+  gap: 5px;
+}
+.gp {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.gp small {
+  font-size: 11px;
+}
+.gp-scroll {
+  flex: 1;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+  margin: 0 -13px -13px;
+}
+.gp-stage {
+  height: 100%;
+  display: flex;
+  position: relative;
+  isolation: isolate;
+  align-items: center;
+  justify-content: space-evenly;
+  background: radial-gradient(ellipse at 50% 84%, #0bea9626, transparent 66%);
+}
+.gp-stage:before {
+  content: '';
+  position: absolute;
+  inset: 68% -0% 0;
+  z-index: -1;
+  background:
+    repeating-linear-gradient(0deg, #69ebc627 0 1px, transparent 1px 14px),
+    repeating-linear-gradient(90deg, #69ebc61c 0 1px, transparent 1px 58px);
+  transform: perspective(80px) rotateX(48deg);
+  transform-origin: center bottom;
+  mask-image: linear-gradient(transparent, #000 75%, transparent);
+}
+.gp-wave {
+  position: absolute;
+  top: 14%;
+  height: 68%;
+  width: 100%;
+  left: 0;
+  z-index: -1;
+  filter: drop-shadow(0 0 6px #58ffda85);
+  animation: gp-drift 7s ease-in-out infinite alternate;
+}
+@keyframes gp-drift {
+  to {
+    transform: translateY(6%) scaleY(0.84);
+  }
+}
+.analytics .gp-tile {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6%;
+  background: none;
+  border: 0;
+  padding: 0;
+  width: 11.5%;
+  max-width: 112px;
+  height: 66%;
+  max-height: 144px;
+  color: white;
+  text-shadow: 0 1px 4px #00162e;
+  scroll-snap-align: center;
+  transition:
+    transform 0.26s,
+    filter 0.26s;
+}
+.gp-face {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 10px;
+  transform: perspective(330px) rotateY(-24deg) skewY(-10deg);
+  background:
+    linear-gradient(145deg, #ffffff42, transparent 34%),
+    linear-gradient(
+      165deg,
+      color-mix(in srgb, var(--jewel) 77%, #00251e),
+      #041923d9 65%,
+      color-mix(in srgb, var(--jewel) 56%, #011f19)
+    );
+  border: 1px solid var(--jewel);
+  border-left: 3px solid color-mix(in srgb, var(--jewel), white);
+  box-shadow:
+    inset 0 1px 2px #ffffffae,
+    inset 0 0 15px color-mix(in srgb, var(--jewel) 47%, transparent),
+    0 0 18px color-mix(in srgb, var(--jewel) 30%, transparent);
+  -webkit-box-reflect: below 4px linear-gradient(transparent 76%, #0005);
+}
+.gp-tile:after {
+  content: '';
+  position: absolute;
+  inset: auto 3% -4%;
+  height: 4px;
+  background: var(--jewel);
+  filter: blur(5px);
+  transform: rotate(-9deg);
+  z-index: -1;
+}
+.analytics .gp-tile .lucide {
+  width: 24px;
+  height: 24px;
+  filter: drop-shadow(0 0 6px var(--jewel));
+}
+.gp-ar {
+  font: 700 24px/24px Arial;
+}
+.gp-name {
+  display: grid;
+  place-items: center;
+  height: 2.3em;
+  line-height: 1.1;
+  font-size: clamp(10px, 0.85cqw, 13px);
+  font-weight: 600;
+}
+.gp-tile strong {
+  font-size: clamp(17px, 1.45cqw, 23px);
+  letter-spacing: -0.04em;
+  animation: gp-rise 0.25s ease-out;
+}
+@keyframes gp-rise {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.gp-tile em {
+  position: absolute;
+  right: -5px;
+  top: -10px;
+  background: #ce304e;
+  font: 700 10px/17px var(--font-sans);
+  min-width: 17px;
+  border: 1px solid #ff96ab;
+  border-radius: 14px;
+  padding: 0 4px;
+  box-shadow: 0 0 9px #ff426899;
+}
+.analytics .gp-tile:disabled {
+  opacity: 0.78;
+  cursor: default;
+}
+.gp-tile:enabled:is(:hover, :focus-visible) {
+  transform: translateY(-5px);
+  filter: brightness(1.23);
+}
+@container analytics (max-width:1120px) {
+  .an-grid > .an-panel:has(.gp) {
+    grid-column: span 12;
+    height: 247px;
+  }
+}
+@container analytics (max-width:765px) {
+  .analytics .gp-stage {
+    min-width: 735px;
+  }
+  .gp-name {
+    font-size: 11px;
+  }
+  .an-grid > .an-panel:has(.gp) {
+    height: 284px;
+  }
+  .an-panel:has(.gp) .an-modes button {
+    padding: 5px 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gp-wave,
+  .gp-tile strong {
+    animation: none;
+  }
+  .analytics .gp-tile {
+    transition: none;
+  }
+}
+@container analytics (min-width:1121px) and (max-width:1340px) {
+  .gp-name {font-size: 10px; letter-spacing: -.03em}
+  .analytics .gp-tile {width: 12.5%}
+  .analytics .gp-tile .lucide {width: 20px; height: 20px}
+  .gp-tile strong {font-size: 16px}
+  .an-panel:has(.gp) .an-modes button {padding-inline: 6px}
+}
