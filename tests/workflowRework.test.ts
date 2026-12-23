@@ -945,12 +945,30 @@ test('batch inspectBatch & batchCommand validate Modify Artwork and Revision Dig
       { ...entry(dpRow2), link: 'https://example.com/rev2.pdf', confirm: dp2.id },
     ],
   }
-  const okRevInspect = inspectBatch(okRevBatch, dirWithDp, [m1, m2, dp1, dp2], [])
+  // While dp1/dp2 are still In Review, even passing confirm must block launch
+  const inReviewRevInspect = inspectBatch(okRevBatch, dirWithDp, [m1, m2, dp1, dp2], [])
+  assert.equal(inReviewRevInspect.ready, false)
+  assert.ok(inReviewRevInspect.rows[0].issue.includes('In Review workflow active'))
+
+  // Once dp1/dp2 are Approved/Signed, Revision batch is ready immediately with no bypass
+  const dp1Approved: Project = { ...dp1, signed: now - 3 * day }
+  const dp2Approved: Project = { ...dp2, signed: now - 3 * day }
+  const dirWithApprovedDp = catalog([p1, p2, pNoMaster], [m1, m2, dp1Approved, dp2Approved])
+  const approvedDpRow1 = dirWithApprovedDp.products.find((r) => r.sku === 'BAT-1')!
+  const approvedDpRow2 = dirWithApprovedDp.products.find((r) => r.sku === 'BAT-2')!
+  const cleanRevBatch: Batch = {
+    ...okRevBatch,
+    rows: [
+      { ...entry(approvedDpRow1), link: 'https://example.com/rev1.pdf' },
+      { ...entry(approvedDpRow2), link: 'https://example.com/rev2.pdf' },
+    ],
+  }
+  const okRevInspect = inspectBatch(cleanRevBatch, dirWithApprovedDp, [m1, m2, dp1Approved, dp2Approved], [])
   assert.equal(okRevInspect.ready, true)
   const launchedRev = await batchCommand(
-    okRevBatch,
-    dirWithDp,
-    [m1, m2, dp1, dp2],
+    cleanRevBatch,
+    dirWithApprovedDp,
+    [m1, m2, dp1Approved, dp2Approved],
     [],
     async () => ({ file: samplePng }),
   )

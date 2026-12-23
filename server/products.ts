@@ -5,7 +5,12 @@ import {
   type Product,
   type RecordData,
 } from '../src/libraryData.ts'
-import { activeMatch, sameProduct, shortId } from '../src/productMatch.ts'
+import {
+  existingStageProjects,
+  inReviewMatch,
+  sameProduct,
+  shortId,
+} from '../src/productMatch.ts'
 
 type ProductStore = {
   registrations: () => RecordData[] | Promise<RecordData[]>
@@ -76,17 +81,42 @@ export async function bindProduct(tx: ProductStore, p: Project, c: Command) {
   }
   p.productId = product.productId
   p.sku = product.sku
-  const active = activeMatch(
-    await tx.listProjects(),
+  const allProjects = await tx.listProjects()
+  const isNewArt =
+    w.workflowType === 'artwork' && w.artworkSubtype !== 'Modify'
+  const isNewProof =
+    w.workflowType === 'digital_proof' && w.proofSubtype !== 'Revision'
+  const stageHistory = existingStageProjects(
+    allProjects,
     product,
     p.supplier,
     w.workflowType,
   )
-  if (active)
+  const inReview = inReviewMatch(
+    allProjects,
+    product,
+    p.supplier,
+    w.workflowType,
+  )
+  if (inReview) {
+    const ref = inReview.workflow?.referenceCode || inReview.title
     requireValid(
-      c.fields.confirmActive === active.id,
-      'An active workflow already exists for this product, supplier and stage. Review it before continuing.',
+      false,
+      `Workflow ${ref} is still In Review for this product. Wait for approval, or close or cancel it before launching another.`,
     )
+  }
+  if (isNewArt && stageHistory.length > 0) {
+    requireValid(
+      false,
+      'Master Artwork already exists for this SKU. Switch to Modify Artwork instead.',
+    )
+  }
+  if (isNewProof && p.supplier.trim() && stageHistory.length > 0) {
+    requireValid(
+      false,
+      'Digital Proof already exists for this SKU and supplier. Switch to Revision Digital Proof instead.',
+    )
+  }
   if (!p.sku)
     p.log.push({
       label: 'Item code pending · ' + shortId(product.productId!),

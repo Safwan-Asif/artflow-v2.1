@@ -26,6 +26,7 @@ import '@fontsource-variable/inter/index.css'
 import './style.css'
 import './emerald.css'
 import './signature.css'
+import './overlays.css'
 import { lazy, Suspense } from 'react'
 import { Brief } from './Brief'
 import { SidebarRail } from './SidebarRail'
@@ -52,6 +53,14 @@ import { LivingSankey, Trend, Workload } from './Charts'
 import { Inspector } from './Inspector'
 import { Board, type Open } from './Board'
 import { NewWorkflowPage } from './NewWorkflowPage'
+import { KpiDrilldownModal } from './KpiDrilldownModal'
+import { NotificationDrawer } from './NotificationDrawer'
+import {
+  deriveNotifications,
+  readNotificationState,
+  saveNotificationState,
+  type NotificationReadState,
+} from './overlayData'
 import {
   AvatarMenu,
   SettingsDialog,
@@ -302,7 +311,22 @@ function Dashboard({
   const [accountMenuOpen, setAccountMenuOpen] = useState(false)
   const profile = (user.demo ? 'sandbox-' : '') + user.role + '-' + user.name
   const pref = prefs.theme
-  const [visit] = useState(Number(localStorage['visit-' + profile]) || now)
+  const [notifState, setNotifState] = useState<NotificationReadState>(() =>
+    readNotificationState(profile),
+  )
+  useEffect(() => {
+    setNotifState(readNotificationState(profile))
+  }, [profile])
+  const updateNotifState = useCallback(
+    (fn: (prev: NotificationReadState) => NotificationReadState) => {
+      setNotifState((prev) => {
+        const next = fn(prev)
+        saveNotificationState(profile, next)
+        return next
+      })
+    },
+    [profile],
+  )
   const marketing = user.role === 'Marketing'
   const homeDeck = route === '/' && showCharts && projects.length > 0
   const [activeSlide, setActiveSlide] = useState<0 | 1>(0)
@@ -611,8 +635,41 @@ function Dashboard({
     }
     requestAnimationFrame(goBoard)
   }
-  const changes = filtered.filter((p) =>
-    p.log.some((e) => e.recorded > visit && e.recorded <= now),
+  const notifications = useMemo(
+    () => deriveNotifications(projects, now, prefs.notifications, notifState),
+    [projects, now, prefs.notifications, notifState],
+  )
+  const unreadNotifCount = useMemo(
+    () => notifications.filter((n) => n.unread).length,
+    [notifications],
+  )
+  const markNotifsRead = useCallback(
+    (ids: string[]) => {
+      if (!ids.length) return
+      updateNotifState((prev) => {
+        const merged = [...new Set([...prev.readIds, ...ids])]
+        return { ...prev, readIds: merged }
+      })
+    },
+    [updateNotifState],
+  )
+  const markAllNotifsRead = useCallback(() => {
+    const maxAt = notifications.reduce((m, n) => Math.max(m, n.at), now)
+    updateNotifState((prev) => ({
+      ...prev,
+      lastMarkedAllReadAt: Math.max(prev.lastMarkedAllReadAt, maxAt),
+      readIds: [],
+    }))
+  }, [notifications, now, updateNotifState])
+  const dismissNotifs = useCallback(
+    (ids: string[]) => {
+      if (!ids.length) return
+      updateNotifState((prev) => ({
+        ...prev,
+        dismissedIds: [...new Set([...prev.dismissedIds, ...ids])],
+      }))
+    },
+    [updateNotifState],
   )
   const counts = projects.filter((p) => !p.closed && !p.state)
   const inspector = modal === 'inspector' && !!selected
@@ -662,31 +719,30 @@ function Dashboard({
     overlay = <Palette projects={projects} open={open} close={close} />
   if (modal === 'results')
     overlay = (
-      <Modal title={results.title} close={close}>
-        <div className="results">
-          {[results.rows, results.previous].map((rows, i) =>
-            i && !rows.length ? null : (
-              <div key={i}>
-                {results.previous.length > 0 && (
-                  <h3>{i ? 'Previous period' : 'Selected period'}</h3>
-                )}
-                {rows.length ? (
-                  rows.map((p) => (
-                    <button key={p.id} onClick={() => open(p, true)}>
-                      {p.title}
-                      <small>
-                        {stage(p)} · {date(p.closed ?? p.log.at(-1)?.recorded)}
-                      </small>
-                    </button>
-                  ))
-                ) : (
-                  <Empty>No records to show</Empty>
-                )}
-              </div>
-            ),
-          )}
-        </div>
-      </Modal>
+      <KpiDrilldownModal
+        title={results.title}
+        rows={results.rows}
+        previous={results.previous}
+        now={now}
+        openProject={open}
+        close={close}
+      />
+    )
+  if (modal === 'notifications')
+    overlay = (
+      <NotificationDrawer
+        items={notifications}
+        now={now}
+        onInspect={inspect}
+        onMarkRead={markNotifsRead}
+        onMarkAllRead={markAllNotifsRead}
+        onDismiss={dismissNotifs}
+        onOpenSettings={() => {
+          setSettingsSection('notifications')
+          show('settings')
+        }}
+        close={close}
+      />
     )
   if (selected && (inspector || modal === 'full'))
     overlay = (
@@ -766,12 +822,25 @@ function Dashboard({
                 <Search />
               </button>
               <button
-                title="Notifications"
-                aria-label="Notifications"
-                onClick={() => display('Changes since last visit', changes)}
+                className="ov-bell-btn"
+                title={
+                  unreadNotifCount > 0
+                    ? `Notifications (${unreadNotifCount} unread)`
+                    : 'Notifications'
+                }
+                aria-label={
+                  unreadNotifCount > 0
+                    ? `Notifications, ${unreadNotifCount} unread`
+                    : 'Notifications'
+                }
+                onClick={() => show('notifications')}
               >
                 <Bell />
-                {changes.length > 0 && <i />}
+                {unreadNotifCount > 0 && (
+                  <span className="ov-bell-badge" aria-hidden="true">
+                    {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
+                  </span>
+                )}
               </button>
               <span className="acct-header-mobile-only">{headerAvatar}</span>
             </div>
@@ -1000,6 +1069,10 @@ function Dashboard({
                   projects={projects}
                   now={now}
                   back={() => navigate(prevRouteRef.current || '/')}
+                  openProject={(p) => {
+                    navigate('/')
+                    open(p)
+                  }}
                   onSwitchAccount={onSignOut}
                   extract={async (request) => {
                     const res = await fetch('/api/workflow/extract', {

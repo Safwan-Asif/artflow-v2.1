@@ -10,7 +10,11 @@ import {
   type Directory,
   type ProductRow,
 } from './libraryData.ts'
-import { activeMatch, sameProduct } from './productMatch.ts'
+import {
+  hasExistingStageHistory,
+  inReviewMatch,
+  sameProduct,
+} from './productMatch.ts'
 
 export type Settings = Pick<
   DraftState,
@@ -261,7 +265,24 @@ export function inspectBatch(
     const revProofSource = isRevisionProof
       ? resolveProofRevisionSource(p, effSupplier || undefined, r.previousId)
       : undefined
-    const conflict = p && activeMatch(projects, p, effSupplier, s.workflowType)
+    const isNewArt = isArtwork && s.artworkSubtype !== 'Modify'
+    const isNewProof =
+      s.workflowType === 'digital_proof' && s.proofSubtype !== 'Revision'
+    const hasStageHistory =
+      !!p &&
+      (isNewArt
+        ? Boolean(p.master?.versions.length) ||
+          hasExistingStageHistory(projects, p, '', 'artwork')
+        : isNewProof && effSupplier
+          ? hasExistingStageHistory(
+              projects,
+              p,
+              effSupplier,
+              'digital_proof',
+            )
+          : false)
+    const conflict =
+      p && inReviewMatch(projects, p, effSupplier, s.workflowType)
     const issue: string[] = []
     if (!isArtwork && !effSupplier)
       issue.push('Select supplier')
@@ -314,7 +335,11 @@ export function inspectBatch(
       for (const k of r.files)
         if (!unused.delete(k)) issue.push('Remap missing or repeated file')
     }
-    if (conflict && conflict.id !== r.confirm) issue.push('Active workflow')
+    if (conflict) issue.push('In Review workflow active')
+    if (isNewArt && hasStageHistory)
+      issue.push('Existing artwork — switch batch to Modify')
+    if (isNewProof && effSupplier && hasStageHistory)
+      issue.push('Existing proof — switch batch to Revision')
     const t = (v: string) => Date.parse(v + '+03:00')
     const received = t(s.receivedAt),
       review = s.historical && s.reviewAt ? t(s.reviewAt) : received

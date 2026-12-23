@@ -1495,3 +1495,127 @@
     max-width: 200px;
   }
 }
+
+/* Smart Version Switch & In Review Blocker Banners */
+.nw-smart-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--tile);
+  margin-top: 10px;
+}
+
+.nw-smart-warn {
+  border-color: color-mix(in srgb, #d97706 45%, var(--border));
+  background: color-mix(in srgb, #d97706 8%, var(--tile));
+}
+
+.nw-smart-block {
+  border-color: color-mix(in srgb, #dc2626 45%, var(--border));
+  background: color-mix(in srgb, #dc2626 8%, var(--tile));
+}
+
+.nw-smart-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.nw-smart-copy strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.nw-smart-copy small {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.nw-smart-action {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Prominent Next Version & Previous Versions Selector Panel */
+.nw-version-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--tile);
+}
+
+.nw-version-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.nw-version-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nw-version-inline-edit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.nw-version-badge-input {
+  width: 78px !important;
+  min-height: 36px !important;
+  padding: 6px 10px !important;
+  font-size: 14px !important;
+  font-weight: 600;
+  text-align: center;
+}
+
+.nw-prev-ver-block {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.nw-prev-compact {
+  padding: 10px 12px;
+  gap: 12px;
+}
+
+.nw-prev-compact .nw-artwork-preview-media {
+  width: 72px;
+}
+
+.nw-prev-compact .nw-artwork-preview-media .art {
+  width: 72px;
+  height: 72px;
+  border-radius: 8px;
+}
+
+@media (max-width: 640px) {
+  .nw-smart-banner {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .nw-smart-action {
+    width: 100%;
+    justify-content: center;
+  }
+}
+

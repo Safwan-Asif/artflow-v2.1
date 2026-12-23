@@ -115,22 +115,24 @@ export type SupplierRow = Supplier & {
 
 function projectStatus(p: Project, itemIdx: number) {
   const v = p.items[itemIdx]?.versions.at(-1)
-  const rejected = v?.gates.some((g) => g.status === 'Rejected')
-  const approved = p.signed || p.closed
+  const rejected = Boolean(v?.gates.some((g) => g.status === 'Rejected'))
+  const approved = p.signed || (!rejected && p.closed ? p.closed : undefined)
   return {
     v,
     approved,
     status:
       p.state ||
-      (approved
+      (p.signed
         ? 'Approved'
         : rejected
           ? 'Declined'
-          : !v
-            ? 'Awaiting upload'
-            : v.gates.some((g) => g.status === 'Pending')
-              ? 'In review'
-              : 'Sign-off'),
+          : approved
+            ? 'Approved'
+            : !v
+              ? 'Awaiting upload'
+              : v.gates.some((g) => g.status === 'Pending')
+                ? 'In review'
+                : 'Sign-off'),
   }
 }
 
@@ -1078,6 +1080,105 @@ export function getPreviousVersionPreviews(
 }
 
 /**
+ * Returns the FULL reverse-chronological previous version list for Start Workflow
+ * dropdowns across all workflow types so users can inspect every Approved, Declined,
+ * and In Review version and choose which exact version to base the new workflow on.
+ */
+export function getAllPreviousVersionPreviews(
+  row: ProductRow | undefined,
+  workflowType: WorkflowType,
+  supplier?: string,
+): WorkflowSourceMatch[] {
+  if (!row) return []
+
+  const masterVersions: WorkflowSourceMatch[] = (row.master?.versions || [])
+    .slice()
+    .sort((a, b) => b.versionNumber - a.versionNumber || b.at - a.at)
+    .map((v) => {
+      const proof =
+        v.submission.p.items[v.submission.item]?.versions[v.localIndex]
+      const fileId =
+        v.fileId || proof?.file || v.submission.p.workflow?.attachmentId
+      const link = v.submission.p.workflow?.attachmentLink
+      return {
+        kind: 'artwork' as const,
+        project: v.submission.p,
+        proof,
+        fileId,
+        link,
+        fileName: v.submission.p.workflow?.attachmentFileName,
+        versionNumber: v.versionNumber,
+        supplier: '',
+        status: v.status,
+        at: v.at,
+        group: 'master_artwork' as const,
+        label: formatSourceLabel('artwork', v.versionNumber, v.status, ''),
+      }
+    })
+
+  if (workflowType === 'artwork') {
+    return masterVersions
+  }
+
+  const dpOptions = getDigitalProofRevisionOptions(row)
+  const normSup = key(supplier || '')
+  const matchingDpVersions: WorkflowSourceMatch[] = normSup
+    ? dpOptions
+        .filter((o) => key(o.supplier) === normSup)
+        .flatMap((o) => o.versions)
+        .slice()
+        .sort((a, b) => b.versionNumber - a.versionNumber || b.at - a.at)
+    : []
+
+  if (workflowType === 'digital_proof') {
+    return [...matchingDpVersions, ...masterVersions]
+  }
+
+  // Later proof stages (cromalin / cylinder_proof): prior same-stage for supplier + DP for supplier + Master Artwork
+  const stageIdx = types.indexOf(workflowType)
+  const sameStageVersions: WorkflowSourceMatch[] = []
+  if (stageIdx >= 2 && normSup && row.journeys) {
+    for (const j of row.journeys) {
+      if (key(j.supplier) !== normSup) continue
+      for (const h of j.history) {
+        if (h.stage !== stageIdx) continue
+        const p = h.p
+        if (!p) continue
+        const proof = p.items[h.item]?.versions.at(-1)
+        const fileId = proof?.file || p.workflow?.attachmentId
+        const link = p.workflow?.attachmentLink
+        const status = h.approved
+          ? 'Approved'
+          : proof?.gates.some((g) => g.status === 'Rejected')
+            ? 'Declined'
+            : proof?.gates.some((g) => g.status === 'Pending')
+              ? 'In Review'
+              : h.status || 'Pending'
+        sameStageVersions.push({
+          kind: 'digital_proof',
+          project: p,
+          proof,
+          fileId,
+          link,
+          fileName: p.workflow?.attachmentFileName,
+          versionNumber: h.number,
+          supplier: j.supplier,
+          status,
+          at: proof?.at || h.at || p.registered,
+          group: 'supplier_dp',
+          label: `${types[stageIdx] === 'cromalin' ? 'Cromalin' : 'Cylinder Proof'} ${formatVersionCode(h.number)} · ${status}${j.supplier ? ` · ${j.supplier}` : ''}`,
+        })
+      }
+    }
+    sameStageVersions.sort(
+      (a, b) => b.versionNumber - a.versionNumber || b.at - a.at,
+    )
+  }
+
+  return [...sameStageVersions, ...matchingDpVersions, ...masterVersions]
+}
+
+/**
  * Shared single-source-of-truth resolver used by Project Details.
  * Mirrors the exact confirmed rules from the Single-SKU Launcher:
  * - Modify Artwork: single latest Master Artwork (even if Declined)
@@ -1219,10 +1320,16 @@ export function resolveProjectPreviousVersions(
         masterList.find((m) => isApprovedStatus(m.status)) || masterList[0]
       )
     }
-    // For Modify Artwork & Revision DP: honor explicit source if still the newest or return newest overall
+    // For Modify Artwork & Revision DP: honor explicit user-selected base version if present
     if (isModifyArtwork && directId) {
-      const directMatch = masterList.find((m) => m.project.id === directId)
-      if (directMatch && masterList[0].project.id === directId) return directMatch
+      const baseVer = p.workflow?.baseVersion
+      const directMatch =
+        (baseVer
+          ? masterList.find(
+              (m) => m.project.id === directId && m.versionNumber === baseVer,
+            )
+          : undefined) || masterList.find((m) => m.project.id === directId)
+      if (directMatch) return directMatch
     }
     return masterList[0]
   }

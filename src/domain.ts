@@ -103,6 +103,7 @@ export type WorkflowMeta = {
   historical?: boolean
   designFirst?: boolean
   previousId?: string
+  baseVersion?: number
   nextStages?: SharedStageLink[]
   intendedSupplier?: string
   sharedFrom?: SharedArtworkRef
@@ -459,6 +460,10 @@ export function apply(
               artworkSubtype: meta?.artworkSubtype,
               proofSubtype: meta?.proofSubtype,
               previousId: meta?.previousId,
+              baseVersion:
+                typeof meta?.baseVersion === 'number' && meta.baseVersion > 0
+                  ? meta.baseVersion
+                  : undefined,
               intendedSupplier: isNewArtwork ? intendedSupplier : undefined,
               sharedFrom: meta?.sharedFrom,
               priority,

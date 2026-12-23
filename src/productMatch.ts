@@ -64,3 +64,87 @@ export function activeMatch(
         (product.sku && key(p.sku) === key(product.sku))),
   )
 }
+
+export function sameStageProduct(
+  p: Project,
+  product: Pick<Product, 'sku' | 'productId'>,
+  supplier: string,
+  type: WorkflowType,
+) {
+  const wfType = p.workflow?.workflowType
+  if (wfType !== type) return false
+  const sameProd =
+    (product.productId && p.productId && product.productId === p.productId) ||
+    (!!product.sku && !!p.sku && key(p.sku) === key(product.sku))
+  if (!sameProd) return false
+  if (type === 'artwork') return true
+  return key(p.supplier) === key(supplier)
+}
+
+export type WorkflowLifecycleStatus =
+  | 'in_review'
+  | 'approved'
+  | 'declined'
+  | 'inactive'
+
+export function projectWorkflowStatus(p: Project): WorkflowLifecycleStatus {
+  if (p.closed || p.state === 'Cancelled') return 'inactive'
+  if (p.signed) return 'approved'
+  const items = p.items || []
+  const latestVersions = items
+    .map((item) => item.versions?.at(-1))
+    .filter((v): v is NonNullable<typeof v> => Boolean(v))
+  const allGates = latestVersions.flatMap((v) => v.gates || [])
+  if (allGates.some((g) => g.status === 'Rejected')) return 'declined'
+  if (
+    latestVersions.length > 0 &&
+    latestVersions.every(
+      (v) =>
+        (v.gates?.length || 0) > 0 &&
+        v.gates.every((g) => g.status === 'Approved'),
+    )
+  ) {
+    return 'approved'
+  }
+  return 'in_review'
+}
+
+export function existingStageProjects(
+  projects: Project[],
+  product: Pick<Product, 'sku' | 'productId'>,
+  supplier: string,
+  type: WorkflowType,
+) {
+  return projects
+    .filter(
+      (p) =>
+        p.state !== 'Cancelled' &&
+        sameStageProduct(p, product, supplier, type),
+    )
+    .sort(
+      (a, b) =>
+        (b.workflow?.historical ? (b.received ?? b.registered) : b.registered) -
+        (a.workflow?.historical ? (a.received ?? a.registered) : a.registered),
+    )
+}
+
+export function inReviewMatch(
+  projects: Project[],
+  product: Pick<Product, 'sku' | 'productId'>,
+  supplier: string,
+  type: WorkflowType,
+) {
+  return existingStageProjects(projects, product, supplier, type).find(
+    (p) => projectWorkflowStatus(p) === 'in_review',
+  )
+}
+
+export function hasExistingStageHistory(
+  projects: Project[],
+  product: Pick<Product, 'sku' | 'productId'>,
+  supplier: string,
+  type: WorkflowType,
+) {
+  return existingStageProjects(projects, product, supplier, type).length > 0
+}
+

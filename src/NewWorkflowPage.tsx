@@ -54,6 +54,7 @@ import {
 import { attachment } from './Forms'
 import {
   formatVersionCode,
+  getAllPreviousVersionPreviews,
   getDigitalProofRevisionOptions,
   getPreviousVersionPreviews,
   isApprovedStatus,
@@ -70,8 +71,9 @@ import {
 import { Artwork } from './ProofViewer'
 import { date, dateInput } from './metrics'
 import {
-  activeMatch,
   candidates,
+  hasExistingStageHistory,
+  inReviewMatch,
   productLabel,
   sameProduct,
   shortId,
@@ -172,6 +174,7 @@ type Props = {
   projects: Project[]
   now: number
   back: () => void
+  openProject?: (p: Project) => void
   onSwitchAccount?: () => void
   extract?: (request: string) => Promise<WorkflowExtractionResult>
   save: (c: Command) => Promise<void>
@@ -463,6 +466,7 @@ export function NewWorkflowPage({
   projects,
   now,
   back,
+  openProject,
   onSwitchAccount,
   save,
 }: Props) {
@@ -493,7 +497,6 @@ export function NewWorkflowPage({
   const [step, setStep] = useState(0)
   const [media, setMedia] = useState<File[]>([])
   const [draftId, setDraftId] = useState(form.draftId)
-  const [confirmed, setConfirmed] = useState('')
   const [batchConfirmed, setBatchConfirmed] = useState(false)
 
   // Slide 2 smart lookup & filter state
@@ -850,7 +853,73 @@ export function NewWorkflowPage({
     }
   }, [form.supplier, isBatch, isRevisionProof, revisionSupplierOptions])
 
+  // Full reverse-chronological history across ALL workflow types (Approved, Declined, In Review)
+  const allPreviousVersions = useMemo(() => {
+    if (isBatch || !matched) return []
+    return getAllPreviousVersionPreviews(
+      matched,
+      form.workflowType,
+      isArtwork ? undefined : effectiveSupplier || undefined,
+    )
+  }, [effectiveSupplier, form.workflowType, isArtwork, isBatch, matched])
+
+  const existingMasterHistory = useMemo(() => {
+    if (!matched) return []
+    return getAllPreviousVersionPreviews(matched, 'artwork')
+  }, [matched])
+
+  const existingSupplierProofHistory = useMemo(() => {
+    if (!matched || isArtwork || !effectiveSupplier) return []
+    return getAllPreviousVersionPreviews(
+      matched,
+      'digital_proof',
+      effectiveSupplier,
+    ).filter((v) => v.kind === 'digital_proof')
+  }, [effectiveSupplier, isArtwork, matched])
+
+  const selectedPreviewSource = useMemo(() => {
+    if (!allPreviousVersions.length) return undefined
+    if (previewVersionKey) {
+      const hit = allPreviousVersions.find(
+        (v) => `${v.project.id}:${v.versionNumber}` === previewVersionKey,
+      )
+      if (hit) return hit
+    }
+    if (isRevisionProof && chosenRevisionVersion) {
+      const revHit = allPreviousVersions.find(
+        (v) =>
+          v.project.id === chosenRevisionVersion.project.id &&
+          v.versionNumber === chosenRevisionVersion.versionNumber,
+      )
+      if (revHit) return revHit
+    }
+    if (isNewDigitalProof) {
+      return (
+        allPreviousVersions.find(
+          (v) => v.kind === 'artwork' && isApprovedStatus(v.status),
+        ) ||
+        allPreviousVersions.find((v) => v.kind === 'artwork') ||
+        allPreviousVersions[0]
+      )
+    }
+    if (isModifyArtwork) {
+      return (
+        allPreviousVersions.find((v) => isApprovedStatus(v.status)) ||
+        allPreviousVersions[0]
+      )
+    }
+    return allPreviousVersions[0]
+  }, [
+    allPreviousVersions,
+    chosenRevisionVersion,
+    isModifyArtwork,
+    isNewDigitalProof,
+    isRevisionProof,
+    previewVersionKey,
+  ])
+
   const step4PreviousVersions = useMemo(() => {
+    if (allPreviousVersions.length) return allPreviousVersions
     if (isBatch || !matched) return []
     if (isModifyArtwork) {
       return getPreviousVersionPreviews(matched, 'modify_artwork')
@@ -872,37 +941,13 @@ export function NewWorkflowPage({
     return []
   }, [
     activeRevisionSupplierOpt?.supplier,
+    allPreviousVersions,
     effectiveSupplier,
     isBatch,
     isModifyArtwork,
     isNewDigitalProof,
     isRevisionProof,
     matched,
-  ])
-
-  const selectedPreviewSource = useMemo(() => {
-    if (!step4PreviousVersions.length) return undefined
-    if (isRevisionProof) {
-      if (previewVersionKey) {
-        const previewHit = step4PreviousVersions.find(
-          (v) => `${v.project.id}:${v.versionNumber}` === previewVersionKey,
-        )
-        if (previewHit) return previewHit
-      }
-      return chosenRevisionVersion || step4PreviousVersions[0]
-    }
-    if (previewVersionKey) {
-      const hit = step4PreviousVersions.find(
-        (v) => `${v.project.id}:${v.versionNumber}` === previewVersionKey,
-      )
-      if (hit) return hit
-    }
-    return step4PreviousVersions[0]
-  }, [
-    chosenRevisionVersion,
-    isRevisionProof,
-    previewVersionKey,
-    step4PreviousVersions,
   ])
 
   const selectedSources = useMemo(() => {
@@ -912,23 +957,19 @@ export function NewWorkflowPage({
           ? p.productId === entry.productId
           : !!entry.sku && key(p.sku) === key(entry.sku),
       )
-      const source: WorkflowSourceMatch | undefined = isModifyArtwork
-        ? !isBatch && selectedPreviewSource
-          ? selectedPreviewSource
-          : resolveMasterArtworkSource(prod)
+      const source: WorkflowSourceMatch | undefined = !isBatch && selectedPreviewSource
+        ? selectedPreviewSource
+        : isModifyArtwork
+          ? resolveMasterArtworkSource(prod)
           : isRevisionProof
-            ? !isBatch && selectedPreviewSource
-              ? selectedPreviewSource
-              : !isBatch && chosenRevisionVersion
-                ? chosenRevisionVersion
-                : resolveProofRevisionSource(
-                    prod,
-                    entry.override.supplier || form.supplier || undefined,
-                    entry.previousId,
-                  )
-            : isNewDigitalProof && !isBatch
-              ? selectedPreviewSource
-              : undefined
+            ? !isBatch && chosenRevisionVersion
+              ? chosenRevisionVersion
+              : resolveProofRevisionSource(
+                  prod,
+                  entry.override.supplier || form.supplier || undefined,
+                  entry.previousId,
+                )
+            : undefined
       return { entry, prod, source }
     })
   }, [
@@ -937,7 +978,6 @@ export function NewWorkflowPage({
     form.supplier,
     isBatch,
     isModifyArtwork,
-    isNewDigitalProof,
     isRevisionProof,
     selectedEntries,
     selectedPreviewSource,
@@ -953,8 +993,45 @@ export function NewWorkflowPage({
 
   const conflict = useMemo(() => {
     if (!isLabels || isBatch || !matched) return undefined
-    return activeMatch(projects, matched, effectiveSupplier, form.workflowType)
+    return inReviewMatch(projects, matched, effectiveSupplier, form.workflowType)
   }, [effectiveSupplier, form.workflowType, isBatch, isLabels, matched, projects])
+
+  const needsModifyArtworkSwitch = useMemo(() => {
+    if (!isLabels || isBatch || !matched || !isNewArtwork) return false
+    return (
+      existingMasterHistory.length > 0 ||
+      hasExistingStageHistory(projects, matched, '', 'artwork')
+    )
+  }, [existingMasterHistory.length, isBatch, isLabels, isNewArtwork, matched, projects])
+
+  const needsRevisionProofSwitch = useMemo(() => {
+    if (
+      !isLabels ||
+      isBatch ||
+      !matched ||
+      !isNewDigitalProof ||
+      !effectiveSupplier
+    ) {
+      return false
+    }
+    return (
+      existingSupplierProofHistory.length > 0 ||
+      hasExistingStageHistory(
+        projects,
+        matched,
+        effectiveSupplier,
+        'digital_proof',
+      )
+    )
+  }, [
+    effectiveSupplier,
+    existingSupplierProofHistory.length,
+    isBatch,
+    isLabels,
+    isNewDigitalProof,
+    matched,
+    projects,
+  ])
 
   const recommendedVersion = useMemo(
     () => recommendedVersionFor(matched, effectiveSupplier, form.workflowType),
@@ -965,6 +1042,26 @@ export function NewWorkflowPage({
     !form.touched.includes('stageVersion') && form.stageVersion === 'v.1'
       ? recommendedVersion
       : form.stageVersion.trim() || 'v.1'
+
+  const masterRangeSummary = useMemo(() => {
+    if (!existingMasterHistory.length) return ''
+    const nums = existingMasterHistory.map((v) => v.versionNumber)
+    const min = Math.min(...nums)
+    const max = Math.max(...nums)
+    const latest = existingMasterHistory[0]
+    const range = min === max ? `v.${max}` : `v.${min}–v.${max}`
+    return `${range} · Latest: v.${latest.versionNumber} ${latest.status}`
+  }, [existingMasterHistory])
+
+  const proofRangeSummary = useMemo(() => {
+    if (!existingSupplierProofHistory.length) return ''
+    const nums = existingSupplierProofHistory.map((v) => v.versionNumber)
+    const min = Math.min(...nums)
+    const max = Math.max(...nums)
+    const latest = existingSupplierProofHistory[0]
+    const range = min === max ? `v.${max}` : `v.${min}–v.${max}`
+    return `${range} · Latest: v.${latest.versionNumber} ${latest.status}`
+  }, [existingSupplierProofHistory])
 
   const reviewers = useMemo(
     () => [
@@ -1086,6 +1183,62 @@ export function NewWorkflowPage({
       }
       return next
     })
+  }
+
+  function handleSwitchToModifyOrRevision(target: 'modify_artwork' | 'revision_proof') {
+    setError('')
+    setSkuNotice('')
+    if (target === 'modify_artwork') {
+      const preferred =
+        existingMasterHistory.find((v) => isApprovedStatus(v.status)) ||
+        existingMasterHistory[0]
+      applyWorkflowMode('artwork', 'Modify', form.proofSubtype)
+      setPreviewVersionKey(
+        preferred ? `${preferred.project.id}:${preferred.versionNumber}` : '',
+      )
+      setForm((prev) => ({
+        ...prev,
+        workflowType: 'artwork',
+        artworkSubtype: 'Modify',
+        previousId: preferred?.project.id || prev.previousId,
+        stageVersion: 'v.1',
+        touched: prev.touched.filter((t) => t !== 'stageVersion'),
+      }))
+      return
+    }
+    const preferred =
+      existingSupplierProofHistory.find((v) => isApprovedStatus(v.status)) ||
+      existingSupplierProofHistory[0]
+    applyWorkflowMode('digital_proof', form.artworkSubtype, 'Revision')
+    setRevisionVersionKey(
+      preferred ? `${preferred.project.id}:${preferred.versionNumber}` : '',
+    )
+    setPreviewVersionKey(
+      preferred ? `${preferred.project.id}:${preferred.versionNumber}` : '',
+    )
+    setForm((prev) => ({
+      ...prev,
+      workflowType: 'digital_proof',
+      proofSubtype: 'Revision',
+      previousId: preferred?.project.id || prev.previousId,
+      stageVersion: 'v.1',
+      touched: prev.touched.filter((t) => t !== 'stageVersion'),
+    }))
+  }
+
+  function handleSelectBaseVersion(val: string) {
+    setPreviewVersionKey(val)
+    const hit = step4PreviousVersions.find(
+      (v) => `${v.project.id}:${v.versionNumber}` === val,
+    )
+    if (!hit) return
+    if (isRevisionProof && hit.kind === 'digital_proof') {
+      setRevisionVersionKey(val)
+    }
+    setForm((prev) => ({
+      ...prev,
+      previousId: hit.project.id,
+    }))
   }
 
   function updateField<K extends keyof DraftState>(
@@ -1217,7 +1370,7 @@ export function NewWorkflowPage({
   function removeSelectedEntry(id: string) {
     setSkuNotice('')
     setBatchConfirmed(false)
-    setConfirmed('')
+    setPreviewVersionKey('')
     setError('')
 
     if (!isBatch || !form.batch) {
@@ -1574,8 +1727,8 @@ export function NewWorkflowPage({
     setCustomSupplierNote('')
     setFileError('')
     setError('')
-    setConfirmed('')
     setBatchConfirmed(false)
+    setPreviewVersionKey('')
     setDraftId(undefined)
     setForm(makeDefaultDraft(now))
     move(0)
@@ -1636,6 +1789,13 @@ export function NewWorkflowPage({
             }
           }
         }
+        if (needsModifyArtworkSwitch) {
+          return `Master Artwork already exists for this SKU (${masterRangeSummary || 'existing history'}). Switch to Modify Artwork to continue.`
+        }
+        if (conflict) {
+          const ref = conflict.workflow?.referenceCode || conflict.title
+          return `Workflow ${ref} is still In Review for this SKU. Wait for approval, or close or cancel it before launching another.`
+        }
         return ''
       }
       if (!form.title.trim()) return 'Enter a project title.'
@@ -1643,6 +1803,16 @@ export function NewWorkflowPage({
       return ''
     }
     if (index === 2) {
+      if (needsModifyArtworkSwitch) {
+        return `Master Artwork already exists for this SKU (${masterRangeSummary || 'existing history'}). Switch to Modify Artwork to continue.`
+      }
+      if (needsRevisionProofSwitch) {
+        return `Digital Proof already exists for ${effectiveSupplier} (${proofRangeSummary || 'existing history'}). Switch to Revision Digital Proof to continue.`
+      }
+      if (conflict) {
+        const ref = conflict.workflow?.referenceCode || conflict.title
+        return `Workflow ${ref} is still In Review for this product. Wait for approval, or close or cancel it before launching another.`
+      }
       if (requiresSupplier && !form.supplier.trim()) {
         return 'Select or enter a printing supplier for this proof stage.'
       }
@@ -1759,8 +1929,17 @@ export function NewWorkflowPage({
         return
       }
     }
-    if (conflict && confirmed !== conflict.id) {
-      setError('Acknowledge the active workflow before launching.')
+    if (needsModifyArtworkSwitch) {
+      setError('Master Artwork already exists for this SKU. Switch to Modify Artwork before launching.')
+      return
+    }
+    if (needsRevisionProofSwitch) {
+      setError('Digital Proof already exists for this SKU and supplier. Switch to Revision Digital Proof before launching.')
+      return
+    }
+    if (conflict) {
+      const ref = conflict.workflow?.referenceCode || conflict.title
+      setError(`Workflow ${ref} is still In Review. Wait for approval, or close or cancel it before launching another.`)
       return
     }
     if (form.selectedDepts.length === 0) {
@@ -1815,7 +1994,6 @@ export function NewWorkflowPage({
             : {}),
           productMode: pending ? 'pending' : matched ? 'existing' : 'new',
           variant: form.variant || '',
-          confirmActive: confirmed,
           title: form.title.trim(),
           category,
           deliverables,
@@ -1853,6 +2031,7 @@ export function NewWorkflowPage({
           artworkSubtype: isArtwork ? form.artworkSubtype : undefined,
           proofSubtype: !isArtwork ? form.proofSubtype : undefined,
           previousId: singleSourceId,
+          baseVersion: selectedPreviewSource?.versionNumber,
           priority: form.priority,
           packSize: form.packSize.trim() || undefined,
           stageVersion: effectiveVersion,
@@ -1923,6 +2102,15 @@ export function NewWorkflowPage({
       className="nw-page"
       inert={busy}
       onSubmit={handleSubmit}
+      onKeyDown={(e) => {
+        if (
+          e.key === 'Enter' &&
+          (e.target as HTMLElement)?.tagName === 'INPUT' &&
+          step < stepLabels.length - 1
+        ) {
+          e.preventDefault()
+        }
+      }}
       noValidate
     >
       {/* Top header */}
@@ -1963,7 +2151,7 @@ export function NewWorkflowPage({
               setForm({ ...makeDefaultDraft(now), ...draft, draftId: id })
               setMedia(files)
               setDraftId(id)
-              setConfirmed('')
+              setPreviewVersionKey('')
               setBatchConfirmed(false)
               setLookup('')
               move(0)
@@ -2596,11 +2784,26 @@ export function NewWorkflowPage({
                           (isModifyArtwork || isRevisionProof) && !rowSource
                         const rowConflict =
                           rowProd &&
-                          activeMatch(
+                          inReviewMatch(
                             projects,
                             rowProd,
                             effectiveSupplier,
                             form.workflowType,
+                          )
+                        const rowHasPriorArt =
+                          rowProd &&
+                          isNewArtwork &&
+                          (Boolean(rowProd.master?.versions.length) ||
+                            hasExistingStageHistory(projects, rowProd, '', 'artwork'))
+                        const rowHasPriorProof =
+                          rowProd &&
+                          isNewDigitalProof &&
+                          !!effectiveSupplier &&
+                          hasExistingStageHistory(
+                            projects,
+                            rowProd,
+                            effectiveSupplier,
+                            'digital_proof',
                           )
                         const codeLabel =
                           row.mode === 'pending'
@@ -2629,10 +2832,20 @@ export function NewWorkflowPage({
                                     : 'Blocked: No existing Digital Proof in Library — remove this SKU.'}
                                 </small>
                               )}
-                              {!rowBlocked && rowConflict && (
-                                <small className="nw-warn-text">
-                                  Active {activeType.short} exists ·{' '}
-                                  {rowConflict.workflow?.referenceCode}
+                              {!rowBlocked && isBatch && rowHasPriorArt && (
+                                <small className="nw-bad-text">
+                                  Blocked: Master Artwork already exists — switch to Modify Artwork.
+                                </small>
+                              )}
+                              {!rowBlocked && isBatch && rowHasPriorProof && (
+                                <small className="nw-bad-text">
+                                  Blocked: Digital Proof exists for {effectiveSupplier} — switch to Revision.
+                                </small>
+                              )}
+                              {!rowBlocked && isBatch && rowConflict && (
+                                <small className="nw-bad-text">
+                                  Blocked: In Review workflow active ·{' '}
+                                  {rowConflict.workflow?.referenceCode || rowConflict.title}
                                 </small>
                               )}
                             </div>
@@ -2648,6 +2861,59 @@ export function NewWorkflowPage({
                         )
                       })}
                     </ul>
+                    {!isBatch && needsModifyArtworkSwitch && (
+                      <div className="nw-smart-banner nw-smart-warn" role="alert">
+                        <div className="nw-smart-copy">
+                          <strong>Master Artwork already exists for this SKU</strong>
+                          <small className="nw-tabular">
+                            {masterRangeSummary}. New Artwork is blocked to avoid duplicate records.
+                          </small>
+                        </div>
+                        <button
+                          type="button"
+                          className="nw-btn-primary nw-smart-action"
+                          onClick={() => handleSwitchToModifyOrRevision('modify_artwork')}
+                        >
+                          Switch to Modify Artwork ({recommendedVersion})
+                        </button>
+                      </div>
+                    )}
+                    {!isBatch && !needsModifyArtworkSwitch && needsRevisionProofSwitch && (
+                      <div className="nw-smart-banner nw-smart-warn" role="alert">
+                        <div className="nw-smart-copy">
+                          <strong>Digital Proof already exists for {effectiveSupplier}</strong>
+                          <small className="nw-tabular">
+                            {proofRangeSummary}. Switch to Revision to continue under the same supplier.
+                          </small>
+                        </div>
+                        <button
+                          type="button"
+                          className="nw-btn-primary nw-smart-action"
+                          onClick={() => handleSwitchToModifyOrRevision('revision_proof')}
+                        >
+                          Switch to Revision ({recommendedVersion})
+                        </button>
+                      </div>
+                    )}
+                    {!isBatch && conflict && (
+                      <div className="nw-smart-banner nw-smart-block" role="alert">
+                        <div className="nw-smart-copy">
+                          <strong>Active workflow is still In Review</strong>
+                          <small className="nw-tabular">
+                            {conflict.workflow?.referenceCode || conflict.title} must be approved, declined, closed, or cancelled before starting another.
+                          </small>
+                        </div>
+                        {openProject && (
+                          <button
+                            type="button"
+                            className="nw-btn-secondary nw-smart-action"
+                            onClick={() => openProject(conflict)}
+                          >
+                            Open active workflow
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
               </>
@@ -2955,6 +3221,186 @@ export function NewWorkflowPage({
                         value={customSupplierNote}
                         onChange={(e) => setCustomSupplierNote(e.target.value)}
                       />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Smart Version Switch & In Review Blocker on Step 3 (for Digital Proof supplier change / Artwork) */}
+            {!isBatch && needsModifyArtworkSwitch && (
+              <div className="nw-smart-banner nw-smart-warn" role="alert">
+                <div className="nw-smart-copy">
+                  <strong>Master Artwork already exists for this SKU</strong>
+                  <small className="nw-tabular">
+                    {masterRangeSummary}. Switch to Modify Artwork to continue.
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="nw-btn-primary nw-smart-action"
+                  onClick={() => handleSwitchToModifyOrRevision('modify_artwork')}
+                >
+                  Switch to Modify Artwork ({recommendedVersion})
+                </button>
+              </div>
+            )}
+            {!isBatch && needsRevisionProofSwitch && (
+              <div className="nw-smart-banner nw-smart-warn" role="alert">
+                <div className="nw-smart-copy">
+                  <strong>Digital Proof already exists for {effectiveSupplier}</strong>
+                  <small className="nw-tabular">
+                    {proofRangeSummary}. New Digital Proof is blocked for this supplier.
+                  </small>
+                </div>
+                <button
+                  type="button"
+                  className="nw-btn-primary nw-smart-action"
+                  onClick={() => handleSwitchToModifyOrRevision('revision_proof')}
+                >
+                  Switch to Revision ({recommendedVersion})
+                </button>
+              </div>
+            )}
+            {!isBatch && conflict && (
+              <div className="nw-smart-banner nw-smart-block" role="alert">
+                <div className="nw-smart-copy">
+                  <strong>Active workflow is still In Review</strong>
+                  <small className="nw-tabular">
+                    {conflict.workflow?.referenceCode || conflict.title} must be approved, declined, closed, or cancelled before starting another.
+                  </small>
+                </div>
+                {openProject && (
+                  <button
+                    type="button"
+                    className="nw-btn-secondary nw-smart-action"
+                    onClick={() => openProject(conflict)}
+                  >
+                    Open active workflow
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Prominent Next Version & Previous Versions Dropdown (ALL Workflows) */}
+            {!isBatch && (matched || isLabels) && (
+              <div className="nw-version-panel">
+                <div className="nw-version-panel-head">
+                  <div className="nw-version-stat">
+                    <span className="nw-label">Next version</span>
+                    <div className="nw-version-inline-edit">
+                      <input
+                        id="nw-version-top"
+                        className="nw-tabular nw-version-badge-input"
+                        type="text"
+                        aria-label="Next stage version"
+                        value={
+                          form.touched.includes('stageVersion')
+                            ? form.stageVersion
+                            : effectiveVersion
+                        }
+                        onChange={(e) =>
+                          updateField('stageVersion', e.target.value)
+                        }
+                      />
+                      <small className="nw-muted-copy nw-tabular">
+                        Auto: {recommendedVersion}
+                        {selectedPreviewSource
+                          ? ` · Based on ${formatVersionCode(selectedPreviewSource.versionNumber)} ${selectedPreviewSource.status}`
+                          : ''}
+                      </small>
+                    </div>
+                  </div>
+                  {form.touched.includes('stageVersion') &&
+                    form.stageVersion !== recommendedVersion && (
+                      <button
+                        type="button"
+                        className="nw-inline-link"
+                        onClick={() =>
+                          setForm((prev) => ({
+                            ...prev,
+                            stageVersion: 'v.1',
+                            touched: prev.touched.filter(
+                              (t) => t !== 'stageVersion',
+                            ),
+                          }))
+                        }
+                      >
+                        Reset to {recommendedVersion}
+                      </button>
+                    )}
+                </div>
+
+                {step4PreviousVersions.length > 0 && selectedPreviewSource && (
+                  <div className="nw-prev-ver-block">
+                    <div className="nw-field">
+                      <label htmlFor="nw-step3-prev-ver" className="nw-label">
+                        Previous versions ({step4PreviousVersions.length}) · pick base version
+                      </label>
+                      <select
+                        id="nw-step3-prev-ver"
+                        className="nw-tabular"
+                        value={`${selectedPreviewSource.project.id}:${selectedPreviewSource.versionNumber}`}
+                        onChange={(e) => handleSelectBaseVersion(e.target.value)}
+                      >
+                        {step4PreviousVersions.map((ver) => {
+                          const kindLabel =
+                            ver.kind === 'artwork'
+                              ? 'Master Artwork'
+                              : ver.group === 'supplier_dp' &&
+                                  ver.label.startsWith('Cromalin')
+                                ? 'Cromalin'
+                                : ver.group === 'supplier_dp' &&
+                                    ver.label.startsWith('Cylinder')
+                                  ? 'Cylinder Proof'
+                                  : 'Digital Proof'
+                          return (
+                            <option
+                              key={`${ver.project.id}:${ver.versionNumber}`}
+                              value={`${ver.project.id}:${ver.versionNumber}`}
+                            >
+                              {`${kindLabel} ${formatVersionCode(ver.versionNumber)}${ver.supplier ? ` · ${ver.supplier}` : ''} · ${ver.status} · ${date(ver.at)}`}
+                            </option>
+                          )
+                        })}
+                      </select>
+                    </div>
+
+                    <div className="nw-artwork-preview-card nw-prev-compact">
+                      <div className="nw-artwork-preview-media">
+                        <Artwork
+                          project={selectedPreviewSource.project}
+                          proof={selectedPreviewSource.proof}
+                          hero={false}
+                          zoomable={true}
+                        />
+                      </div>
+                      <div className="nw-artwork-preview-meta">
+                        <strong>
+                          {selectedPreviewSource.kind === 'artwork'
+                            ? `Master Artwork ${formatVersionCode(selectedPreviewSource.versionNumber)}`
+                            : selectedPreviewSource.label}
+                        </strong>
+                        <small className="nw-tabular">
+                          {[
+                            matched?.sku || 'Library SKU',
+                            selectedPreviewSource.status,
+                            date(selectedPreviewSource.at),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </small>
+                        {selectedPreviewSource.link && (
+                          <a
+                            className="nw-inline-link"
+                            href={selectedPreviewSource.link}
+                            target="_blank"
+                            rel="noreferrer"
+                          >
+                            Open source link ↗
+                          </a>
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -3395,19 +3841,7 @@ export function NewWorkflowPage({
                                 id="nw-step4-art-ver"
                                 className="nw-tabular"
                                 value={`${src.project.id}:${src.versionNumber}`}
-                                onChange={(e) => {
-                                  const val = e.target.value
-                                  setPreviewVersionKey(val)
-                                  const hit = step4PreviousVersions.find(
-                                    (v) => `${v.project.id}:${v.versionNumber}` === val,
-                                  )
-                                  if (hit) {
-                                    setForm((prev) => ({
-                                      ...prev,
-                                      previousId: hit.project.id,
-                                    }))
-                                  }
-                                }}
+                                onChange={(e) => handleSelectBaseVersion(e.target.value)}
                               >
                                 {step4PreviousVersions.map((ver) => (
                                   <option
@@ -3517,8 +3951,8 @@ export function NewWorkflowPage({
               </div>
             )}
 
-            {/* REVISION & NEW DIGITAL PROOF: Previous Versions Preview Dropdown */}
-            {(isRevisionProof || isNewDigitalProof) &&
+            {/* REVISION, NEW DIGITAL PROOF & LATER PROOFS: Previous Versions Preview Dropdown */}
+            {!isArtwork &&
               selectedSources.some((s) => s.source) && (
                 <div className="nw-group">
                   <div className="nw-label-row">
@@ -3539,20 +3973,7 @@ export function NewWorkflowPage({
                         id="nw-step4-dp-ver"
                         className="nw-tabular"
                         value={`${selectedPreviewSource.project.id}:${selectedPreviewSource.versionNumber}`}
-                        onChange={(e) => {
-                          const val = e.target.value
-                          setPreviewVersionKey(val)
-                          const hit = step4PreviousVersions.find(
-                            (v) => `${v.project.id}:${v.versionNumber}` === val,
-                          )
-                          if (isRevisionProof && hit?.kind === 'digital_proof') {
-                            setRevisionVersionKey(val)
-                            setForm((prev) => ({
-                              ...prev,
-                              previousId: hit.project.id,
-                            }))
-                          }
-                        }}
+                        onChange={(e) => handleSelectBaseVersion(e.target.value)}
                       >
                         {isRevisionProof ? (
                           <>
@@ -3955,11 +4376,20 @@ export function NewWorkflowPage({
                       </dd>
                     </div>
                     <div>
+                      <dt>Version</dt>
+                      <dd className="nw-tabular">
+                        {effectiveVersion}
+                        {selectedPreviewSource
+                          ? ` · Based on ${formatVersionCode(selectedPreviewSource.versionNumber)} (${selectedPreviewSource.status})`
+                          : ''}
+                      </dd>
+                    </div>
+                    <div>
                       <dt>{isArtwork ? 'Routing' : 'Attachments'}</dt>
                       <dd>
                         {isArtwork
                           ? isModifyArtwork && selectedSources[0]?.source
-                            ? `Design Studio · Based on Master Artwork v.${selectedSources[0].source.versionNumber}`
+                            ? `Design Studio · Based on Master Artwork ${formatVersionCode(selectedSources[0].source.versionNumber)}`
                             : 'Internal Brief → Design Studio'
                           : media.length
                             ? media.map((f) => f.name).join(', ')
@@ -3974,21 +4404,58 @@ export function NewWorkflowPage({
                     )}
                   </dl>
 
+                  {needsModifyArtworkSwitch && (
+                    <div className="nw-smart-banner nw-smart-warn" role="alert">
+                      <div className="nw-smart-copy">
+                        <strong>Master Artwork already exists for this SKU</strong>
+                        <small className="nw-tabular">
+                          {masterRangeSummary}. Switch to Modify Artwork before launching.
+                        </small>
+                      </div>
+                      <button
+                        type="button"
+                        className="nw-btn-primary nw-smart-action"
+                        onClick={() => handleSwitchToModifyOrRevision('modify_artwork')}
+                      >
+                        Switch to Modify ({recommendedVersion})
+                      </button>
+                    </div>
+                  )}
+                  {needsRevisionProofSwitch && (
+                    <div className="nw-smart-banner nw-smart-warn" role="alert">
+                      <div className="nw-smart-copy">
+                        <strong>Digital Proof already exists for {effectiveSupplier}</strong>
+                        <small className="nw-tabular">
+                          {proofRangeSummary}. Switch to Revision before launching.
+                        </small>
+                      </div>
+                      <button
+                        type="button"
+                        className="nw-btn-primary nw-smart-action"
+                        onClick={() => handleSwitchToModifyOrRevision('revision_proof')}
+                      >
+                        Switch to Revision ({recommendedVersion})
+                      </button>
+                    </div>
+                  )}
                   {conflict && (
-                    <label className="nw-warn-box">
-                      <input
-                        type="checkbox"
-                        checked={confirmed === conflict.id}
-                        onChange={(e) =>
-                          setConfirmed(e.target.checked ? conflict.id : '')
-                        }
-                      />
-                      <span>
-                        An active {activeType.short} workflow exists (
-                        {conflict.workflow?.referenceCode}). Launch another
-                        independent workflow.
-                      </span>
-                    </label>
+                    <div className="nw-smart-banner nw-smart-block" role="alert">
+                      <div className="nw-smart-copy">
+                        <strong>Active workflow is still In Review</strong>
+                        <small className="nw-tabular">
+                          {conflict.workflow?.referenceCode || conflict.title} must be approved, declined, closed, or cancelled before starting another.
+                        </small>
+                      </div>
+                      {openProject && (
+                        <button
+                          type="button"
+                          className="nw-btn-secondary nw-smart-action"
+                          onClick={() => openProject(conflict)}
+                        >
+                          Open active workflow
+                        </button>
+                      )}
+                    </div>
                   )}
                 </>
               ) : (
@@ -3996,9 +4463,7 @@ export function NewWorkflowPage({
                   <>
                     <ul className="nw-rows nw-receipt-rows">
                       {batchReport.rows.map(({ r, s, conflict: rc, version, issue }) => {
-                        const visibleIssues = issue.filter(
-                          (x) => x !== 'Active workflow',
-                        )
+                        const visibleIssues = issue
                         return (
                           <li key={r.id} className="nw-receipt-row">
                             <div className="nw-row-main">
@@ -4106,7 +4571,11 @@ export function NewWorkflowPage({
                 busy ||
                 (isBatch
                   ? !batchReady || !batchConfirmed
-                  : !!conflict && confirmed !== conflict.id)
+                  : Boolean(
+                      conflict ||
+                        needsModifyArtworkSwitch ||
+                        needsRevisionProofSwitch,
+                    ))
               }
             >
               <span>
