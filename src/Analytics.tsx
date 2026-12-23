@@ -51,7 +51,6 @@ import {
   Brands,
   Wheel,
   Lines,
-  DepartmentMatrix,
   Trend,
   Workload,
   Blank,
@@ -61,6 +60,7 @@ import {
   signals,
   type Pick,
 } from './AnalyticsCharts'
+import { Aging, Decisions, Suppliers, Rejections } from './AnalyticsDetails'
 import './analytics.css'
 
 const tabs = [
@@ -1073,27 +1073,18 @@ export default function Analytics({ projects, now, open, display }: Props) {
             )}
             {tab === 'Workflows' && (
               <>
-                <DepartmentMatrix depts={depts} now={now} show={show} />
                 {trend('Projects')}
-                {chart('type', 'Artwork type', 'pie')}
-                {chart('category', 'Channels')}
-                {chart('priority', 'Priority', 'donut')}
+                <Aging rows={active} show={show} />
+                {chart('category', 'Type of Artwork', 'donut')}
+                {chart('type', 'Proof type', 'donut')}
+                {chart('priority', 'Priority')}
                 {chart('status', 'Current stage')}
               </>
             )}
             {tab === 'Departments' && (
               <>
                 <Workload {...deptProps} span={6} />
-                {trend('Review decisions', (rs) =>
-                  sum(
-                    rs,
-                    (r) =>
-                      r.reviews.filter(
-                        (g) =>
-                          !filters.department || g.owner === filters.department,
-                      ).length,
-                  ),
-                )}
+                <Decisions depts={depts} show={show} />
                 {deptChart(
                   'Avg. review time',
                   (d) => d.time || 0,
@@ -1109,10 +1100,10 @@ export default function Analytics({ projects, now, open, display }: Props) {
             )}
             {tab === 'Suppliers' && (
               <>
-                {chart('supplier', 'Workflow share', 'donut', 6)}
-                {trend('Supplier corrections', (rs) =>
-                  sum(rs, (r) => fixes(r).length),
-                )}
+                <div className="ax-suppliers">
+                  <Suppliers rows={rows} show={show} />
+                  {chart('supplier', 'Workflow share', 'donut', 6)}
+                </div>
                 {chart(
                   'supplier',
                   'Avg. correction time',
@@ -1143,12 +1134,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
             )}
             {tab === 'Rework' && (
               <>
-                {deptChart(
-                  'Rejections by reviewer department',
-                  (d) => d.rejects.length,
-                  6,
-                )}
-                {trend('Rejection events', rework)}
+                <Rejections rows={rows} owner={filters.department} show={show} />
                 {chart('brand', 'Rejections by brand', 'bars', 4, rows, rework)}
                 {chart('type', 'Rejections by type', 'pie', 4, rows, rework)}
                 {chart('sku', 'Revisions by SKU', 'bars', 4, rows, revisions)}

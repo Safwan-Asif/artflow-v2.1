@@ -5,7 +5,6 @@ import {
   ChartPie,
   ChartSpline,
   LayoutDashboard,
-  ChartBarStacked,
 } from 'lucide-react'
 import { day } from './domain'
 import {
@@ -17,7 +16,7 @@ import {
   type Row,
   type Field,
 } from './analytics.ts'
-import { date, formatHours } from './metrics'
+import { date } from './metrics'
 
 export const colors = [
   '#39dfc6',
@@ -529,47 +528,3 @@ export function Workload({
   )
 }
 const bands = ['On track', 'Due soon', 'Overdue']
-export function DepartmentMatrix({depts, now, show}: {
-  depts: Dept
-  now: number
-  show: Pick
-}) {
-  const peak = Math.max(1, ...depts.map(d => d.pending.length))
-  const band = (due: number) => due < now ? 2 : due <= now + day ? 1 : 0
-  return (
-    <Panel title="Department Performance Matrix" span={6} icon={<ChartBarStacked />}
-      tools={<div className="dm-key">{bands.map((label,i) =>
-        <span key={label}><i style={{background:signals[i]}}/>{label}</span>
-      )}</div>}>
-      <div className="dm-grid">
-        <div className="dm-row dm-head">
-          <span>Department</span><span>Pending tasks</span><span>Total</span>
-          <span title="Average completed review time">Avg. review</span>
-          <span title="Share of pending tasks within deadline">SLA</span>
-        </div>
-        {!depts.length && <Blank/>}
-        {depts.map(d => {
-          const counts = [0,0,0]
-          for (const gate of d.pending) counts[band(gate.due)]++
-          const total = d.pending.length
-          const sla = total ? Math.round(100*(total-counts[2])/total)+'%' : '—'
-          return <div className="dm-row" key={d.name}>
-            <button onClick={()=>show(d.name,d.list)}>{d.name}</button>
-            <div className="dm-track">
-              {counts.map((n,i)=>{
-                if (!n) return null
-                const label = d.name+' · '+bands[i]+' · '+n+' tasks'
-                return <button key={i} title={label} aria-label={label}
-                  style={{width:100*n/peak+'%',color:signals[i]}}
-                  onClick={()=>show(label,d.list.filter(r=>r.pending.some(g=>g.owner===d.name && band(g.due)===i)))}/>
-              })}
-            </div>
-            <b>{total}</b>
-            <span>{d.time === undefined ? '—' : formatHours(d.time)}</span>
-            <strong title="Pending tasks within deadline">{sla}</strong>
-          </div>
-        })}
-      </div>
-    </Panel>
-  )
-}

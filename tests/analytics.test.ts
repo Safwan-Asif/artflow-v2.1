@@ -1,3 +1,4 @@
+import { ageBuckets, rejectionData, supplierPoints } from '../src/chartMetrics.ts'
 import { duration as elapsed, formatHours } from '../src/metrics.ts'
 import { duration as analyticsDuration } from '../src/analytics.ts'
 import test from 'node:test'
@@ -141,4 +142,32 @@ test('hour metrics use days above 48 hours without rounding up to another day', 
     assert.equal(analyticsDuration(value, 'h'), label)
   }
   assert.equal(formatHours(12.5), '12.5h')
+})
+
+test('workflow aging separates day boundaries and skips closed projects', () => {
+  const r = record(p, now)
+  const list = [0, 2.99, 3, 6.99, 7, 9.99, 10].map(age => ({ ...r, age }))
+  assert.deepEqual(ageBuckets([...list, { ...r, active: false }]).map(b => b.length), [2, 2, 2, 1])
+})
+
+test('causes count each rejection against its actual proof and department', () => {
+  const proof = p.items[0].versions[0]
+  const gates = proof.gates.map(g => ({ ...g, status: 'Rejected' as const }))
+  const versions = [
+    { ...proof, gates: [{ ...gates[0], comment: ' Copy ' }] },
+    { ...proof, type: 'Digital proof', gates: [{ ...gates[0], comment: 'copy' }, gates[1]] },
+  ]
+  const r = record({ ...p, items: [{ name: 'Label', versions }] }, now)
+  const data = rejectionData([r])
+  assert.deepEqual(data.causes.map(c => [c.label, c.events.length]), [['Copy', 2], [unknown, 1]])
+  assert.equal(data.matrix.get('Quality')?.get('Digital proof')?.length, 1)
+  assert.equal(rejectionData([r], 'Arabic').causes.length, 1)
+})
+
+test('supplier metrics preserve missing values and exclude internal corrections', () => {
+  const r = record({ ...p, supplier: 'Printer' }, now)
+  const [point] = supplierPoints([{ ...r, fixes: r.pending }])
+  assert.equal(point.time, undefined)
+  assert.equal(point.rate, '—')
+  assert.equal(point.volume, 1)
 })
