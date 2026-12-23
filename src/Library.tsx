@@ -2,7 +2,6 @@ import { AssignCode } from './WorkflowTools'
 import { productLabel } from './productMatch'
 import type { Start, Directory } from './libraryData'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { motion } from 'motion/react'
 import {
   Package,
   Factory,
@@ -20,16 +19,15 @@ import {
   Layers,
   RotateCcw,
   Activity,
-  GitBranch,
-  Share2,
+  Eye,
+  Download,
   Palette,
-  RefreshCw,
 } from 'lucide-react'
 import {
   key,
   stages,
   recordId,
-  type MasterArtworkVersion,
+  approvedMaster,
   type RecordData,
   type Submission,
   type ProductRow,
@@ -37,7 +35,6 @@ import {
   type SupplierRow,
 } from './libraryData'
 import {
-  INTERNAL_DESIGN_OWNER,
   isInternalDesignName,
   type User,
   type Project,
@@ -45,8 +42,7 @@ import {
 } from './domain'
 import { date as formatPrefDate } from './metrics'
 import { Inspector } from './Inspector'
-import { Handoff } from './Handoff'
-import { Artwork } from './ProofViewer'
+import { Artwork, usePreviewHeaders, usePreviewOpen } from './ProofViewer'
 import { Modal } from './ui'
 import './library.css'
 
@@ -61,13 +57,6 @@ const blank = {
   id: '',
 }
 const unique = (items: string[]) => [...new Set(items.filter(Boolean))].sort()
-const names = (r: ProductRow) =>
-  unique(
-    (r.branches.length
-      ? r.branches.map((b) => b.supplier)
-      : r.journeys.map((j) => j.supplier)
-    ).filter((s) => s && !isInternalDesignName(s)),
-  )
 const active = (p: Project) => !p.closed && !p.state
 const version = (s: Submission) => (s.number ? 'v.' + s.number : '')
 
@@ -107,16 +96,6 @@ function performance(s: SupplierRow) {
   }
 }
 
-function stageStates(row: ProductRow) {
-  const firstBranch = row.branches[0]
-  return [
-    { name: stages[0], state: row.master?.status || 'Pending' },
-    { name: stages[1], state: firstBranch?.stages[0]?.status || 'Pending' },
-    { name: stages[2], state: firstBranch?.stages[1]?.status || 'Pending' },
-    { name: stages[3], state: firstBranch?.stages[2]?.status || 'Pending' },
-  ]
-}
-
 function Status({ status }: { status: string }) {
   const Icon =
     status === 'Approved' || status === 'Production active'
@@ -148,149 +127,117 @@ function LibraryArtwork({ submission }: { submission?: Submission }) {
 
 function MasterArtworkNodeCard({
   row,
-  canShare,
-  canLaunch,
   inspect,
-  onShare,
-  onLaunch,
+  canAccess,
 }: {
   row: ProductRow
-  canShare: boolean
-  canLaunch: boolean
   inspect: Inspect
-  onShare: (p: Project, prefillSupplier?: string) => void
-  onLaunch: () => void
+  canAccess: boolean
 }) {
-  const clickTimer = useRef<number>(undefined)
-  useEffect(() => () => window.clearTimeout(clickTimer.current), [])
-
-  const master = row.master
-  const primary = master?.primary
-  const canClickShare = Boolean(canShare && primary?.p.signed && primary.p.workflow?.workflowType === 'artwork')
-  const latestVer = master?.versions[0]
-
+  const preview = usePreviewOpen()
+  const headers = usePreviewHeaders()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const versions = row.master!.versions
+  const current = approvedMaster(versions)
+  const selected = current || versions[0]
+  if (!selected) return null
+  const {
+    submission: { p, item },
+    localIndex,
+    versionNumber,
+    signed,
+  } = selected
+  const proof = p.items[item]?.versions[localIndex]
+  // A missing file on a revision must never serve an earlier workflow upload.
+  const file =
+    proof?.file || (localIndex === 0 ? p.workflow?.attachmentId : undefined)
+  const label = productLabel(row) + '-V' + versionNumber
+  async function download() {
+    if (!file) return
+    setBusy(true)
+    setError('')
+    try {
+      const res = await fetch('/api/files/' + encodeURIComponent(file), {
+        headers: headers(),
+        signal: AbortSignal.timeout(30000),
+      })
+      if (!res.ok) throw Error()
+      const blob = await res.blob()
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = label + '.' + blob.type.split('/')[1]
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 30000)
+    } catch {
+      setError('Download failed. Please try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
-    <div className="lib-tree-root">
-      <div className="lib-master-card" data-state={master?.status || 'Pending'}>
-        <div className="lib-master-top">
-          <div className="lib-master-id">
-            <span className="lib-node-kicker">
-              <Palette size={13} />
-              <span>Master Artwork</span>
-            </span>
-            <strong className="lib-master-owner">
-              {INTERNAL_DESIGN_OWNER} (Internal)
-            </strong>
-            <small className="lib-master-meta">
-              {master
-                ? [
-                    `v.${master.latestVersion}`,
-                    master.intendedSupplier && !row.branches.length
-                      ? `Intended: ${master.intendedSupplier}`
-                      : '',
-                    primary?.approved
-                      ? `Signed ${date(primary.approved)}`
-                      : primary?.at
-                        ? `Started ${date(primary.at)}`
-                        : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')
-                : 'No Master Artwork initiated yet'}
-            </small>
-          </div>
-
-          <div className="lib-master-actions">
-            {master ? <Status status={master.status} /> : null}
-            {canClickShare && primary && (
-              <button
-                type="button"
-                className="lib-share-btn"
-                onClick={() => onShare(primary.p, master?.intendedSupplier)}
-              >
-                <Share2 size={13} />
-                <span>+ Share with Supplier</span>
-              </button>
-            )}
-            {!master && canLaunch && (
-              <button
-                type="button"
-                className="lib-share-btn"
-                onClick={onLaunch}
-              >
-                <Plus size={13} />
-                <span>New Artwork</span>
-              </button>
-            )}
-          </div>
+    <div className="lib-master-card" data-state={selected.status}>
+      <div className="lib-current">
+        {canAccess && file && (
+          <Artwork project={p} proof={proof} zoomable={false} />
+        )}
+        <div className="lib-current-copy">
+          <b>
+            <Palette size={13} /> Master artwork
+          </b>
+          <strong>{row.title}</strong>
+          <small>
+            V{versionNumber} · {selected.status} · {date(signed || selected.at)}
+            {!current && ' · No approved master yet'}
+            {current && !file && ' · File unavailable'}
+          </small>
         </div>
-
-        {master && primary && (
-          <div className="lib-master-body">
-            <div className="lib-master-inspect">
-              <LibraryArtwork submission={primary} />
-              <button
-                type="button"
-                className="lib-master-inspect-btn"
-                onClick={(e) => {
-                  const targetVer = latestVer ? latestVer.localIndex + 1 : undefined
-                  window.clearTimeout(clickTimer.current)
-                  if (e.detail === 0 || matchMedia('(pointer: coarse)').matches)
-                    inspect(primary, e.shiftKey, targetVer)
-                  else if (e.detail === 1)
-                    clickTimer.current = window.setTimeout(
-                      () => inspect(primary, false, targetVer),
-                      210,
-                    )
-                }}
-                onDoubleClick={() => {
-                  const targetVer = latestVer ? latestVer.localIndex + 1 : undefined
-                  window.clearTimeout(clickTimer.current)
-                  inspect(primary, true, targetVer)
-                }}
-              >
-                <div className="lib-master-inspect-copy">
-                  <strong>
-                    {primary.p.workflow?.artworkSubtype === 'Modify'
-                      ? 'Artwork revision / Master'
-                      : 'Centralized Master Artwork'}
-                    {' · v.'}
-                    {master.latestVersion}
-                  </strong>
-                  <small>
-                    Click to view artwork, approvals &amp; comments · Double-click
-                    to expand
-                  </small>
-                </div>
-                <ChevronRight size={15} />
+        {canAccess && file && (
+          <div className="lib-current-actions">
+            <button
+              type="button"
+              onClick={() =>
+                preview({
+                  project: p,
+                  source: {
+                    id: file,
+                    name: label,
+                    label,
+                    thumbnail: !!proof?.thumbnail,
+                    previous: false,
+                  },
+                })
+              }
+            >
+              <Eye size={15} /> Quick Preview
+            </button>
+            {current && (
+              <button type="button" disabled={busy} onClick={download}>
+                <Download size={15} /> {busy ? 'Downloading…' : 'Download'}
               </button>
-            </div>
-
-            {master.versions.length > 1 && (
-              <div className="lib-ver-strip" aria-label="Master Artwork versions">
-                <span className="lib-ver-strip-label">Version history:</span>
-                {master.versions.map((v: MasterArtworkVersion) => (
-                  <button
-                    key={`${v.submission.p.id}-${v.localIndex}-${v.versionNumber}`}
-                    type="button"
-                    className="lib-ver-chip"
-                    data-state={v.status}
-                    title={`Open v.${v.versionNumber} (${v.status})`}
-                    onClick={() => inspect(v.submission, false, v.localIndex + 1)}
-                  >
-                    <strong>v.{v.versionNumber}</strong>
-                    <span>{v.status}</span>
-                  </button>
-                ))}
-              </div>
             )}
           </div>
         )}
       </div>
-
-      {row.branches.length > 0 && (
-        <div className="lib-tree-stem" aria-hidden="true" />
-      )}
+      {error && <small role="alert">{error}</small>}
+      <div className="lib-ver-strip" aria-label="Master Artwork versions">
+        <span className="lib-ver-strip-label">Version history</span>
+        {versions.map((v) => (
+          <button
+            key={
+              v.submission.p.id + ':' + v.submission.item + ':' + v.localIndex
+            }
+            type="button"
+            className="lib-ver-chip"
+            data-state={v.status}
+            title={date(v.at) + ' · ' + v.submission.p.title}
+            onClick={() => inspect(v.submission, false, v.localIndex + 1)}
+          >
+            <strong>V{v.versionNumber}</strong>
+            <span>{v === current ? 'Current master' : v.status}</span>
+          </button>
+        ))}
+      </div>
     </div>
   )
 }
@@ -367,187 +314,24 @@ function ProofLine({
               open(true)
             }}
           >
-            <strong>{name} {ver ? <em>v.{ver}</em> : null}</strong>
+            <strong>
+              {name} {ver ? <em>v.{ver}</em> : null}
+            </strong>
             <Status status={state} />
-            <small>{sub ? date(idx === 0 && pinned ? pinned.signed || pinned.at : sub.approved || sub.at) : 'No submission'}</small>
+            <small>
+              {sub
+                ? date(
+                    idx === 0 && pinned
+                      ? pinned.signed || pinned.at
+                      : sub.approved || sub.at,
+                  )
+                : 'No submission'}
+            </small>
             {sub && <ChevronRight size={15} />}
           </button>
         )
       })}
     </div>
-  )
-}
-
-function SupplierBranchNode({
-  branch,
-  row,
-  defaultOpen,
-  canShare,
-  launch,
-  inspect,
-  visit,
-  onShare,
-}: {
-  branch: SupplierBranch
-  row: ProductRow
-  defaultOpen: boolean
-  canShare: boolean
-  launch?: () => void
-  inspect: Inspect
-  visit?: (id: string) => void
-  onShare?: (p: Project, prefillSupplier: string) => void
-}) {
-  const [open, setOpen] = useState(defaultOpen)
-  const clickTimer = useRef<number>(undefined)
-  useEffect(() => () => window.clearTimeout(clickTimer.current), [])
-
-  const proofStageLabels = [stages[1], stages[2], stages[3]] as const
-  const masterLatest = row.master?.latestSignedVersion || 0
-  const canUpdateBranch = Boolean(
-    canShare && branch.outdated && row.master?.primary?.p.signed && onShare,
-  )
-
-  return (
-    <section className="lib-journey lib-branch-card">
-      <div className="lib-line lib-branch-head">
-        {visit ? (
-          <button
-            type="button"
-            className="lib-link-btn"
-            onClick={() => visit(key(branch.supplier))}
-          >
-            <Factory size={14} />
-            <span className="lib-subject">{branch.supplier}</span>
-            <ArrowUpRight size={14} />
-          </button>
-        ) : (
-          <span className="lib-subject-wrap">
-            <Factory size={14} />
-            <span className="lib-subject">{branch.supplier}</span>
-          </span>
-        )}
-
-        {branch.sharedArtwork && (
-          <button
-            type="button"
-            className="lib-shared-ver-tag"
-            title={`Inspect Master Artwork v.${branch.sharedArtwork.version} shared with ${branch.supplier}`}
-            onClick={() => {
-              const targetSub =
-                branch.sharedArtwork?.submission || row.master?.primary
-              if (!targetSub) return
-              const matchVer = row.master?.versions.find(
-                (v) =>
-                  v.submission.p.id === targetSub.p.id &&
-                  v.versionNumber === branch.sharedArtwork?.version,
-              )
-              inspect(
-                targetSub,
-                false,
-                matchVer ? matchVer.localIndex + 1 : undefined,
-              )
-            }}
-          >
-            Artwork v.{branch.sharedArtwork.version}
-          </button>
-        )}
-
-        {canUpdateBranch && row.master?.primary && (
-          <button
-            type="button"
-            className="lib-update-tag"
-            onClick={() => onShare!(row.master!.primary!.p, branch.supplier)}
-          >
-            <RefreshCw size={12} />
-            <span>Share v.{masterLatest} update</span>
-          </button>
-        )}
-
-        {branch.component && <small>{branch.component}</small>}
-
-        {launch && (
-          <button
-            type="button"
-            className="lib-launch-inline"
-            onClick={launch}
-          >
-            <Plus size={13} />
-            New Workflow
-          </button>
-        )}
-
-        <Status status={branch.status} />
-
-        <button
-          type="button"
-          className="lib-branch-collapse"
-          aria-expanded={open}
-          aria-label={`${open ? 'Collapse' : 'Expand'} ${branch.supplier} proof workflow`}
-          onClick={() => setOpen((v) => !v)}
-        >
-          <ChevronDown size={15} />
-        </button>
-      </div>
-
-      {open && (
-        <>
-          <div className="lib-stages lib-stages-3">
-            {proofStageLabels.map((name, i) => {
-              const s = branch.stages[i]
-              const prev = branch.history.find(
-                (h) => h.stage === i + 1 && h.approved,
-              )
-              return (
-                <button
-                  type="button"
-                  className="lib-stage-card"
-                  disabled={!s}
-                  key={name}
-                  data-state={s?.status || 'Pending'}
-                  onClick={(e) => {
-                    if (!s) return
-                    window.clearTimeout(clickTimer.current)
-                    if (
-                      e.detail === 0 ||
-                      matchMedia('(pointer: coarse)').matches
-                    )
-                      inspect(s, e.shiftKey)
-                    else if (e.detail === 1)
-                      clickTimer.current = window.setTimeout(
-                        () => inspect(s, false),
-                        210,
-                      )
-                  }}
-                  onDoubleClick={() => {
-                    if (!s) return
-                    window.clearTimeout(clickTimer.current)
-                    inspect(s, true)
-                  }}
-                >
-                  <strong>
-                    {name} {s && <em>{version(s)}</em>}
-                  </strong>
-                  <Status status={s?.status || 'Pending'} />
-                  <small>
-                    {s?.approved
-                      ? date(s.approved)
-                      : prev
-                        ? 'Last approved ' + version(prev)
-                        : s
-                          ? date(s.at)
-                          : 'No submission'}
-                  </small>
-                  {s && <ChevronRight size={15} />}
-                </button>
-              )
-            })}
-          </div>
-          {branch.history.length > branch.stages.filter(Boolean).length && (
-            <HistoryList history={branch.history} inspect={inspect} />
-          )}
-        </>
-      )}
-    </section>
   )
 }
 
@@ -623,7 +407,7 @@ function SupplierDetails({
       setOpened((prev) => [...prev, focusedSku])
     }
   }
-  const allOpen = s.products.every(p => opened.includes(p.id))
+  const allOpen = s.products.every((p) => opened.includes(p.id))
   const canSeeCrossSupplier = user.role === 'Admin' || user.role === 'Marketing'
 
   return (
@@ -668,17 +452,34 @@ function SupplierDetails({
                 type="button"
                 className="sku-toggle"
                 aria-expanded={show}
-                aria-label={(show ? 'Hide timeline for ' : 'View timeline for ') + productLabel(row) + ' · ' + row.title}
-                onClick={() => setOpened(show
-                  ? opened.filter((id) => id !== row.id)
-                  : [...opened, row.id])}
+                aria-label={
+                  (show ? 'Hide timeline for ' : 'View timeline for ') +
+                  productLabel(row) +
+                  ' · ' +
+                  row.title
+                }
+                onClick={() =>
+                  setOpened(
+                    show
+                      ? opened.filter((id) => id !== row.id)
+                      : [...opened, row.id],
+                  )
+                }
               >
                 <span>
                   <strong>{row.title}</strong>
-                  <small>{[productLabel(row), row.company, row.brand, row.category].filter(Boolean).join(' · ')}</small>
+                  <small>
+                    {[productLabel(row), row.company, row.brand, row.category]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </small>
                 </span>
-                {branches.map(b => (
-                  <span className="flow-pill" data-flow={branchState(b)} key={b.component}>
+                {branches.map((b) => (
+                  <span
+                    className="flow-pill"
+                    data-flow={branchState(b)}
+                    key={b.component}
+                  >
                     {b.sharedArtwork && 'V' + b.sharedArtwork.version + ' · '}
                     {branchState(b)}
                   </span>
@@ -688,53 +489,63 @@ function SupplierDetails({
             </div>
             {show && (
               <>
-              {branches.map(b => <ProofLine key={b.component} row={row} branch={b} inspect={inspect}/>)}
-              {!branches.length && <small>Awaiting first submission</small>}
-              <div className="lib-linked-links">
-                <button className="lib-mini-link" onClick={() => visitProduct(row.id)}>
-                  View product <ArrowUpRight size={12}/>
-                </button>
-                {peerSuppliers.length > 0 && (
-                  <span className="lib-peer-group">
-                    <span className="lib-peer-label">Also Shared With:</span>
-                    {peerSuppliers.map((peer) => (
-                      <button
-                        key={peer.supplier}
-                        type="button"
-                        className="lib-peer-link"
-                        onClick={() =>
-                          visitSupplier(key(peer.supplier), row.id)
-                        }
-                      >
-                        <span>{peer.supplier}</span>
-                        <ArrowUpRight size={11} />
-                      </button>
-                    ))}
-                  </span>
-                )}
                 {branches.map((b) => (
-                  <div key={b.component} className="supply-more">
-                    {b.component && <small>{b.component}</small>}
-                    {launch && (
-                      <button
-                        className="lib-launch-inline"
-                        onClick={() =>
-                          launch({
-                            product: row,
-                            supplier: s.name,
-                            component: b.component,
-                          })
-                        }
-                      >
-                        <Plus size={13} /> New Workflow
-                      </button>
-                    )}
-                    {b.history.length > 0 && (
-                      <HistoryList history={b.history} inspect={inspect} />
-                    )}
-                  </div>
+                  <ProofLine
+                    key={b.component}
+                    row={row}
+                    branch={b}
+                    inspect={inspect}
+                  />
                 ))}
-              </div>
+                {!branches.length && <small>Awaiting first submission</small>}
+                <div className="lib-linked-links">
+                  <button
+                    className="lib-mini-link"
+                    onClick={() => visitProduct(row.id)}
+                  >
+                    View product <ArrowUpRight size={12} />
+                  </button>
+                  {peerSuppliers.length > 0 && (
+                    <span className="lib-peer-group">
+                      <span className="lib-peer-label">Also Shared With:</span>
+                      {peerSuppliers.map((peer) => (
+                        <button
+                          key={peer.supplier}
+                          type="button"
+                          className="lib-peer-link"
+                          onClick={() =>
+                            visitSupplier(key(peer.supplier), row.id)
+                          }
+                        >
+                          <span>{peer.supplier}</span>
+                          <ArrowUpRight size={11} />
+                        </button>
+                      ))}
+                    </span>
+                  )}
+                  {branches.map((b) => (
+                    <div key={b.component} className="supply-more">
+                      {b.component && <small>{b.component}</small>}
+                      {launch && (
+                        <button
+                          className="lib-launch-inline"
+                          onClick={() =>
+                            launch({
+                              product: row,
+                              supplier: s.name,
+                              component: b.component,
+                            })
+                          }
+                        >
+                          <Plus size={13} /> New Workflow
+                        </button>
+                      )}
+                      {b.history.length > 0 && (
+                        <HistoryList history={b.history} inspect={inspect} />
+                      )}
+                    </div>
+                  ))}
+                </div>
               </>
             )}
           </div>
@@ -864,6 +675,8 @@ function Registration({
 }
 
 type Props = {
+  product: boolean
+  showProducts: () => void
   launch?: (s: Start) => void
   projects: Project[]
   user: User
@@ -875,6 +688,8 @@ type Props = {
 }
 
 export default function Library({
+  product,
+  showProducts,
   launch,
   projects,
   user,
@@ -885,10 +700,8 @@ export default function Library({
   register,
 }: Props) {
   const canRegister = user.role === 'Marketing' && !!register
-  const isMarketing = user.role === 'Marketing'
   const { products, suppliers } = directory
   const [expanded, setExpanded] = useState<string[]>([])
-  const [product, setProduct] = useState(true)
   const [filters, setFilters] = useState([blank, blank])
   const [form, setForm] = useState(false)
   const [proof, setProof] = useState<{
@@ -896,24 +709,15 @@ export default function Library({
     item: number
     version?: number
   }>()
-  const [shareState, setShareState] = useState<{
-    p: Project
-    supplier?: string
-  } | null>(null)
   const [full, expand] = useState(false)
-  const [focus, focusOn] = useState('')
+  const [productFocus, setProductFocus] = useState('')
+  const [supplierFocus, setSupplierFocus] = useState('')
+  const focus = product ? productFocus : supplierFocus
+  const focusOn = product ? setProductFocus : setSupplierFocus
   const [focusSku, setFocusSku] = useState('')
   const [filtersOpen, setFiltersOpen] = useState(false)
 
-  const hasActiveWorkflow = (r: ProductRow) =>
-    Boolean(r.master && active(r.master.primary!.p)) ||
-    r.branches.some((b) => b.history.some((h) => active(h.p))) ||
-    r.journeys.some((j) => j.history.some((h) => active(h.p)))
-
   const kpiStats = useMemo(() => {
-    const withApprovals = products.filter((r) => r.last > 0).length
-    const multiSupplier = products.filter((r) => names(r).length > 1).length
-    const activeProducts = products.filter(hasActiveWorkflow).length
     const activeSuppliers = suppliers.filter((s) =>
       s.projects.some(active),
     ).length
@@ -921,9 +725,6 @@ export default function Library({
     const pending = paths.filter((b) => branchState(b) === 'In review').length
     const ready = paths.filter((b) => branchState(b) === 'Print ready').length
     return {
-      withApprovals,
-      multiSupplier,
-      activeProducts,
       activeSuppliers,
       pending,
       ready,
@@ -974,34 +775,17 @@ export default function Library({
     )
   }
 
-  function toggle(value: boolean) {
-    focusOn('')
-    setFocusSku('')
-    setExpanded([])
-    setFiltersOpen(false)
-    setProduct(value)
-  }
-
-  function visit(id: string) {
-    setExpanded([])
-    setFocusSku('')
-    setProduct(!product)
-    focusOn(id)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-
   function visitProduct(id: string) {
     setExpanded([])
     setFocusSku('')
-    setProduct(true)
-    focusOn(id)
+    setProductFocus(id)
+    showProducts()
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   function visitSupplier(id: string, skuId?: string) {
     setExpanded([])
     setFocusSku(skuId || '')
-    setProduct(false)
     focusOn(id)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -1010,79 +794,90 @@ export default function Library({
     key(values.join(' ')).includes(key(f.query))
 
   const quick = ['In review', 'Revisions', 'Print ready', 'Inactive']
-  const source = product ? products : suppliers.map((supplier) => {
-    const unallocated = !supplier.products.length
-    if (focus || !hasAnyFilter) return { ...supplier, unallocated }
+  const productScope =
+    !product || focus
+      ? products
+      : products.filter(
+          (row) =>
+            (!f.company || row.company === f.company) &&
+            (!f.category || row.category === f.category) &&
+            (!f.brand || row.brand === f.brand) &&
+            search([
+              row.title,
+              productLabel(row),
+              row.company,
+              row.brand,
+              row.category,
+              row.subcategory,
+              row.variant || '',
+              row.pack,
+              row.packaging,
+            ]),
+        )
+  const source = product
+    ? productScope
+    : suppliers.map((supplier) => {
+        const unallocated = !supplier.products.length
+        if (focus || !hasAnyFilter) return { ...supplier, unallocated }
 
-    const visible = matching(supplier)
-    // A workflow can appear in several submission histories. Count its ID once.
-    const ids = new Set<string>()
-    for (const sku of visible) {
-      for (const journey of sku.journeys) {
-        if (key(journey.supplier) !== supplier.id) continue
-        for (const entry of journey.history) ids.add(entry.p.id)
-      }
-    }
-    const projects = supplier.projects.filter((p) => ids.has(p.id))
-    const last = projects.reduce(
-      (latest, p) => Math.max(latest, p.registered, ...p.items.map(i => i.versions.at(-1)?.at || 0)),
-      0,
-    )
-    return { ...supplier, unallocated, products: visible, projects, last }
-  })
+        const visible = matching(supplier)
+        // A workflow can appear in several submission histories. Count its ID once.
+        const ids = new Set<string>()
+        for (const sku of visible) {
+          for (const journey of sku.journeys) {
+            if (key(journey.supplier) !== supplier.id) continue
+            for (const entry of journey.history) ids.add(entry.p.id)
+          }
+        }
+        const projects = supplier.projects.filter((p) => ids.has(p.id))
+        const last = projects.reduce(
+          (latest, p) =>
+            Math.max(
+              latest,
+              p.registered,
+              ...p.items.map((i) => i.versions.at(-1)?.at || 0),
+            ),
+          0,
+        )
+        return { ...supplier, unallocated, products: visible, projects, last }
+      })
   const rows = source.filter((row) => {
     if (focus) return row.id === focus
     if (row.kind === 'product') {
       return (
-        (!f.company || row.company === f.company) &&
-        (!f.category || row.category === f.category) &&
-        (!f.brand || row.brand === f.brand) &&
-        search([
-          row.title,
-          productLabel(row),
-          row.company,
-          row.brand,
-          row.category,
-          row.subcategory,
-          row.variant || '',
-          row.pack,
-          row.packaging,
-          ...names(row),
-        ]) &&
-        (!f.status ||
-          (f.status === 'Item code pending'
-            ? !row.sku
-            : f.status === 'With approvals'
-              ? row.last > 0
-              : f.status === 'Multiple suppliers'
-                ? names(row).length > 1
-                : f.status === 'Active workflows'
-                  ? hasActiveWorkflow(row)
-                  : !row.master && !row.journeys.some((j) => j.history.length)))
+        !f.status ||
+        (f.status === 'Item code pending'
+          ? !row.sku
+          : f.status === 'No artwork'
+            ? !row.master
+            : row.master?.versions[0]?.status === f.status)
       )
     }
     return (
-      (row.products.length > 0 ||
-        (row.unallocated &&
-          (!f.status || f.status === 'No active workflows') &&
-          !f.company &&
-          !f.brand &&
-          !f.category &&
-          search([row.name])))
+      row.products.length > 0 ||
+      (row.unallocated &&
+        (!f.status || f.status === 'No active workflows') &&
+        !f.company &&
+        !f.brand &&
+        !f.category &&
+        search([row.name]))
     )
   })
 
   function matching(row: SupplierRow) {
     return row.products
-      .filter(
-        (p) => {
-          if (quick.includes(f.status))
-            return supplierBranches(p, row.id).some(b => branchState(b) === f.status)
-          if (!f.status) return true
-          const running = p.journeys.some(j => key(j.supplier) === row.id && j.history.some(h => active(h.p)))
-          return f.status === 'Active workflows' ? running : !running
-        },
-      )
+      .filter((p) => {
+        if (quick.includes(f.status))
+          return supplierBranches(p, row.id).some(
+            (b) => branchState(b) === f.status,
+          )
+        if (!f.status) return true
+        const running = p.journeys.some(
+          (j) =>
+            key(j.supplier) === row.id && j.history.some((h) => active(h.p)),
+        )
+        return f.status === 'Active workflows' ? running : !running
+      })
       .filter(
         (p) =>
           (!f.company || p.company === f.company) &&
@@ -1124,53 +919,16 @@ export default function Library({
   }
 
   const live = projects.find((p) => p.id === proof?.p.id)
-  const liveShare = shareState
-    ? projects.find((p) => p.id === shareState.p.id) || shareState.p
-    : null
-
   return (
-    <div className="lib" data-directory={product ? "products" : "suppliers"}>
+    <div className="lib" data-directory={product ? 'products' : 'suppliers'}>
       <div className="lib-head">
         <div className="lib-head-title">
-          <h2>Library</h2>
-          <p>Products, suppliers and approval history</p>
-        </div>
-        <div
-          className="lib-toggle"
-          data-products={product}
-          role="group"
-          aria-label="Library view"
-        >
-          <button
-            type="button"
-            aria-pressed={product}
-            onClick={() => toggle(true)}
-          >
-            {product && (
-              <motion.i
-                className="lib-toggle-pill"
-                layoutId="lib-toggle-pill"
-                transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-              />
-            )}
-            <Package size={16} />
-            <span>Products</span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={!product}
-            onClick={() => toggle(false)}
-          >
-            {!product && (
-              <motion.i
-                className="lib-toggle-pill"
-                layoutId="lib-toggle-pill"
-                transition={{ type: 'spring', stiffness: 460, damping: 32 }}
-              />
-            )}
-            <Factory size={16} />
-            <span>Suppliers</span>
-          </button>
+          <h2>{product ? 'Products' : 'Suppliers'}</h2>
+          <p>
+            {product
+              ? 'Master artwork and version history'
+              : 'Linked products and proof history'}
+          </p>
         </div>
         <div className="lib-head-right">
           {product && products.some((r) => !r.sku) && (
@@ -1205,101 +963,45 @@ export default function Library({
         <div className="lib-kpis" role="group" aria-label="Library summary">
           {product ? (
             <>
-              <button
-                type="button"
-                className="lib-kpi"
-                data-tone="accent"
-                aria-pressed={!f.status}
-                onClick={() => update({ status: '' })}
-              >
-                <span className="lib-kpi-top">
-                  <span className="lib-kpi-label">Total SKUs</span>
-                  <i className="lib-kpi-icon" aria-hidden="true">
-                    <Package size={15} />
-                  </i>
-                </span>
-                <span className="lib-kpi-bottom">
-                  <span className="lib-kpi-val">{products.length}</span>
-                  <small className="lib-kpi-sub">Registered</small>
-                </span>
-              </button>
-              <button
-                type="button"
-                className="lib-kpi"
-                data-tone="approved"
-                aria-pressed={f.status === 'With approvals'}
-                onClick={() =>
-                  update({
-                    status:
-                      f.status === 'With approvals' ? '' : 'With approvals',
-                  })
-                }
-              >
-                <span className="lib-kpi-top">
-                  <span className="lib-kpi-label">With approvals</span>
-                  <i className="lib-kpi-icon" aria-hidden="true">
-                    <CheckCircle2 size={15} />
-                  </i>
-                </span>
-                <span className="lib-kpi-bottom">
-                  <span className="lib-kpi-val">{kpiStats.withApprovals}</span>
-                  <small className="lib-kpi-sub">
-                    {products.length
-                      ? Math.round(
-                          (100 * kpiStats.withApprovals) / products.length,
-                        ) + '% of catalog'
-                      : 'None yet'}
-                  </small>
-                </span>
-              </button>
-              <button
-                type="button"
-                className="lib-kpi"
-                data-tone="info"
-                aria-pressed={f.status === 'Multiple suppliers'}
-                onClick={() =>
-                  update({
-                    status:
-                      f.status === 'Multiple suppliers'
-                        ? ''
-                        : 'Multiple suppliers',
-                  })
-                }
-              >
-                <span className="lib-kpi-top">
-                  <span className="lib-kpi-label">Multiple suppliers</span>
-                  <i className="lib-kpi-icon" aria-hidden="true">
-                    <GitBranch size={15} />
-                  </i>
-                </span>
-                <span className="lib-kpi-bottom">
-                  <span className="lib-kpi-val">{kpiStats.multiSupplier}</span>
-                  <small className="lib-kpi-sub">2+ vendors</small>
-                </span>
-              </button>
-              <button
-                type="button"
-                className="lib-kpi"
-                data-tone="pending"
-                aria-pressed={f.status === 'Active workflows'}
-                onClick={() =>
-                  update({
-                    status:
-                      f.status === 'Active workflows' ? '' : 'Active workflows',
-                  })
-                }
-              >
-                <span className="lib-kpi-top">
-                  <span className="lib-kpi-label">Active workflows</span>
-                  <i className="lib-kpi-icon" aria-hidden="true">
-                    <Activity size={15} />
-                  </i>
-                </span>
-                <span className="lib-kpi-bottom">
-                  <span className="lib-kpi-val">{kpiStats.activeProducts}</span>
-                  <small className="lib-kpi-sub">In progress</small>
-                </span>
-              </button>
+              {(['', 'Approved', 'In review', 'Declined'] as const).map(
+                (status, i) => {
+                  const Icon = [Package, CheckCircle2, Clock3, XCircle][i]
+                  return (
+                    <button
+                      key={status}
+                      type="button"
+                      className="lib-kpi"
+                      data-tone={
+                        ['accent', 'approved', 'pending', 'declined'][i]
+                      }
+                      aria-pressed={f.status === status}
+                      onClick={() =>
+                        update({ status: f.status === status ? '' : status })
+                      }
+                    >
+                      <span className="lib-kpi-top">
+                        <span className="lib-kpi-label">
+                          {status || 'Total SKUs'}
+                        </span>
+                        <i className="lib-kpi-icon" aria-hidden="true">
+                          <Icon size={15} />
+                        </i>
+                      </span>
+                      <span className="lib-kpi-bottom">
+                        <span className="lib-kpi-val">
+                          {
+                            productScope.filter(
+                              (r) =>
+                                !status ||
+                                r.master?.versions[0]?.status === status,
+                            ).length
+                          }
+                        </span>
+                      </span>
+                    </button>
+                  )
+                },
+              )}
             </>
           ) : (
             <>
@@ -1393,7 +1095,7 @@ export default function Library({
               aria-label="Search library"
               placeholder={
                 product
-                  ? 'Search SKU, product or supplier'
+                  ? 'Search SKU, product or brand'
                   : 'Search supplier or SKU'
               }
               value={f.query}
@@ -1415,10 +1117,12 @@ export default function Library({
             product
               ? [
                   'Item code pending',
-                  'With approvals',
-                  'Multiple suppliers',
-                  'Active workflows',
-                  'No workflows',
+                  'Approved',
+                  'In review',
+                  'Declined',
+                  'Awaiting upload',
+                  'Sign-off',
+                  'No artwork',
                 ]
               : ['Active workflows', 'No active workflows', ...quick],
           )}
@@ -1483,7 +1187,7 @@ export default function Library({
           <small>
             {demo ? 'Sample library' : 'Library'} ·{' '}
             {product
-              ? 'Master Artwork & connected suppliers'
+              ? 'Master artwork & version history'
               : 'Printing vendors & approval rates'}
           </small>
         </div>
@@ -1495,8 +1199,8 @@ export default function Library({
                   'SKU / Brand',
                   'Product description',
                   'Packaging',
-                  'Last approved',
-                  'Owner / Suppliers',
+                  'Latest',
+                  'Status',
                 ]
               : ['Supplier', 'Linked SKUs', 'Active workflows', 'Approval rate']
             ).map((t) => (
@@ -1509,21 +1213,12 @@ export default function Library({
               ? focus === row.id
               : expanded.includes(row.id) || f.id === row.id
             const stats = row.kind === 'supplier' ? performance(row) : null
-            const dots = row.kind === 'product' ? stageStates(row) : null
-            const vendorNames = row.kind === 'product' ? names(row) : []
-            const primaryLabel =
-              row.kind === 'product'
-                ? vendorNames[0] ||
-                  (row.master ? INTERNAL_DESIGN_OWNER : 'No workflow yet')
-                : ''
+            const latest =
+              row.kind === 'product' ? row.master?.versions[0] : undefined
             return (
               <article key={row.id} className="lib-row" data-open={open}>
-                {row.kind === 'product' && (
-                  <LibraryArtwork
-                    submission={
-                      row.master?.primary || row.journeys[0]?.history[0]
-                    }
-                  />
+                {latest && user.role !== 'Guest' && (
+                  <LibraryArtwork submission={latest.submission} />
                 )}
                 <button
                   type="button"
@@ -1569,31 +1264,22 @@ export default function Library({
                           <Package size={14} />
                           {row.packaging || '—'}
                         </span>
-                        <span
-                          className="lib-mini-dots"
-                          aria-label={dots!
-                            .map((d) => `${d.name}: ${d.state}`)
-                            .join(', ')}
-                        >
-                          {dots!.map((d) => (
-                            <i
-                              key={d.name}
-                              className="lib-mini-dot"
-                              data-state={d.state}
-                              title={`${d.name}: ${d.state}`}
-                            />
-                          ))}
-                        </span>
                       </span>
-                      <span data-label="Last approved · ">
-                        {date(row.last)}
+                      <span>
+                        {latest ? (
+                          <>
+                            V{latest.versionNumber}
+                            <small>{date(latest.at)}</small>
+                          </>
+                        ) : (
+                          '—'
+                        )}
                       </span>
                       <span className="lib-supplier-cell">
-                        {primaryLabel}
-                        {vendorNames.length > 1 && (
-                          <em className="lib-extra">
-                            +{vendorNames.length - 1}
-                          </em>
+                        {latest ? (
+                          <Status status={latest.status} />
+                        ) : (
+                          'No artwork yet'
                         )}
                       </span>
                     </>
@@ -1613,7 +1299,8 @@ export default function Library({
                       </span>
                       <span className="lib-pack-name">
                         <Layers size={14} />
-                        {row.products.length} {row.products.length === 1 ? 'SKU' : 'SKUs'}
+                        {row.products.length}{' '}
+                        {row.products.length === 1 ? 'SKU' : 'SKUs'}
                       </span>
                       <span
                         className="lib-active-count"
@@ -1640,60 +1327,15 @@ export default function Library({
                       !row.sku &&
                       row.productId && <AssignCode id={row.productId} />}
                     {row.kind === 'product' ? (
-                      row.master || row.branches.length > 0 ? (
-                        <div className="lib-node-tree">
-                          <MasterArtworkNodeCard
-                            row={row}
-                            canShare={isMarketing}
-                            canLaunch={Boolean(launch && isMarketing)}
-                            inspect={inspect}
-                            onShare={(p, prefill) =>
-                              setShareState({ p, supplier: prefill })
-                            }
-                            onLaunch={() =>
-                              launch?.({
-                                product: row,
-                                supplier: '',
-                                component: '',
-                              })
-                            }
-                          />
-
-                          {row.branches.length > 0 && (
-                            <div
-                              className="lib-branches"
-                              data-multi={row.branches.length > 1}
-                            >
-                              {row.branches.map((branch) => (
-                                <SupplierBranchNode
-                                  key={`${branch.supplier}-${branch.component}`}
-                                  branch={branch}
-                                  row={row}
-                                  defaultOpen={row.branches.length <= 3}
-                                  canShare={isMarketing}
-                                  inspect={inspect}
-                                  visit={visit}
-                                  onShare={(p, sup) =>
-                                    setShareState({ p, supplier: sup })
-                                  }
-                                  launch={
-                                    launch
-                                      ? () =>
-                                          launch({
-                                            product: row,
-                                            supplier: branch.supplier,
-                                            component: branch.component,
-                                          })
-                                      : undefined
-                                  }
-                                />
-                              ))}
-                            </div>
-                          )}
-                        </div>
+                      row.master ? (
+                        <MasterArtworkNodeCard
+                          row={row}
+                          inspect={inspect}
+                          canAccess={user.role !== 'Guest'}
+                        />
                       ) : (
                         <p className="lib-empty-inline">
-                          No Master Artwork or supplier workflow linked yet
+                          No master artwork yet
                           {launch && (
                             <button
                               type="button"
@@ -1758,28 +1400,6 @@ export default function Library({
             focusOn(product ? id : id.slice('supplier:'.length))
           }}
         />
-      )}
-
-      {liveShare && (
-        <Modal
-          title="Share Master Artwork with Supplier"
-          close={() => setShareState(null)}
-        >
-          <Handoff
-            key={liveShare.id + '-' + (shareState?.supplier || '')}
-            p={liveShare}
-            suppliers={suppliers
-              .filter((s) => !isInternalDesignName(s.name))
-              .map((s) => s.name)}
-            initialOpen
-            initialSupplier={shareState?.supplier}
-            save={async (c) => {
-              await save(c)
-            }}
-            onDone={() => setShareState(null)}
-            onCancel={() => setShareState(null)}
-          />
-        </Modal>
       )}
 
       {proof && (

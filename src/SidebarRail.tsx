@@ -12,7 +12,8 @@ import {
   House,
   Activity,
   ChartNoAxesColumn,
-  Layers,
+  Package,
+  Factory,
   Plus,
   PanelLeftClose,
   ArrowRight,
@@ -52,7 +53,8 @@ const navItems = [
   ['/', 'Home', House],
   ['/activity', 'Activity', Activity],
   ['/analytics', 'Analytics', ChartNoAxesColumn],
-  ['/library', 'Library', Layers],
+  ['/library', 'Products', Package],
+  ['/suppliers', 'Suppliers', Factory],
 ] as const
 
 function isDesktop(): boolean {
@@ -242,7 +244,7 @@ export function SidebarRail({
   const renderNavLink = (item: (typeof navItems)[number]) => {
     const [path, label, Icon] = item
     const isActivity = path === '/activity'
-    const isSelected = path === '/library' ? isLibrary : route === path
+    const isSelected = path === '/library' ? isLibrary && route !== '/suppliers' : route === path
 
     return (
       <a
@@ -380,7 +382,9 @@ export function SidebarRail({
           </a>
 
           {renderNavLink(navItems[2])}
+          <div className="sb-library"><span>Library</span></div>
           {renderNavLink(navItems[3])}
+          {renderNavLink(navItems[4])}
         </nav>
 
         <footer className="sb-foot">{renderAccount(!expanded)}</footer>

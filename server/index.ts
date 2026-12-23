@@ -32,7 +32,7 @@ if (dev) {
 } else {
   app.use(express.static('dist'))
   app.get(
-    ['/', '/activity', '/analytics', '/library', '/master', '/new'],
+    ['/', '/activity', '/analytics', '/library', '/suppliers', '/master', '/new'],
     (_req, res) => res.sendFile('index.html', { root: 'dist' }),
   )
 }

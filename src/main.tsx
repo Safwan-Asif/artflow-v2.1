@@ -237,7 +237,7 @@ function Dashboard({
   const [route, setRoute] = useState(location.pathname)
   const directory = useMemo(
     () =>
-      ['/new', '/master', '/library'].includes(route)
+      ['/new', '/master', '/library', '/suppliers'].includes(route)
         ? directoryFor(data.library, projects, data.libraryDemo, now)
         : undefined,
     [route, data.library, projects, data.libraryDemo, now],
@@ -606,7 +606,7 @@ function Dashboard({
   )
   const counts = projects.filter((p) => !p.closed && !p.state)
   const inspector = modal === 'inspector' && !!selected
-  const isLibrary = route === '/library' || route === '/master'
+  const isLibrary = route === '/suppliers' || route === '/library' || route === '/master'
   const title = 'ARTFLOW'
   const renderSidebarAccount = (isCollapsed: boolean) => (
     <AvatarMenu
@@ -1070,6 +1070,8 @@ function Dashboard({
                     key={user.role}
                     projects={projects}
                     directory={directory}
+                    product={route !== '/suppliers'}
+                    showProducts={() => navigate('/library')}
                     demo={data.libraryDemo}
                     user={user}
                     now={now}
