@@ -1348,7 +1348,14 @@
 .dm-key, .dm-key span, .dm-track { display:flex; align-items:center }
 .dm-key { gap:12px; color:var(--text-secondary); font-size:11px }
 .dm-key i { width:7px; height:7px; border-radius:50%; margin-right:5px }
-.dm-grid { overflow-y:auto; scrollbar-width:thin; font-size:12px; flex:1 }
+.dm-grid {
+  display: grid;
+  grid-template-rows: 27px;
+  grid-auto-rows: minmax(32px, 1fr);
+  font-size: 12px;
+  flex: 1 0 auto;
+}
+.dm-row:last-child { border-bottom: 0 }
 .dm-row {
   display:grid;
   grid-template-columns:92px 1fr 34px 74px 44px;
@@ -1358,7 +1365,7 @@
   text-align:right;
   border-bottom:1px solid var(--border);
 }
-.dm-head {position:sticky;top:0;background:var(--panel);z-index:1;color:var(--text-secondary);font-size:11px}
+.dm-head {color:var(--text-secondary);font-size:11px}
 .dm-row > :first-child,.dm-head span:nth-child(2) {text-align:left;padding:0}
 .dm-row > button:hover {color:var(--accent-primary)}
 .dm-track {height:10px;border-radius:6px;background:var(--border)}
@@ -1377,9 +1384,10 @@
 @container analytics (max-width:510px) {
   .dm-row {grid-template-columns:73px 1fr 27px 51px 34px;gap:4px;font-size:10px}
   .dm-head {font-size:9px}
-  .an-grid > .an-panel:has(.dm-grid) {height:300px}
+  .dm-grid { grid-auto-rows: minmax(36px, 1fr) }
 }
 .an-grid > .an-panel:has(.dm-grid),
 .an-grid > .an-panel:has(.dm-grid) + .an-panel {
-  height: 316px;
+  height: auto;
+  min-height: 206px;
 }
