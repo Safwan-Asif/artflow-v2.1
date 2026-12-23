@@ -51,7 +51,7 @@ import {
   Brands,
   Wheel,
   Lines,
-  Pipeline,
+  DepartmentMatrix,
   Trend,
   Workload,
   Blank,
@@ -907,7 +907,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
       </div>
       <div className="an-filters">
         <select
-          aria-label="Registration period"
+          aria-label="Project start period"
           value={period}
           onChange={(e) => range(e.target.value)}
         >
@@ -973,7 +973,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
         <div className="an-panel an-blank">
           {valid
             ? 'No matching workflows. Change or reset your filters.'
-            : 'Check the registration dates.'}
+            : 'Check the project start dates.'}
         </div>
       ) : (
         <>
@@ -1003,7 +1003,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
                   style={{ '--tint': tint } as React.CSSProperties}
                   disabled={!list.length}
                   title={
-                    name + ' · View contributing workflows by registration date'
+                    name + ' · View contributing workflows by project start date'
                   }
                   onClick={() => show(name, list)}
                 >
@@ -1041,7 +1041,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
             {tab === 'Portfolio' && (
               <>
                 {brands}
-                {trend('Distinct SKUs by registration', distinct('sku'))}
+                {trend('Distinct SKUs by project start', distinct('sku'))}
                 {chart(
                   'company',
                   'Company share',
@@ -1073,7 +1073,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
             )}
             {tab === 'Workflows' && (
               <>
-                <Pipeline {...deptProps} />
+                <DepartmentMatrix depts={depts} now={now} show={show} />
                 {trend('Projects')}
                 {chart('type', 'Artwork type', 'pie')}
                 {chart('category', 'Channels')}
@@ -1175,7 +1175,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
                   6,
                 )}
                 {trend(
-                  'Currently overdue by registration',
+                  'Currently overdue by project start',
                   (rs) => rs.filter(isLate).length,
                 )}
               </>
@@ -1221,11 +1221,11 @@ export default function Analytics({ projects, now, open, display }: Props) {
       )}
       <details className="an-notes">
         <summary>
-          {rows.length} workflows by registration date · Metric definitions
+          {rows.length} workflows by project start date · Metric definitions
         </summary>
         <p>
           Dates use Qatar time. All charts and sparklines group workflows by
-          registration date and show their current outcomes. Growth compares the
+          project start date and show their current outcomes. Growth compares the
           previous equal period. A dash indicates insufficient data. SKU totals
           use distinct recorded codes. New and modified refer to artwork
           requests.
@@ -1234,7 +1234,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
           SLA shows active workflows without a missed project or pending action
           deadline. Due soon means within 24 hours. Department filters select
           workflows involving that team. Department charts count individual
-          actions and completed reviews. The pipeline shows parallel actions
+          actions and completed reviews. Matrix SLA measures the percentage of pending tasks within deadline. The pipeline shows parallel actions
           across teams.
         </p>
         <p>
