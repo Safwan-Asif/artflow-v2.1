@@ -10,7 +10,7 @@ import {
   type Command,
 } from '../src/domain.ts'
 import { catalog } from '../src/libraryData.ts'
-import { advance, nextProof } from '../src/progression.ts'
+import { advance, nextProof, linkSource } from '../src/progression.ts'
 import { dateInput } from '../src/metrics.ts'
 const now = Date.parse('2026-12-24T12:00:00Z')
 const date = (d: number) => dateInput(now - d * day)
@@ -244,4 +244,19 @@ test('pending-code design upload, historical review, revision and supplier wait'
   assert.equal(proof.workflow?.subStatus,'in_parallel_review')
   assert.equal(proof.items[0].versions[0].artworkVersion,2)
   assert.equal(stage(proof),'In review')
+})
+
+test('New Workflow pins the selected signed artwork and rejects invalid references', () => {
+  const master = { ...approve(start, 9), productId: 'product' }
+  const { child } = proceed(master, 'Panda', 8)
+  Reflect.deleteProperty(child.workflow!, 'sharedFrom')
+  assert.throws(() => linkSource({ ...child, productId: 'wrong' }, master, '4'), /same product/)
+  assert.throws(() => linkSource(child, master, '3'), /approved version/)
+  assert.throws(() => linkSource(child, master, '5'), /approved version/)
+  assert.throws(() => linkSource(child, { ...master, signed: undefined }, '4'), /signed master/)
+  const parent = linkSource(child, master, '4')
+  assert.equal(child.workflow?.sharedFrom?.artworkFileId, master.items[0].versions[0].file)
+  assert.equal(child.items[0].versions[0].artworkVersion, 4)
+  assert.equal(parent?.workflow?.nextStages?.[0].id, child.id)
+  assert.throws(() => linkSource(child, master, '4'), /already has/)
 })

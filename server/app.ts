@@ -1,5 +1,5 @@
 import {assignProduct,bindProduct} from './products.ts'
-import { advance } from '../src/progression.ts'
+import { advance, linkSource } from '../src/progression.ts'
 import {createDailyBrief} from './dailyBrief.ts'
 import {startupError} from './startup.ts'
 import {postgresStore, type pgRecords} from './postgres.ts'
@@ -1137,7 +1137,14 @@ export async function createApp(options: AppOptions = {}) {
         }
         if(c.kind==='create'&&!linked){
           if(c.draftId)requireValid(await tx.draft(c.draftId),'This draft has already been launched or deleted.')
+          requireValid(!c.meta?.sharedFrom, 'Select the source artwork in the Library.')
           await bindProduct(tx,p,c)
+          if (p.workflow?.previousId && p.workflow.workflowType === 'digital_proof') {
+            const source = await tx.getProject(p.workflow.previousId)
+            requireValid(source, 'Source workflow unavailable.')
+            const updated = linkSource(p, source, c.fields.artworkVersion)
+            if (updated) await tx.saveProject(updated)
+          }
           if(batchId&&p.workflow){
             p.workflow.batchId=batchId
             p.workflow.batchFingerprint=fingerprint

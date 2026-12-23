@@ -1,6 +1,6 @@
 import {productLabel} from './productMatch.ts'
 import { workflowStart } from './domain.ts'
-import { actions, day, hour, stage, type Project, type Gate } from './domain.ts'
+import { isInternalDesignName, actions, day, hour, stage, type Project, type Gate } from './domain.ts'
 import { formatHours, turnaround } from './metrics.ts'
 
 export const unknown = 'Unrecorded'
@@ -210,4 +210,9 @@ export function pipelineMetric(rows: Row[], name: string, mode: PipelineMode, no
     if (samples.length > before) list.push(row)
   }
   return { list, overdue, value: mode === 'Avg. Time' ? duration(mean(samples), 'h') : String(samples.length) }
+}
+
+export function hasSupplier(row: Row) {
+  const name = row.dims.supplier[0]
+  return name !== unknown && !isInternalDesignName(name)
 }

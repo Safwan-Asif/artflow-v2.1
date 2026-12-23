@@ -9,6 +9,7 @@ import {
   departmentsOf,
   firstPass,
   groups,
+  hasSupplier,
   matches,
   pipelineMetric,
   record,
@@ -170,4 +171,10 @@ test('supplier metrics preserve missing values and exclude internal corrections'
   assert.equal(point.time, undefined)
   assert.equal(point.rate, '—')
   assert.equal(point.volume, 1)
+})
+
+test('supplier analytics excludes master workflows without a printing supplier', () => {
+  assert.equal(hasSupplier(record(p, now)), false)
+  assert.equal(hasSupplier(record({ ...p, supplier: 'Design' }, now)), false)
+  assert.equal(hasSupplier(record({ ...p, supplier: 'Panda Printing' }, now)), true)
 })

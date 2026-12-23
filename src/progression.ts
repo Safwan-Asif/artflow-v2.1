@@ -10,10 +10,126 @@ import { key, stages, types } from './libraryData.ts'
 
 export function nextProof(p: Project) {
   const w = p.workflow
-  if (!w || !p.signed || p.state || p.category !== 'Labels' || (!p.sku && !p.productId)) return
+  if (
+    !w ||
+    !p.signed ||
+    p.state ||
+    p.category !== 'Labels' ||
+    (!p.sku && !p.productId)
+  )
+    return
   const index = types.indexOf(w.workflowType) + 1
   if (index < 1 || index >= types.length) return
   return { type: types[index], label: stages[index] }
+}
+
+// Resolve shares from persisted artwork, never from a client-supplied file ID.
+function artworkSource(parent: Project, version: number, sharedAt: number) {
+  const w = parent.workflow
+  requireValid(
+    w?.workflowType === 'artwork' && parent.signed && !parent.state,
+    'Select a signed master artwork.',
+  )
+  const proofs = parent.items[0]?.versions ?? []
+  const index = version - displayVersion(parent, 1)
+  const proof = proofs[index]
+  requireValid(
+    Number.isSafeInteger(version) &&
+      version > 0 &&
+      proof &&
+      (index === proofs.length - 1 ||
+        (proof.gates.length &&
+          proof.gates.every((g) => g.status === 'Approved'))),
+    'Choose an approved version of this master artwork.',
+  )
+  const approvedAt =
+    index === proofs.length - 1
+      ? parent.signed
+      : Math.max(proof.at, ...proof.gates.map((g) => g.end ?? proof.at))
+  requireValid(
+    sharedAt >= approvedAt,
+    'Proof receipt must follow artwork approval.',
+  )
+  return {
+    artworkId: parent.id,
+    artworkVersion: version,
+    artworkFileId: proof.file || (index === 0 ? w.attachmentId : undefined),
+    sharedAt,
+  }
+}
+
+// New Workflow uses a source reference rather than the handoff command.
+export function linkSource(
+  child: Project,
+  parent: Project,
+  rawVersion?: string,
+) {
+  const w = child.workflow
+  requireValid(
+    w &&
+      w.previousId === parent.id &&
+      parent.workflow &&
+      child.productId &&
+      child.productId === parent.productId,
+    'Select a source workflow for the same product.',
+  )
+  if (w.workflowType !== 'digital_proof') return
+  if (parent.workflow.workflowType === 'digital_proof') {
+    requireValid(
+      key(child.supplier) === key(parent.supplier),
+      'Select a proof for this supplier.',
+    )
+    w.sharedFrom = parent.workflow.sharedFrom
+  } else {
+    const version =
+      rawVersion === undefined
+        ? displayVersion(parent, parent.items[0]?.versions.length || 1)
+        : Number(rawVersion)
+    const sharedAt = child.received ?? child.registered
+    const source = artworkSource(parent, version, sharedAt)
+    requireValid(
+      child.supplier && !isInternalDesignName(child.supplier),
+      'Choose a printing supplier.',
+    )
+    const links = parent.workflow.nextStages ?? []
+    requireValid(
+      !links.some(
+        (s) =>
+          key(s.supplier) === key(child.supplier) &&
+          (s.artworkVersion ?? version) >= version,
+      ),
+      'This supplier already has this artwork. Start a proof revision instead.',
+    )
+    w.sharedFrom = source
+    parent.workflow.nextStages = [
+      ...links,
+      {
+        id: child.id,
+        supplier: child.supplier,
+        type: w.workflowType,
+        artworkVersion: version,
+        artworkFileId: source.artworkFileId,
+        sharedAt,
+      },
+    ]
+    parent.log.push({
+      at: sharedAt,
+      recorded: Date.now(),
+      operator: child.log.at(-1)?.operator ?? 'Marketing',
+      label:
+        'Digital proof started · ' +
+        child.supplier +
+        ' (Artwork v.' +
+        version +
+        ')',
+    })
+  }
+  if (w.sharedFrom) {
+    for (const item of child.items)
+      for (const proof of item.versions)
+        proof.artworkVersion = w.sharedFrom.artworkVersion
+  }
+  return parent.workflow.workflowType === 'artwork' ? parent : undefined
 }
 
 // Each supplier proof has independent gates and files. The parent remains inspectable.
@@ -53,10 +169,12 @@ export function advance(
   const requestedArtVer =
     c.meta?.sharedFrom?.artworkVersion ??
     (c.fields.artworkVersion ? Number(c.fields.artworkVersion) : undefined)
-  const artworkVersion =
-    requestedArtVer && Number.isFinite(requestedArtVer) && requestedArtVer >= 1 && requestedArtVer <= maxVersion
-      ? requestedArtVer
-      : maxVersion
+  const artworkVersion = requestedArtVer ?? maxVersion
+  if (c.meta?.sharedFrom)
+    requireValid(
+      c.meta.sharedFrom.artworkId === previous.id,
+      'Incorrect artwork source.',
+    )
 
   const existingForSupplier = (w.nextStages || []).filter(
     (s) => key(s.supplier) === key(supplier),
@@ -67,7 +185,9 @@ export function advance(
     )
     requireValid(
       !alreadySameOrNewer,
-      'This supplier already has a linked proof for artwork v.' + artworkVersion + '.',
+      'This supplier already has a linked proof for artwork v.' +
+        artworkVersion +
+        '.',
     )
   } else {
     requireValid(
@@ -76,7 +196,9 @@ export function advance(
     )
   }
   requireValid(
-    c.file || c.meta?.attachmentLink || c.meta?.subStatus === 'awaiting_supplier_upload',
+    c.file ||
+      c.meta?.attachmentLink ||
+      c.meta?.subStatus === 'awaiting_supplier_upload',
     'Attach the new proof or provide an HTTPS link.',
   )
   const parent = previous.closed
@@ -91,23 +213,11 @@ export function advance(
         operator,
         now,
       )
-  const primaryItem = previous.items[0]
-  const startVer = Number(w.stageVersion?.match(/\d+/)?.[0]) || 1
-  const localVerIdx = Math.max(
-    0,
-    Math.min((primaryItem?.versions.length || 1) - 1, artworkVersion - startVer),
-  )
-  const artworkFileId =
-    primaryItem?.versions[localVerIdx]?.file || w.attachmentId
   const sharedFrom =
     w.workflowType === 'artwork'
-      ? {
-          artworkId: previous.id,
-          artworkVersion,
-          artworkFileId,
-          sharedAt: 0,
-        }
+      ? artworkSource(previous, artworkVersion, now)
       : w.sharedFrom
+  const artworkFileId = sharedFrom?.artworkFileId
   const child = apply(
     undefined,
     {
@@ -135,7 +245,9 @@ export function advance(
         historical: c.meta?.historical === true,
         stageVersion:
           c.meta?.stageVersion ||
-          (w.workflowType === 'artwork' ? 'v.' + artworkVersion : 'v.' + maxVersion),
+          (w.workflowType === 'artwork'
+            ? 'v.' + artworkVersion
+            : 'v.' + maxVersion),
         sharedFrom,
         productCategory: w.productCategory,
         packSize: w.packSize,
@@ -159,7 +271,7 @@ export function advance(
   )
   child.productId = previous.productId
   child.workflow!.previousId = previous.id
-  if (child.workflow?.sharedFrom && !child.workflow.sharedFrom.sharedAt) {
+  if (child.workflow?.sharedFrom && w.workflowType === 'artwork') {
     child.workflow.sharedFrom.sharedAt = child.received
   }
   parent.workflow!.nextStages = [
