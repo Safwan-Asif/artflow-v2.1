@@ -1810,6 +1810,9 @@ export function NewWorkflowPage({
         draftId,
         productId: isLabels ? matched?.productId : undefined,
         fields: {
+          ...(isNewDigitalProof && selectedPreviewSource?.kind === 'artwork'
+            ? { artworkVersion: String(selectedPreviewSource.versionNumber) }
+            : {}),
           productMode: pending ? 'pending' : matched ? 'existing' : 'new',
           variant: form.variant || '',
           confirmActive: confirmed,

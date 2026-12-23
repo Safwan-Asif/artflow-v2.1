@@ -26,6 +26,7 @@ import type { Open } from './Board'
 import { Artwork } from './ProofViewer'
 import { date, dateInput } from './metrics'
 import {
+  hasSupplier,
   ageBands,
   count,
   csv,
@@ -281,7 +282,9 @@ export default function Analytics({ projects, now, open, display }: Props) {
     ? Math.min(now + 1, Date.parse(end + 'T00:00:00+03:00') + day)
     : now + 1
   const valid = from < to
-  const scope = all.filter((r) => matches(r, filters))
+  const scope = all.filter(
+    (r) => (tab !== 'Suppliers' || hasSupplier(r)) && matches(r, filters),
+  )
   const rows = scope.filter(
     (r) => workflowStart(r.p) >= from && workflowStart(r.p) < to,
   )
@@ -853,7 +856,7 @@ export default function Analytics({ projects, now, open, display }: Props) {
           } as Record<string, string>
         )[k] || fields[k].toLowerCase()}
       </option>
-      {groups(all, k).map(([s]) => (
+      {groups(tab === 'Suppliers' ? all.filter(hasSupplier) : all, k).map(([s]) => (
         <option key={s}>{s}</option>
       ))}
     </select>

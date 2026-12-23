@@ -193,31 +193,28 @@ export function pgRecords(q: Sql) {
         [p.id, p.productId || null, externalSupplier ? key(externalSupplier) : null, JSON.stringify(p)],
       )
       if (w?.sharedFrom?.artworkId && externalSupplier) {
-        const [{ exists }] = await q(
-          "select to_regclass('artflow.artwork_shares') is not null as exists",
+        await q(
+          `insert into artflow.artwork_shares(
+            id, product_id, artwork_project_id, artwork_version, supplier_key, proof_project_id, artwork_file_id, shared_at
+          ) values($1,$2,$3,$4,$5,$6,$7,$8)
+          on conflict(proof_project_id) do update set
+            product_id=excluded.product_id,
+            supplier_key=excluded.supplier_key,
+            artwork_project_id=excluded.artwork_project_id,
+            artwork_version=excluded.artwork_version,
+            artwork_file_id=excluded.artwork_file_id,
+            shared_at=excluded.shared_at`,
+          [
+            `${p.id}:v${w.sharedFrom.artworkVersion}`,
+            p.productId || null,
+            w.sharedFrom.artworkId,
+            w.sharedFrom.artworkVersion,
+            key(externalSupplier),
+            p.id,
+            w.sharedFrom.artworkFileId || null,
+            w.sharedFrom.sharedAt || p.received || p.registered,
+          ],
         )
-        if (exists) {
-          await q(
-            `insert into artflow.artwork_shares(
-              id, product_id, artwork_project_id, artwork_version, supplier_key, proof_project_id, artwork_file_id, shared_at
-            ) values($1,$2,$3,$4,$5,$6,$7,$8)
-            on conflict(proof_project_id) do update set
-              artwork_project_id=excluded.artwork_project_id,
-              artwork_version=excluded.artwork_version,
-              artwork_file_id=excluded.artwork_file_id,
-              shared_at=excluded.shared_at`,
-            [
-              `${p.id}:v${w.sharedFrom.artworkVersion}`,
-              p.productId || null,
-              w.sharedFrom.artworkId,
-              w.sharedFrom.artworkVersion,
-              key(externalSupplier),
-              p.id,
-              w.sharedFrom.artworkFileId || null,
-              w.sharedFrom.sharedAt || p.received || p.registered,
-            ],
-          )
-        }
       }
     },
     async deleteProject(id: string) {

@@ -868,12 +868,14 @@ export function canDeleteProject(
     }
   }
   if (
+    p.workflow?.sharedFrom?.artworkId ||
     p.workflow?.previousId ||
     (p.workflow?.nextStages?.length ?? 0) > 0 ||
     allProjects.some(
       (other) =>
         other.id !== p.id &&
-        (other.workflow?.previousId === p.id ||
+        (other.workflow?.sharedFrom?.artworkId === p.id ||
+          other.workflow?.previousId === p.id ||
           other.workflow?.nextStages?.some((n) => n.id === p.id)),
     )
   ) {
@@ -920,6 +922,7 @@ export function projectFileIds(p: Project): string[] {
     ids.add(id + '-thumb')
   }
   add(p.workflow?.attachmentId)
+  add(p.workflow?.sharedFrom?.artworkFileId)
   for (const extra of p.workflow?.additionalAttachments ?? []) {
     add(extra.id)
   }
