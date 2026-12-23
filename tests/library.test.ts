@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { catalog, sampleLibrary, validateRecord } from '../src/libraryData.ts'
+import { approvedMaster, catalog, sampleLibrary, validateRecord } from '../src/libraryData.ts'
 import { examples } from '../server/examples.ts'
 import { createApp } from '../server/app.ts'
 import { dateInput } from '../src/metrics.ts'
@@ -259,4 +259,16 @@ test('Only Marketing can delete workflows and reviewed workflows are protected',
     { method: 'DELETE', headers: headers('Marketing') },
   )
   assert.equal(blocked.status, 409)
+})
+
+test('only an approved master is replaced by a later approval', () => {
+  const { records, projects } = sampleLibrary(Date.now())
+  const base = catalog(records, projects).products[0].master!.versions[0]
+  const current = { ...base, status: 'Approved', signed: 45, versionNumber: 4 }
+  const revision = { ...base, status: 'In review', signed: undefined, versionNumber: 5 }
+  assert.equal(approvedMaster([revision]), undefined)
+  assert.equal(approvedMaster([revision, current]), current)
+  assert.equal(approvedMaster([{ ...revision, status: 'Declined' }, current]), current)
+  const signed = { ...revision, status: 'Approved', signed: 55 }
+  assert.equal(approvedMaster([current, signed]), signed)
 })

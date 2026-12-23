@@ -52,7 +52,7 @@ export function LibraryOverview({
             </p>
           )}
         </div>
-        <button onClick={() => navigate('/library')}>Open Library →</button>
+        <button onClick={() => navigate('/library')}>Open Products →</button>
         {marketing && (
           <button onClick={() => navigate('/new')}>+ New Project</button>
         )}

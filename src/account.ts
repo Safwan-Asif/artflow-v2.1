@@ -15,7 +15,8 @@ export const LANDING_PAGES = [
   { path: '/', label: 'Home' },
   { path: '/activity', label: 'Activity' },
   { path: '/analytics', label: 'Analytics' },
-  { path: '/library', label: 'Library' },
+  { path: '/library', label: 'Products' },
+  { path: '/suppliers', label: 'Suppliers' },
 ] as const
 export type LandingPage = (typeof LANDING_PAGES)[number]['path']
 
