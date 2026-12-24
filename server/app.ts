@@ -1095,7 +1095,8 @@ export async function createApp(options: AppOptions = {}) {
         const envelope:Command = req.body
         const batch=envelope.batch
         if(!batch)return saveOne(envelope)
-        requireValid(envelope.kind==='create'&&/^BAT-[A-F0-9]{16}$/.test(batch.id)&&Array.isArray(batch.rows)&&batch.rows.length>=2&&batch.rows.length<=25,'Select 2–25 SKUs for a batch.')
+        requireValid(envelope.kind==='create'&&/^BAT-[A-F0-9]{16}$/.test(batch.id),'Invalid batch reference ID.')
+        requireValid(Array.isArray(batch.rows)&&batch.rows.length>=2&&batch.rows.length<=25,'Select 2–25 SKUs for a batch.')
         const fingerprint=createHash('sha256').update(JSON.stringify(batch.rows)).digest('hex')
         const previous=(await tx.listProjects()).filter(p=>p.workflow?.batchId===batch.id)
         if(previous.length) {

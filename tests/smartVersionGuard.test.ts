@@ -419,4 +419,30 @@ test('inspectBatch blocks duplicate New Artwork and In Review conflicts without 
   )
   assert.ok(modReport.rows[0].issue.includes('In Review workflow active'))
   assert.equal(modReport.ready, false)
+
+  // 4 fresh SKUs pass inspectBatch and generate a valid 16-hex BAT-* ID
+  const fourFreshBatch: Batch = {
+    ...batch,
+    id: 'BAT-' + 'A1B2C3D4E5F60708',
+    rows: [1, 2, 3, 4].map((n) => ({
+      id: 'new-' + n,
+      mode: 'new' as const,
+      sku: 'FGCNEW00' + n,
+      title: `Fresh Batch Product ${n}`,
+      brand: 'QFM',
+      company: 'QFI',
+      pack: '10 kg',
+      variant: '',
+      packaging: 'Bag',
+      subcategory: 'Atta',
+      category: 'Flour',
+      design: true,
+      override: {},
+      files: [],
+      link: '',
+    })),
+  }
+  const fourReport = inspectBatch(fourFreshBatch, dir, [artApproved], [])
+  assert.equal(fourReport.ready, true)
+  assert.match(fourFreshBatch.id, /^BAT-[A-F0-9]{16}$/)
 })

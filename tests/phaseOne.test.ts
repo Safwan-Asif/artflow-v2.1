@@ -51,6 +51,7 @@ test('phase one migrates a populated master and assigns a pending code across li
     )
     await q("insert into artflow.files values('old','image/png','A')")
     await db.exec(migration('202612210001_phase1'))
+    await db.exec(migration('202612210002_master_artwork_shares'))
     const tx = pgRecords(q)
     assert.equal((await tx.registrations()).length, 393)
     assert.equal((await q('select * from artflow.history')).length, 1)
@@ -77,7 +78,7 @@ test('phase one migrates a populated master and assigns a pending code across li
     await assert.rejects(
       () =>
         bindProduct(tx, apply(undefined, another, 'Marketing', now), another),
-      /active workflow/,
+      /still In Review/,
     )
     assert.equal((await syncMaster(q, [[headers[0]], [headers[1]]])).exports, 0)
     const when = dateInput(now + 10000)

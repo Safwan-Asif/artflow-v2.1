@@ -241,6 +241,7 @@ function apply(previous, c, operator, now = Date.now()) {
           artworkSubtype: meta?.artworkSubtype,
           proofSubtype: meta?.proofSubtype,
           previousId: meta?.previousId,
+          baseVersion: typeof meta?.baseVersion === "number" && meta.baseVersion > 0 ? meta.baseVersion : void 0,
           intendedSupplier: isNewArtwork ? intendedSupplier : void 0,
           sharedFrom: meta?.sharedFrom,
           priority,
@@ -567,8 +568,8 @@ function canDeleteProject(p, allProjects = []) {
       reason: "Signed or closed workflows cannot be deleted. Keep the record for audit history."
     };
   }
-  if (p.workflow?.previousId || (p.workflow?.nextStages?.length ?? 0) > 0 || allProjects.some(
-    (other) => other.id !== p.id && (other.workflow?.previousId === p.id || other.workflow?.nextStages?.some((n) => n.id === p.id))
+  if (p.workflow?.sharedFrom?.artworkId || p.workflow?.previousId || (p.workflow?.nextStages?.length ?? 0) > 0 || allProjects.some(
+    (other) => other.id !== p.id && (other.workflow?.sharedFrom?.artworkId === p.id || other.workflow?.previousId === p.id || other.workflow?.nextStages?.some((n) => n.id === p.id))
   )) {
     return {
       ok: false,
@@ -603,6 +604,7 @@ function projectFileIds(p) {
     ids.add(id + "-thumb");
   };
   add(p.workflow?.attachmentId);
+  add(p.workflow?.sharedFrom?.artworkFileId);
   for (const extra of p.workflow?.additionalAttachments ?? []) {
     add(extra.id);
   }
@@ -636,12 +638,12 @@ function officialCode(value) {
 var recordId = (r) => r.kind === "product" ? r.productId || productId(r.company, r.sku) : "supplier:" + key(r.name);
 function projectStatus(p, itemIdx) {
   const v = p.items[itemIdx]?.versions.at(-1);
-  const rejected = v?.gates.some((g) => g.status === "Rejected");
-  const approved = p.signed || p.closed;
+  const rejected = Boolean(v?.gates.some((g) => g.status === "Rejected"));
+  const approved = p.signed || (!rejected && p.closed ? p.closed : void 0);
   return {
     v,
     approved,
-    status: p.state || (approved ? "Approved" : rejected ? "Declined" : !v ? "Awaiting upload" : v.gates.some((g) => g.status === "Pending") ? "In review" : "Sign-off")
+    status: p.state || (p.signed ? "Approved" : rejected ? "Declined" : approved ? "Approved" : !v ? "Awaiting upload" : v.gates.some((g) => g.status === "Pending") ? "In review" : "Sign-off")
   };
 }
 function catalog(records, projects) {
@@ -1085,9 +1087,38 @@ function sameProduct(a, b) {
     (field) => normal(a[field] || "") === normal(b[field] || "")
   );
 }
-function activeMatch(projects, product, supplier, type) {
-  return projects.find(
-    (p) => !p.closed && p.state !== "Cancelled" && p.workflow?.workflowType === type && key(p.supplier) === key(supplier) && (product.productId && product.productId === p.productId || product.sku && key(p.sku) === key(product.sku))
+function sameStageProduct(p, product, supplier, type) {
+  const wfType = p.workflow?.workflowType;
+  if (wfType !== type) return false;
+  const sameProd = product.productId && p.productId && product.productId === p.productId || !!product.sku && !!p.sku && key(p.sku) === key(product.sku);
+  if (!sameProd) return false;
+  if (type === "artwork") return true;
+  return key(p.supplier) === key(supplier);
+}
+function projectWorkflowStatus(p) {
+  if (p.closed || p.state === "Cancelled") return "inactive";
+  if (p.signed) return "approved";
+  const items = p.items || [];
+  const latestVersions = items.map((item) => item.versions?.at(-1)).filter((v) => Boolean(v));
+  const allGates = latestVersions.flatMap((v) => v.gates || []);
+  if (allGates.some((g) => g.status === "Rejected")) return "declined";
+  if (latestVersions.length > 0 && latestVersions.every(
+    (v) => (v.gates?.length || 0) > 0 && v.gates.every((g) => g.status === "Approved")
+  )) {
+    return "approved";
+  }
+  return "in_review";
+}
+function existingStageProjects(projects, product, supplier, type) {
+  return projects.filter(
+    (p) => p.state !== "Cancelled" && sameStageProduct(p, product, supplier, type)
+  ).sort(
+    (a, b) => (b.workflow?.historical ? b.received ?? b.registered : b.registered) - (a.workflow?.historical ? a.received ?? a.registered : a.registered)
+  );
+}
+function inReviewMatch(projects, product, supplier, type) {
+  return existingStageProjects(projects, product, supplier, type).find(
+    (p) => projectWorkflowStatus(p) === "in_review"
   );
 }
 
@@ -1150,17 +1181,40 @@ async function bindProduct(tx, p, c) {
   }
   p.productId = product.productId;
   p.sku = product.sku;
-  const active = activeMatch(
-    await tx.listProjects(),
+  const allProjects = await tx.listProjects();
+  const isNewArt = w.workflowType === "artwork" && w.artworkSubtype !== "Modify";
+  const isNewProof = w.workflowType === "digital_proof" && w.proofSubtype !== "Revision";
+  const stageHistory = existingStageProjects(
+    allProjects,
     product,
     p.supplier,
     w.workflowType
   );
-  if (active)
+  const inReview = inReviewMatch(
+    allProjects,
+    product,
+    p.supplier,
+    w.workflowType
+  );
+  if (inReview) {
+    const ref = inReview.workflow?.referenceCode || inReview.title;
     requireValid(
-      c.fields.confirmActive === active.id,
-      "An active workflow already exists for this product, supplier and stage. Review it before continuing."
+      false,
+      `Workflow ${ref} is still In Review for this product. Wait for approval, or close or cancel it before launching another.`
     );
+  }
+  if (isNewArt && stageHistory.length > 0) {
+    requireValid(
+      false,
+      "Master Artwork already exists for this SKU. Switch to Modify Artwork instead."
+    );
+  }
+  if (isNewProof && p.supplier.trim() && stageHistory.length > 0) {
+    requireValid(
+      false,
+      "Digital Proof already exists for this SKU and supplier. Switch to Revision Digital Proof instead."
+    );
+  }
   if (!p.sku)
     p.log.push({
       label: "Item code pending \xB7 " + shortId(product.productId),
@@ -1203,10 +1257,90 @@ async function assignProduct(tx, id, raw, operator) {
 // src/progression.ts
 function nextProof(p) {
   const w = p.workflow;
-  if (!w || !p.signed || p.state || p.category !== "Labels" || !p.sku && !p.productId) return;
+  if (!w || !p.signed || p.state || p.category !== "Labels" || !p.sku && !p.productId)
+    return;
   const index = types.indexOf(w.workflowType) + 1;
   if (index < 1 || index >= types.length) return;
   return { type: types[index], label: stages[index] };
+}
+function artworkSource(parent, version, sharedAt) {
+  const w = parent.workflow;
+  requireValid(
+    w?.workflowType === "artwork" && parent.signed && !parent.state,
+    "Select a signed master artwork."
+  );
+  const proofs = parent.items[0]?.versions ?? [];
+  const index = version - displayVersion(parent, 1);
+  const proof = proofs[index];
+  requireValid(
+    Number.isSafeInteger(version) && version > 0 && proof && (index === proofs.length - 1 || proof.gates.length && proof.gates.every((g) => g.status === "Approved")),
+    "Choose an approved version of this master artwork."
+  );
+  const approvedAt = index === proofs.length - 1 ? parent.signed : Math.max(proof.at, ...proof.gates.map((g) => g.end ?? proof.at));
+  requireValid(
+    sharedAt >= approvedAt,
+    "Proof receipt must follow artwork approval."
+  );
+  return {
+    artworkId: parent.id,
+    artworkVersion: version,
+    artworkFileId: proof.file || (index === 0 ? w.attachmentId : void 0),
+    sharedAt
+  };
+}
+function linkSource(child, parent, rawVersion) {
+  const w = child.workflow;
+  requireValid(
+    w && w.previousId === parent.id && parent.workflow && child.productId && child.productId === parent.productId,
+    "Select a source workflow for the same product."
+  );
+  if (w.workflowType !== "digital_proof") return;
+  if (parent.workflow.workflowType === "digital_proof") {
+    requireValid(
+      key(child.supplier) === key(parent.supplier),
+      "Select a proof for this supplier."
+    );
+    w.sharedFrom = parent.workflow.sharedFrom;
+  } else {
+    const version = rawVersion === void 0 ? displayVersion(parent, parent.items[0]?.versions.length || 1) : Number(rawVersion);
+    const sharedAt = child.received ?? child.registered;
+    const source = artworkSource(parent, version, sharedAt);
+    requireValid(
+      child.supplier && !isInternalDesignName(child.supplier),
+      "Choose a printing supplier."
+    );
+    const links = parent.workflow.nextStages ?? [];
+    requireValid(
+      !links.some(
+        (s) => key(s.supplier) === key(child.supplier) && (s.artworkVersion ?? version) >= version
+      ),
+      "This supplier already has this artwork. Start a proof revision instead."
+    );
+    w.sharedFrom = source;
+    parent.workflow.nextStages = [
+      ...links,
+      {
+        id: child.id,
+        supplier: child.supplier,
+        type: w.workflowType,
+        artworkVersion: version,
+        artworkFileId: source.artworkFileId,
+        sharedAt
+      }
+    ];
+    parent.log.push({
+      at: sharedAt,
+      recorded: Date.now(),
+      operator: child.log.at(-1)?.operator ?? "Marketing",
+      label: "Digital proof started \xB7 " + child.supplier + " (Artwork v." + version + ")"
+    });
+  }
+  if (w.sharedFrom) {
+    for (const item of child.items)
+      for (const proof of item.versions)
+        proof.artworkVersion = w.sharedFrom.artworkVersion;
+  }
+  return parent.workflow.workflowType === "artwork" ? parent : void 0;
 }
 function advance(previous, c, operator, now = Date.now()) {
   const next = nextProof(previous);
@@ -1229,7 +1363,12 @@ function advance(previous, c, operator, now = Date.now()) {
     ...previous.items.map((i) => displayVersion(previous, i.versions.length))
   );
   const requestedArtVer = c.meta?.sharedFrom?.artworkVersion ?? (c.fields.artworkVersion ? Number(c.fields.artworkVersion) : void 0);
-  const artworkVersion = requestedArtVer && Number.isFinite(requestedArtVer) && requestedArtVer >= 1 && requestedArtVer <= maxVersion ? requestedArtVer : maxVersion;
+  const artworkVersion = requestedArtVer ?? maxVersion;
+  if (c.meta?.sharedFrom)
+    requireValid(
+      c.meta.sharedFrom.artworkId === previous.id,
+      "Incorrect artwork source."
+    );
   const existingForSupplier = (w.nextStages || []).filter(
     (s) => key(s.supplier) === key(supplier)
   );
@@ -1261,19 +1400,8 @@ function advance(previous, c, operator, now = Date.now()) {
     operator,
     now
   );
-  const primaryItem = previous.items[0];
-  const startVer = Number(w.stageVersion?.match(/\d+/)?.[0]) || 1;
-  const localVerIdx = Math.max(
-    0,
-    Math.min((primaryItem?.versions.length || 1) - 1, artworkVersion - startVer)
-  );
-  const artworkFileId = primaryItem?.versions[localVerIdx]?.file || w.attachmentId;
-  const sharedFrom = w.workflowType === "artwork" ? {
-    artworkId: previous.id,
-    artworkVersion,
-    artworkFileId,
-    sharedAt: 0
-  } : w.sharedFrom;
+  const sharedFrom = w.workflowType === "artwork" ? artworkSource(previous, artworkVersion, now) : w.sharedFrom;
+  const artworkFileId = sharedFrom?.artworkFileId;
   const child = apply(
     void 0,
     {
@@ -1319,7 +1447,7 @@ function advance(previous, c, operator, now = Date.now()) {
   );
   child.productId = previous.productId;
   child.workflow.previousId = previous.id;
-  if (child.workflow?.sharedFrom && !child.workflow.sharedFrom.sharedAt) {
+  if (child.workflow?.sharedFrom && w.workflowType === "artwork") {
     child.workflow.sharedFrom.sharedAt = child.received;
   }
   parent.workflow.nextStages = [
@@ -1764,31 +1892,28 @@ function pgRecords(q) {
         [p.id, p.productId || null, externalSupplier ? key(externalSupplier) : null, JSON.stringify(p)]
       );
       if (w?.sharedFrom?.artworkId && externalSupplier) {
-        const [{ exists }] = await q(
-          "select to_regclass('artflow.artwork_shares') is not null as exists"
+        await q(
+          `insert into artflow.artwork_shares(
+            id, product_id, artwork_project_id, artwork_version, supplier_key, proof_project_id, artwork_file_id, shared_at
+          ) values($1,$2,$3,$4,$5,$6,$7,$8)
+          on conflict(proof_project_id) do update set
+            product_id=excluded.product_id,
+            supplier_key=excluded.supplier_key,
+            artwork_project_id=excluded.artwork_project_id,
+            artwork_version=excluded.artwork_version,
+            artwork_file_id=excluded.artwork_file_id,
+            shared_at=excluded.shared_at`,
+          [
+            `${p.id}:v${w.sharedFrom.artworkVersion}`,
+            p.productId || null,
+            w.sharedFrom.artworkId,
+            w.sharedFrom.artworkVersion,
+            key(externalSupplier),
+            p.id,
+            w.sharedFrom.artworkFileId || null,
+            w.sharedFrom.sharedAt || p.received || p.registered
+          ]
         );
-        if (exists) {
-          await q(
-            `insert into artflow.artwork_shares(
-              id, product_id, artwork_project_id, artwork_version, supplier_key, proof_project_id, artwork_file_id, shared_at
-            ) values($1,$2,$3,$4,$5,$6,$7,$8)
-            on conflict(proof_project_id) do update set
-              artwork_project_id=excluded.artwork_project_id,
-              artwork_version=excluded.artwork_version,
-              artwork_file_id=excluded.artwork_file_id,
-              shared_at=excluded.shared_at`,
-            [
-              `${p.id}:v${w.sharedFrom.artworkVersion}`,
-              p.productId || null,
-              w.sharedFrom.artworkId,
-              w.sharedFrom.artworkVersion,
-              key(externalSupplier),
-              p.id,
-              w.sharedFrom.artworkFileId || null,
-              w.sharedFrom.sharedAt || p.received || p.registered
-            ]
-          );
-        }
       }
     },
     async deleteProject(id) {
@@ -2113,7 +2238,8 @@ var LANDING_PAGES = [
   { path: "/", label: "Home" },
   { path: "/activity", label: "Activity" },
   { path: "/analytics", label: "Analytics" },
-  { path: "/library", label: "Library" }
+  { path: "/library", label: "Products" },
+  { path: "/suppliers", label: "Suppliers" }
 ];
 var PRIVILEGED_KEYS = [
   "id",
@@ -3302,6 +3428,58 @@ async function createApp(options = {}) {
     const projects = await store.listProjects();
     res.json(await dailyBrief(projects, Date.now()));
   });
+  function isHttpsUrl(url2) {
+    if (!url2) return false;
+    try {
+      return new URL(url2.trim()).protocol === "https:";
+    } catch {
+      return false;
+    }
+  }
+  function isMasterArtworkStage(p, v) {
+    const type = v?.type?.toLowerCase() || "";
+    if (type.includes("cylinder") || type.includes("cromalin") || type.includes("digital")) {
+      return false;
+    }
+    if (type.includes("artwork")) return true;
+    return !p.workflow || p.workflow.workflowType === "artwork";
+  }
+  function isApprovedMasterVersion(p, versions, verIndex) {
+    if (!versions.length) {
+      return isMasterArtworkStage(p, void 0) && !p.state && Boolean(p.signed || p.closed);
+    }
+    const v = versions[verIndex];
+    if (!v || !isMasterArtworkStage(p, v)) return false;
+    const isLatest = verIndex === versions.length - 1;
+    if (isLatest) {
+      return !p.state && Boolean(p.signed || p.closed);
+    }
+    const rejected = v.gates.some((g) => g.status === "Rejected");
+    const gatesApproved = v.gates.length > 0 && v.gates.every((g) => g.status === "Approved");
+    return !rejected && gatesApproved;
+  }
+  function isApprovedMasterFileForGuest(projects, fileId) {
+    if (!fileId) return false;
+    for (const p of projects) {
+      const hasApprovedRoot = p.items.length ? p.items.some((item) => isApprovedMasterVersion(p, item.versions, 0)) : isApprovedMasterVersion(p, [], 0);
+      if (hasApprovedRoot && p.workflow?.attachmentId) {
+        if (fileId === p.workflow.attachmentId) return true;
+        if (fileId === p.workflow.attachmentId + "-thumb" && (!p.items.length || p.items.some((it) => Boolean(it.versions[0]?.thumbnail)))) {
+          return true;
+        }
+      }
+      for (const item of p.items) {
+        for (let i = 0; i < item.versions.length; i++) {
+          const v = item.versions[i];
+          if (!v || !isApprovedMasterVersion(p, item.versions, i)) continue;
+          if (v.file && (fileId === v.file || Boolean(v.thumbnail) && fileId === v.file + "-thumb")) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  }
   function sanitizeProjectForGuest(p) {
     const cleanGate = (g) => ({
       owner: g.owner,
@@ -3310,17 +3488,24 @@ async function createApp(options = {}) {
       status: g.status,
       end: g.end
     });
+    const hasApprovedMasterRoot = p.items.length ? p.items.some((item) => isApprovedMasterVersion(p, item.versions, 0)) : isApprovedMasterVersion(p, [], 0);
     return {
       ...p,
       items: p.items.map((item) => ({
         name: item.name,
-        versions: item.versions.map((v) => ({
-          sample: v.sample,
-          type: v.type,
-          at: v.at,
-          gates: v.gates.map(cleanGate),
-          correction: v.correction ? cleanGate(v.correction) : void 0
-        }))
+        versions: item.versions.map((v, verIndex) => {
+          const allowMasterMedia = isApprovedMasterVersion(p, item.versions, verIndex);
+          return {
+            sample: v.sample,
+            type: v.type,
+            at: v.at,
+            ...allowMasterMedia && v.file ? { file: v.file } : {},
+            ...allowMasterMedia && v.image !== void 0 ? { image: v.image } : {},
+            ...allowMasterMedia && v.thumbnail !== void 0 ? { thumbnail: v.thumbnail } : {},
+            gates: v.gates.map(cleanGate),
+            correction: v.correction ? cleanGate(v.correction) : void 0
+          };
+        })
       })),
       log: p.log.map((entry) => ({
         label: entry.label.split(" \xB7 ")[0] || entry.label,
@@ -3346,7 +3531,9 @@ async function createApp(options = {}) {
         selectedReviewDepts: p.workflow.selectedReviewDepts,
         historical: p.workflow.historical,
         designFirst: p.workflow.designFirst,
-        previousId: p.workflow.previousId
+        previousId: p.workflow.previousId,
+        ...hasApprovedMasterRoot && p.workflow.attachmentId ? { attachmentId: p.workflow.attachmentId } : {},
+        ...hasApprovedMasterRoot && isHttpsUrl(p.workflow.attachmentLink) ? { attachmentLink: p.workflow.attachmentLink } : {}
       } : void 0
     };
   }
@@ -3376,7 +3563,12 @@ async function createApp(options = {}) {
     });
   });
   app.get("/api/files/:id", async (req, res) => {
-    if (res.locals.user.role === "Guest") return res.sendStatus(403);
+    if (res.locals.user.role === "Guest") {
+      const projects = await store.listProjects();
+      if (!isApprovedMasterFileForGuest(projects, req.params.id)) {
+        return res.sendStatus(403);
+      }
+    }
     const file = await store.getFile(req.params.id);
     if (!file) return res.sendStatus(404);
     res.set("X-Content-Type-Options", "nosniff").set("Content-Security-Policy", "sandbox").type(file.mime).send(file.content);
@@ -3522,7 +3714,14 @@ async function createApp(options = {}) {
             }
             if (c.kind === "create" && !linked) {
               if (c.draftId) requireValid(await tx.draft(c.draftId), "This draft has already been launched or deleted.");
+              requireValid(!c.meta?.sharedFrom, "Select the source artwork in the Library.");
               await bindProduct(tx, p, c);
+              if (p.workflow?.previousId && p.workflow.workflowType === "digital_proof") {
+                const source = await tx.getProject(p.workflow.previousId);
+                requireValid(source, "Source workflow unavailable.");
+                const updated = linkSource(p, source, c.fields.artworkVersion);
+                if (updated) await tx.saveProject(updated);
+              }
               if (batchId && p.workflow) {
                 p.workflow.batchId = batchId;
                 p.workflow.batchFingerprint = fingerprint;

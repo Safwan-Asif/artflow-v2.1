@@ -455,7 +455,7 @@ function isValidHttpsUrl(raw: string): boolean {
 function makeBatchId(): string {
   return (
     'BAT-' +
-    crypto.randomUUID().replaceAll('-', '').slice(0, 12).toUpperCase()
+    crypto.randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()
   )
 }
 
@@ -766,7 +766,12 @@ export function NewWorkflowPage({
   // Keep batch.shared synced when shared fields change
   const syncedBatch = useMemo(() => {
     if (!isBatch || !form.batch) return undefined
-    return { ...form.batch, shared: sharedFromForm(form) }
+    const batchId = /^BAT-[A-F0-9]{16}$/.test(form.batch.id)
+      ? form.batch.id
+      : /^BAT-[A-F0-9]{12,15}$/.test(form.batch.id)
+        ? form.batch.id.padEnd(20, '0')
+        : makeBatchId()
+    return { ...form.batch, id: batchId, shared: sharedFromForm(form) }
   }, [form, isBatch])
 
   const batchReport = useMemo(() => {
